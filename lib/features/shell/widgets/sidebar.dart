@@ -5,6 +5,7 @@ import '../../../core/security/role_guard.dart';
 import '../../../core/security/permission_matrix_service.dart';
 import '../../../core/design_system/widgets/crm_brand_lockup.dart';
 import '../../settings/services/page_control_service.dart';
+import 'shell_ui/shell_tokens.dart';
 import 'user_profile_card.dart';
 
 class ModernSidebar extends StatefulWidget {
@@ -63,39 +64,70 @@ class _ModernSidebarState extends State<ModernSidebar> {
     final userEmail = widget.userEmail;
     final leadsBadgeCount = widget.leadsBadgeCount;
     final isCollapsed = widget.isCollapsed;
-    final sidebarWidth = widget.customWidth ?? (isCollapsed ? 70.0 : 260.0);
+    final sidebarWidth = widget.customWidth ?? (isCollapsed ? 70.0 : 240.0);
 
     return Container(
       width: sidebarWidth,
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        color: ShellTokens.sidebarBg(context),
         border: Border(
           right: BorderSide(
-            color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
+            color: ShellTokens.line(context),
             width: 1,
           ),
         ),
       ),
       child: SafeArea(
-        child: Column(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            isCollapsed ? 8 : 16,
+            20,
+            isCollapsed ? 8 : 16,
+            12,
+          ),
+          child: Column(
           children: [
-            // ── Header: PropKart Logo ───────────────────────────
-            Container(
-              height: 74,
-              padding: EdgeInsets.symmetric(horizontal: isCollapsed ? 14 : 20),
-              alignment: isCollapsed ? Alignment.center : Alignment.centerLeft,
-              child: CRMBrandLockup(
-                expanded: !isCollapsed,
-                compact: false,
-                markSize: 38,
-                wordmarkColor: isDark
-                    ? const Color(0xFFF8FAFC)
-                    : const Color(0xFF14213D),
+            // ── Brand (HTML `.brand`) ───────────────────────────
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                isCollapsed ? 8 : 8,
+                4,
+                isCollapsed ? 8 : 8,
+                28,
               ),
-            ),
-            Divider(
-              height: 1,
-              color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
+              child: isCollapsed
+                  ? Center(
+                      child: CRMBrandLockup(
+                        expanded: false,
+                        compact: false,
+                        markSize: 36,
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        CRMBrandLockup(
+                          expanded: false,
+                          compact: false,
+                          markSize: 36,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'PropKart - CRM',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: isDark
+                                  ? const Color(0xFFE6EAF3)
+                                  : const Color(0xFF111827),
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
             ),
 
             // ── Navigation Items ───────────────────────────────
@@ -107,8 +139,8 @@ class _ModernSidebarState extends State<ModernSidebar> {
                 ]),
                 builder: (context, _) => ListView(
                   padding: EdgeInsets.symmetric(
-                    vertical: 12,
-                    horizontal: isCollapsed ? 6 : 12,
+                    vertical: 0,
+                    horizontal: isCollapsed ? 0 : 0,
                   ),
                   children: [
                     if (widget.userRole.isEmpty ||
@@ -299,20 +331,15 @@ class _ModernSidebarState extends State<ModernSidebar> {
               ),
             ),
 
-            // ── Bottom User Profile ───────────────────────────
-            Divider(
-              height: 1,
-              color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-              child: UserProfileCard(
-                name: userName,
-                email: userEmail,
-                isCollapsed: isCollapsed,
-              ),
+            // ── Bottom User Profile (HTML `.side-user`) ────────
+            const SizedBox(height: 10),
+            UserProfileCard(
+              name: userName,
+              email: userEmail,
+              isCollapsed: isCollapsed,
             ),
           ],
+        ),
         ),
       ),
     );
@@ -329,8 +356,9 @@ class _ModernSidebarState extends State<ModernSidebar> {
   }) {
     final themeManager = ThemeManager();
     final isDark = themeManager.isDarkMode;
-    final primaryColor = themeManager.primaryColor;
-    final primaryHoverColor = themeManager.primaryHoverColor;
+    final activeColor = ShellTokens.greenOf(context);
+    final activeBg = ShellTokens.greenBgOf(context);
+    final activeBullet = isDark ? ShellTokens.green2 : ShellTokens.green2;
     final isUnderDev = PageControlService.instance.isRouteUnderDevelopment(route, widget.userRole);
 
     if (widget.isCollapsed) {
@@ -349,23 +377,16 @@ class _ModernSidebarState extends State<ModernSidebar> {
                 }
               },
               borderRadius: BorderRadius.circular(10),
-              hoverColor:
-                  isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F4F9),
+              hoverColor: ShellTokens.soft(context),
               child: Container(
                 height: 44,
                 width: 44,
                 decoration: BoxDecoration(
-                  color: isActive
-                      ? (isDark
-                          ? primaryColor.withValues(alpha: 0.2)
-                          : primaryColor.withValues(alpha: 0.12))
-                      : Colors.transparent,
+                  color: isActive ? activeBg : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: isActive
-                        ? (isDark
-                            ? primaryColor.withValues(alpha: 0.45)
-                            : primaryColor.withValues(alpha: 0.35))
+                        ? ShellTokens.greenLineOf(context)
                         : (isUnderDev
                             ? const Color(0xFFF59E0B).withValues(alpha: 0.35)
                             : Colors.transparent),
@@ -382,10 +403,10 @@ class _ModernSidebarState extends State<ModernSidebar> {
                         color: isUnderDev
                             ? const Color(0xFFD97706)
                             : (isActive
-                                ? (isDark ? primaryHoverColor : primaryColor)
+                                ? activeColor
                                 : (isDark
-                                    ? const Color(0xFF94A3B8)
-                                    : const Color(0xFF4A5568))),
+                                    ? const Color(0xFF949EB4)
+                                    : const Color(0xFF374151))),
                       ),
                       if (isUnderDev)
                         Positioned(
@@ -407,8 +428,8 @@ class _ModernSidebarState extends State<ModernSidebar> {
                           child: Container(
                             width: 8,
                             height: 8,
-                            decoration: BoxDecoration(
-                              color: primaryColor,
+                            decoration: const BoxDecoration(
+                              color: ShellTokens.green2,
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -424,7 +445,7 @@ class _ModernSidebarState extends State<ModernSidebar> {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Material(
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(10),
@@ -436,41 +457,26 @@ class _ModernSidebarState extends State<ModernSidebar> {
             }
           },
           borderRadius: BorderRadius.circular(10),
-          hoverColor:
-              isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F4F9),
+          hoverColor: ShellTokens.soft(context),
           child: Container(
             height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             decoration: BoxDecoration(
-              color: isActive
-                  ? (isDark
-                      ? primaryColor.withValues(alpha: 0.2)
-                      : primaryColor.withValues(alpha: 0.12))
-                  : Colors.transparent,
+              color: isActive ? activeBg : Colors.transparent,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isActive
-                    ? (isDark
-                        ? primaryColor.withValues(alpha: 0.45)
-                        : primaryColor.withValues(alpha: 0.35))
-                    : (isUnderDev
-                        ? const Color(0xFFF59E0B).withValues(alpha: 0.35)
-                        : Colors.transparent),
-                width: 1,
-              ),
             ),
             child: Row(
               children: [
                 Icon(
                   icon,
-                  size: 20,
+                  size: 18,
                   color: isUnderDev
                       ? const Color(0xFFD97706)
                       : (isActive
-                          ? (isDark ? primaryHoverColor : primaryColor)
+                          ? activeColor
                           : (isDark
-                              ? const Color(0xFF94A3B8)
-                              : const Color(0xFF4A5568))),
+                              ? const Color(0xFF949EB4)
+                              : const Color(0xFF374151))),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -478,10 +484,10 @@ class _ModernSidebarState extends State<ModernSidebar> {
                     title,
                     style: TextStyle(
                       color: isActive
-                          ? (isDark ? primaryHoverColor : primaryColor)
+                          ? activeColor
                           : (isDark
-                              ? const Color(0xFFCBD5E1)
-                              : const Color(0xFF2D3748)),
+                              ? const Color(0xFFC4CCDB)
+                              : const Color(0xFF374151)),
                       fontSize: 14,
                       fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
                       letterSpacing: -0.1,
@@ -514,7 +520,7 @@ class _ModernSidebarState extends State<ModernSidebar> {
                     width: 7,
                     height: 7,
                     decoration: BoxDecoration(
-                      color: isDark ? primaryHoverColor : primaryColor,
+                      color: activeBullet,
                       shape: BoxShape.circle,
                     ),
                   )
@@ -533,7 +539,7 @@ class _ModernSidebarState extends State<ModernSidebar> {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: primaryColor,
+                      color: ShellTokens.green2,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/theme/theme_manager.dart';
+import 'shell_ui/shell_tokens.dart';
 
-class UserProfileCard extends StatelessWidget {
+/// Sidebar bottom user card — matches HTML `.side-user`.
+class UserProfileCard extends StatefulWidget {
   final String name;
   final String email;
   final String? avatarUrl;
@@ -20,36 +21,44 @@ class UserProfileCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final isDark = ThemeManager().isDarkMode;
-    final initials = name.isNotEmpty
-        ? name
-              .trim()
-              .split(' ')
-              .map((e) => e.isNotEmpty ? e[0] : '')
-              .take(2)
-              .join()
-              .toUpperCase()
-        : 'PK';
+  State<UserProfileCard> createState() => _UserProfileCardState();
+}
 
-    if (isCollapsed) {
+class _UserProfileCardState extends State<UserProfileCard> {
+  bool _hover = false;
+
+  String get _initials {
+    final name = widget.name.trim();
+    if (name.isEmpty) return 'PK';
+    return name
+        .split(' ')
+        .where((e) => e.isNotEmpty)
+        .map((e) => e[0])
+        .take(2)
+        .join()
+        .toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.isCollapsed) {
       return Tooltip(
-        message: name.isNotEmpty ? name : 'User',
+        message: widget.name.isNotEmpty ? widget.name : 'User',
         child: InkWell(
-          onTap: onTap ?? () => context.go('/profile'),
-          borderRadius: BorderRadius.circular(12),
+          onTap: widget.onTap ?? () => context.go('/profile'),
+          borderRadius: BorderRadius.circular(10),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Center(
               child: CircleAvatar(
-                radius: 18,
-                backgroundColor: ThemeManager().primaryColor.withValues(alpha: 0.15),
+                radius: 14,
+                backgroundColor: ShellTokens.greenBgOf(context),
                 child: Text(
-                  initials,
+                  _initials,
                   style: TextStyle(
-                    color: ThemeManager().primaryColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
+                    color: ShellTokens.greenOf(context),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 10,
                   ),
                 ),
               ),
@@ -59,73 +68,79 @@ class UserProfileCard extends StatelessWidget {
       );
     }
 
-    return InkWell(
-      onTap: onTap ?? () => context.go('/profile'),
-      borderRadius: BorderRadius.circular(12),
-      hoverColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F4F9),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: ThemeManager().primaryColor.withValues(alpha: 0.15),
-              child: Text(
-                initials,
-                style: TextStyle(
-                  color: ThemeManager().primaryColor,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: widget.onTap ?? () => context.go('/profile'),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          decoration: BoxDecoration(
+            color: _hover
+                ? ShellTokens.greenBgOf(context)
+                : ShellTokens.topbarBg(context),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: _hover
+                  ? ShellTokens.greenLineOf(context)
+                  : ShellTokens.line(context),
+            ),
+          ),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 14,
+                backgroundColor: const Color(0xFFD1FAE5),
+                child: Text(
+                  _initials,
+                  style: TextStyle(
+                    color: ShellTokens.green,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 10,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    name.isNotEmpty ? name : 'User',
-                    style: TextStyle(
-                      color: isDark
-                          ? const Color(0xFFF8FAFC)
-                          : const Color(0xFF14213D),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (email.isNotEmpty) ...[
-                    const SizedBox(height: 1),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Text(
-                      email,
-                      style: TextStyle(
-                        color: isDark
-                            ? const Color(0xFF94A3B8)
-                            : const Color(0xFF68738A),
-                        fontSize: 11,
-                      ),
+                      widget.name.isNotEmpty ? widget.name : 'User',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ShellTokens.ink2(context).withValues(alpha: 1),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.25,
+                      ),
+                    ),
+                    Text(
+                      widget.email.isNotEmpty ? widget.email : 'Profile',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ShellTokens.ink2(context).withValues(alpha: 0.65),
+                        fontSize: 10.5,
+                        height: 1.25,
+                      ),
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
-            Icon(
-              Icons.keyboard_arrow_down_rounded,
-              size: 18,
-              color: isDark
-                  ? const Color(0xFF94A3B8)
-                  : const Color(0xFF68738A),
-            ),
-          ],
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 16,
+                color: _hover
+                    ? ShellTokens.greenOf(context)
+                    : const Color(0xFF9CA3AF),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -14,6 +14,7 @@ import '../../../core/design_system/tokens/app_spacing.dart';
 import '../../../core/design_system/tokens/app_typography.dart';
 import '../models/team_message_model.dart';
 import '../services/team_messages_service.dart';
+import '../widgets/messages_ui/messages_tokens.dart';
 import '../../../core/services/platform_notifier/platform_notifier.dart';
 
 /// Full dedicated screen for Team Messages with routing (/messages),
@@ -1236,15 +1237,13 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                   child: Container(
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                      color: MsgTokens.panelBg(context),
                       borderRadius: (isMobile && _selectedUser != null)
                           ? BorderRadius.zero
-                          : BorderRadius.circular(12),
+                          : BorderRadius.circular(14),
                       border: (isMobile && _selectedUser != null)
                           ? null
-                          : Border.all(
-                              color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                            ),
+                          : Border.all(color: MsgTokens.line(context)),
                     ),
                     child: isMobile
                         ? (_selectedUser == null
@@ -1279,7 +1278,7 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
     );
   }
 
-  // ── Top Page Header with Back Button ──────────────────────────
+  // ── Top Page Header (messages.html `.pg-head`) ────────────────
   Widget _buildTopHeader(
     BuildContext context,
     bool isDark,
@@ -1287,75 +1286,65 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
     String currentUserRole,
   ) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        // Back Button
-        IconButton.filledTonal(
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/dashboard');
-            }
-          },
-          icon: const Icon(Icons.arrow_back_rounded, size: 20),
-          tooltip: 'Back to Dashboard',
-          style: IconButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            backgroundColor: primaryColor.withValues(alpha: 0.12),
-            foregroundColor: primaryColor,
-          ),
-        ),
-        const SizedBox(width: CRMSpacing.m),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      'Team Messages',
-                      overflow: TextOverflow.ellipsis,
-                      style: CRMTypography.sectionTitle.copyWith(
-                        color: CRMColors.textOf(context),
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: primaryColor.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(CRMBorderRadius.badge),
-                      border: Border.all(color: primaryColor.withValues(alpha: 0.3)),
-                    ),
-                    child: Text(
-                      currentUserRole.isNotEmpty ? currentUserRole.toUpperCase() : 'TEAM',
-                      style: CRMTypography.captionBold.copyWith(
-                        color: primaryColor,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
               Text(
-                'Direct end-to-end messaging across Propkart Admin, Telecallers, and Sales team',
-                style: CRMTypography.caption.copyWith(
-                  color: CRMColors.textSecondaryOf(context),
+                'Messages',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.2,
+                  color: MsgTokens.ink(context),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Chat with your team about leads, site visits and properties.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: MsgTokens.muted(context),
                 ),
               ),
             ],
           ),
         ),
-        // Refresh Button
-        IconButton(
-          onPressed: () => _loadUsers(),
-          icon: const Icon(Icons.refresh_rounded, size: 20),
-          tooltip: 'Refresh conversations',
-          color: CRMColors.textSecondaryOf(context),
+        const SizedBox(width: 12),
+        OutlinedButton(
+          onPressed: () async {
+            // Mark visible threads read when possible.
+            final selected = _selectedUser;
+            if (selected != null) {
+              await _service.markAsRead(selected.id);
+            }
+            await _loadUsers();
+          },
+          style: OutlinedButton.styleFrom(
+            foregroundColor: MsgTokens.ink2(context),
+            side: BorderSide(color: MsgTokens.line(context)),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          child: const Text('Mark all as read', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(width: 8),
+        FilledButton.icon(
+          onPressed: () {
+            // Focus search / first unread — keep live roster; no fake "new" dialog data.
+            setState(() => _selectedUser = null);
+            _loadUsers();
+          },
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: const Text('New message'),
+          style: FilledButton.styleFrom(
+            backgroundColor: MsgTokens.greenOf(context),
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
         ),
       ],
     );
@@ -1602,16 +1591,15 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
     return InkWell(
       onTap: () => _selectUser(user),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: isSelected
-              ? primaryColor.withValues(alpha: isDark ? 0.18 : 0.08)
-              : Colors.transparent,
+          color: isSelected ? MsgTokens.greenBgOf(context) : Colors.transparent,
           border: Border(
             left: BorderSide(
-              color: isSelected ? primaryColor : Colors.transparent,
-              width: 3.5,
+              color: isSelected ? MsgTokens.greenOf(context) : Colors.transparent,
+              width: 3,
             ),
+            bottom: BorderSide(color: MsgTokens.line(context), width: 1),
           ),
         ),
         child: Row(
@@ -1625,8 +1613,8 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                   child: Text(
                     user.name.isNotEmpty ? user.name[0].toUpperCase() : 'U',
                     style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
                       color: roleColor,
                     ),
                   ),
@@ -1635,21 +1623,21 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                   right: 0,
                   bottom: 0,
                   child: Container(
-                    width: 9,
-                    height: 9,
+                    width: 10,
+                    height: 10,
                     decoration: BoxDecoration(
-                      color: CRMColors.success,
+                      color: const Color(0xFF22C55E),
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: isDark ? const Color(0xFF0F172A) : Colors.white,
-                        width: 1.5,
+                        color: MsgTokens.panelBg(context),
+                        width: 2,
                       ),
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 11),
             // User Info
             Expanded(
               child: Column(
@@ -1664,9 +1652,9 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                               child: Text(
                                 user.name,
                                 style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: MsgTokens.ink(context),
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -1714,15 +1702,15 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                           decoration: BoxDecoration(
-                            color: primaryColor,
-                            borderRadius: BorderRadius.circular(10),
+                            color: MsgTokens.green2,
+                            borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
                             '${user.unreadCount}',
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.bold,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),

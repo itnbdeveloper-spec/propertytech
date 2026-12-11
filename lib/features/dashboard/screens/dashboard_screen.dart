@@ -47,6 +47,8 @@ import '../widgets/recent_properties_card.dart';
 import '../widgets/todays_schedule_card.dart';
 import '../widgets/followups_card.dart';
 import '../widgets/inventory_demand_analytics_section.dart';
+import '../widgets/dashboard_ui/dashboard_tokens.dart';
+import '../widgets/dashboard_ui/dashboard_widgets.dart';
 import '../../requirements/screens/requirements_screen.dart';
 import '../../integration/services/integration_service.dart';
 import '../widgets/pipeline_funnel_bar.dart';
@@ -414,7 +416,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // 1. Welcome Header
+                          // 1. Greeting
                           WelcomeHeader(
                             userName: userName.isNotEmpty
                                 ? userName
@@ -422,15 +424,31 @@ class _DashboardScreenState extends State<DashboardScreen>
                           ),
                           const SizedBox(height: 16),
 
-                          // 2. Global Top KPIs (Available Inventory & Total Leads)
+                          // 2. Filters (HTML order: before top stats)
+                          _buildHtmlFilterBar(kpiFilters, isKpiLoading, kpis),
+                          const SizedBox(height: 16),
+
+                          // 3. Top stats
                           _buildGlobalTopKpis(data, kpis, kpiFilters),
                           const SizedBox(height: 16),
 
-                          // 3. Global Filter Bar (Business Type, Date, Lead Type)
-                          _buildGlobalFilterBar(kpiFilters, isKpiLoading, kpis),
-                          const SizedBox(height: 16),
+                          // 4. Journey
+                          _buildJourneySection(data, kpis, kpiFilters),
+                          const SizedBox(height: 20),
 
-                          // 4. Responsive Main Content Area
+                          // 5. Locality Intelligence (HTML order — before sales KPI grids)
+                          const DashSectionTitle(
+                            title: 'Locality Intelligence',
+                            tag: 'Supply vs Demand',
+                          ),
+                          const SizedBox(height: 12),
+                          InventoryDemandAnalyticsSection(
+                            businessType: kpiFilters.businessType,
+                            filterParams: kpiFilters,
+                          ),
+                          const SizedBox(height: 24),
+
+                          // 6. Responsive Main Content Area
                           LayoutBuilder(
                             builder: (context, constraints) {
                               final isDesktop = constraints.maxWidth >= 1100;
@@ -438,31 +456,21 @@ class _DashboardScreenState extends State<DashboardScreen>
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  // Telecaller Section KPIs
+                                  // Authoritative pipeline (PropKart)
+                                  _buildPipelineFunnelSection(kpiFilters),
+                                  const SizedBox(height: 20),
+
                                   if (_isTelecallerEnabled) ...[
                                     _buildTelecallerKpisSection(data, kpis, kpiFilters),
                                     const SizedBox(height: 16),
                                   ],
 
-                                  // Sales Section KPIs
                                   _buildSalesKpisSection(data, kpis, kpiFilters),
                                   const SizedBox(height: 16),
 
-                                  // Dynamic Custom KPIs (if configured)
                                   _buildDynamicCustomKpisSection(kpis, kpiFilters),
-                                  const SizedBox(height: 20),
-
-                                  // Authoritative Lead Pipeline Funnel Bar (above Locality Intelligence)
-                                  _buildPipelineFunnelSection(kpiFilters),
-                                  const SizedBox(height: 20),
-
-                                  // Inventory & Demand Analytics Section (Locality Intelligence)
-                                  InventoryDemandAnalyticsSection(
-                                    businessType: kpiFilters.businessType,
-                                  ),
                                   const SizedBox(height: 24),
 
-                                  // Middle Section: Recent Properties & (Note + Follow-ups)
                                   if (isDesktop)
                                     Row(
                                       crossAxisAlignment:
@@ -681,48 +689,38 @@ class _DashboardScreenState extends State<DashboardScreen>
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 1. Welcome Header
           WelcomeHeader(
             userName: userName.isNotEmpty
                 ? userName
                 : (RoleGuard.currentUser?.fullName ?? 'User'),
           ),
           const SizedBox(height: 14),
-
-          // 2. Global Top KPIs (Available Inventory & Total Leads)
+          _buildHtmlFilterBar(kpiFilters, isKpiLoading, kpis),
+          const SizedBox(height: 14),
           _buildGlobalTopKpis(data, kpis, kpiFilters),
           const SizedBox(height: 14),
-
-          // 3. Global Filter Bar (Business Type, Date, Lead Type)
-          _buildGlobalFilterBar(kpiFilters, isKpiLoading, kpis),
-          const SizedBox(height: 14),
-
-          // 4. Telecaller Section KPIs
+          _buildJourneySection(data, kpis, kpiFilters),
+          const SizedBox(height: 16),
+          const DashSectionTitle(
+            title: 'Locality Intelligence',
+            tag: 'Supply vs Demand',
+          ),
+          const SizedBox(height: 10),
+          InventoryDemandAnalyticsSection(
+            businessType: kpiFilters.businessType,
+            filterParams: kpiFilters,
+          ),
+          const SizedBox(height: 16),
+          _buildPipelineFunnelSection(kpiFilters),
+          const SizedBox(height: 16),
           if (_isTelecallerEnabled) ...[
             _buildTelecallerKpisSection(data, kpis, kpiFilters),
             const SizedBox(height: 14),
           ],
-
-          // 5. Sales Section KPIs
           _buildSalesKpisSection(data, kpis, kpiFilters),
           const SizedBox(height: 14),
-
-          // 6. Dynamic Custom KPIs (if configured)
           _buildDynamicCustomKpisSection(kpis, kpiFilters),
           const SizedBox(height: 16),
-
-          // 7. Authoritative Lead Pipeline Funnel Bar (above Locality Intelligence)
-          _buildPipelineFunnelSection(kpiFilters),
-          const SizedBox(height: 16),
-
-          // Inventory & Demand Analytics Section (Locality Intelligence)
-          InventoryDemandAnalyticsSection(
-            businessType: kpiFilters.businessType,
-          ),
-          const SizedBox(height: 16),
-
-
-          // 4. Middle Section Widgets
           recentPropsWidget,
           const SizedBox(height: 16),
           scheduleWidget,
@@ -739,405 +737,195 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _buildGlobalFilterBar(KpiFilterParams kpiFilters, bool isKpiLoading, DashboardKpisResponse? kpis) {
-    final isDark = ThemeManager().isDarkMode;
-    final dateRangeText = _computeDateRangeDisplay(kpiFilters, kpis);
-    final isMobile = CRMBreakpoints.isPhone(context);
+  String _periodLabel(KpiFilterParams filters, DashboardKpisResponse? kpis) {
+    final filter = filters.dateFilter.trim().toLowerCase();
+    if (filter.startsWith('custom') && filters.startDate != null) {
+      return '${filters.startDate} → ${filters.endDate}';
+    }
+    if (filter == 'today') return 'Today';
+    if (filter == 'weekly' || filter == 'week') return 'Weekly';
+    if (filter == 'yearly' || filter == 'year') return 'Yearly';
+    if (filter == 'all') return 'All time';
+    final display = _computeDateRangeDisplay(filters, kpis);
+    if (display.isNotEmpty && filter == 'monthly') {
+      // Prefer month name when available from API display
+      final now = DateTime.now();
+      return DateFormat('MMMM yyyy').format(now);
+    }
+    return 'Monthly';
+  }
 
-    if (isMobile) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E293B) : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-          ),
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          physics: const BouncingScrollPhysics(),
-          child: Row(
+  int _appliedFilterCount(KpiFilterParams filters) {
+    var n = 0;
+    if (filters.businessType != 'Both') n++;
+    if (filters.leadType != 'Both') n++;
+    final d = filters.dateFilter.toLowerCase();
+    if (d != 'monthly' && d != 'month' && d.isNotEmpty) n++;
+    return n;
+  }
+
+  Future<void> _pickFilterMenu({
+    required String title,
+    required List<String> options,
+    required String current,
+    required ValueChanged<String> onPick,
+  }) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // 1. Business Type (Left side)
-              Text(
-                'Business:',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                height: 30,
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildFilterPill('Rent', kpiFilters.businessType == 'Rent', () {
-                      ThemeManager().setRentMode(true);
-                      setState(() => _propertyPage = 1);
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Rent'));
-                    }, isDark),
-                    _buildFilterPill('Re-sale', kpiFilters.businessType == 'Re-sale', () {
-                      ThemeManager().setRentMode(false);
-                      setState(() => _propertyPage = 1);
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Re-sale'));
-                    }, isDark),
-                    _buildFilterPill('Both', kpiFilters.businessType == 'Both', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Both'));
-                    }, isDark),
-                  ],
-                ),
-              ),
-
-              // Separator
-              Container(
-                height: 18,
-                width: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 10),
-                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-              ),
-
-              // 2. Date Filter (Center)
-              Text(
-                'Date:',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                height: 30,
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildFilterPill('Today', kpiFilters.dateFilter == 'Today', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(dateFilter: 'Today'));
-                    }, isDark),
-                    _buildFilterPill('Weekly', kpiFilters.dateFilter == 'Weekly', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(dateFilter: 'Weekly'));
-                    }, isDark),
-                    _buildFilterPill('Monthly', kpiFilters.dateFilter == 'Monthly', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(dateFilter: 'Monthly'));
-                    }, isDark),
-                    _buildFilterPill('Yearly', kpiFilters.dateFilter == 'Yearly', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(dateFilter: 'Yearly'));
-                    }, isDark),
-                    _buildFilterPill(
-                      kpiFilters.dateFilter.startsWith('Custom') && kpiFilters.startDate != null
-                          ? '${kpiFilters.startDate} ~ ${kpiFilters.endDate}'
-                          : 'Custom Range',
-                      kpiFilters.dateFilter.startsWith('Custom'),
-                      () => _pickCustomDateRange(context, kpiFilters),
-                      isDark,
-                    ),
-                  ],
-                ),
-              ),
-              if (dateRangeText.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                Container(
-                  height: 30,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  decoration: BoxDecoration(
-                    color: ThemeManager().primaryColor.withValues(alpha: isDark ? 0.2 : 0.08),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: ThemeManager().primaryColor.withValues(alpha: isDark ? 0.35 : 0.2),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: DashTokens.ink(ctx),
                     ),
                   ),
-                  alignment: Alignment.center,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.calendar_today_rounded,
-                        size: 12,
-                        color: ThemeManager().primaryColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        dateRangeText,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: ThemeManager().primaryColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-
-              // Separator
-              Container(
-                height: 18,
-                width: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 10),
-                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-              ),
-
-              // 3. Lead Type Filter (Right side)
-              Text(
-                'Lead Type:',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
                 ),
               ),
-              const SizedBox(width: 6),
-              Container(
-                height: 30,
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(8),
+              for (final opt in options)
+                ListTile(
+                  title: Text(opt),
+                  trailing: opt == current
+                      ? Icon(Icons.check_rounded, color: DashTokens.greenOf(ctx), size: 18)
+                      : null,
+                  onTap: () => Navigator.pop(ctx, opt),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildFilterPill('Both', kpiFilters.leadType == 'Both', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(leadType: 'Both'));
-                    }, isDark),
-                    _buildFilterPill('Listing', kpiFilters.leadType == 'Listing', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(leadType: 'Listing'));
-                    }, isDark),
-                    _buildFilterPill('Requirement', kpiFilters.leadType == 'Requirement', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(leadType: 'Requirement'));
-                    }, isDark),
-                  ],
-                ),
-              ),
-              if (isKpiLoading) ...[
-                const SizedBox(width: 8),
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ],
+              const SizedBox(height: 8),
             ],
           ),
-        ),
-      );
-    }
+        );
+      },
+    );
+    if (picked != null && picked != current) onPick(picked);
+  }
+
+  /// HTML `.filters` — Period / Business / Lead Type selects + applied chip.
+  Widget _buildHtmlFilterBar(
+    KpiFilterParams kpiFilters,
+    bool isKpiLoading,
+    DashboardKpisResponse? kpis,
+  ) {
+    final applied = _appliedFilterCount(kpiFilters);
+    final period = _periodLabel(kpiFilters, kpis);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        color: DashTokens.panelBg(context),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-        ),
+        border: Border.all(color: DashTokens.line(context)),
       ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 10,
+      child: Stack(
         children: [
-          // 1. Business Type Filter: Rent (default), Re-sale, Both
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Business:',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  height: 32,
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildFilterPill('Rent', kpiFilters.businessType == 'Rent', () {
-                        ThemeManager().setRentMode(true);
-                        setState(() => _propertyPage = 1);
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Rent'));
-                      }, isDark),
-                      _buildFilterPill('Re-sale', kpiFilters.businessType == 'Re-sale', () {
-                        ThemeManager().setRentMode(false);
-                        setState(() => _propertyPage = 1);
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Re-sale'));
-                      }, isDark),
-                      _buildFilterPill('Both', kpiFilters.businessType == 'Both', () {
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Both'));
-                      }, isDark),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // 2. Date Filter: Today, Weekly (default), Monthly, Yearly, Custom Range
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width - 64),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Date:',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    height: 32,
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _buildFilterPill('Today', kpiFilters.dateFilter == 'Today', () {
-                          context.read<DashboardBloc>().add(const UpdateKpiFilter(dateFilter: 'Today'));
-                        }, isDark),
-                        _buildFilterPill('Weekly', kpiFilters.dateFilter == 'Weekly', () {
-                          context.read<DashboardBloc>().add(const UpdateKpiFilter(dateFilter: 'Weekly'));
-                        }, isDark),
-                        _buildFilterPill('Monthly', kpiFilters.dateFilter == 'Monthly', () {
-                          context.read<DashboardBloc>().add(const UpdateKpiFilter(dateFilter: 'Monthly'));
-                        }, isDark),
-                        _buildFilterPill('Yearly', kpiFilters.dateFilter == 'Yearly', () {
-                          context.read<DashboardBloc>().add(const UpdateKpiFilter(dateFilter: 'Yearly'));
-                        }, isDark),
-                        _buildFilterPill(
-                          kpiFilters.dateFilter.startsWith('Custom') && kpiFilters.startDate != null
-                              ? '${kpiFilters.startDate} ~ ${kpiFilters.endDate}'
-                              : 'Custom Range',
-                          kpiFilters.dateFilter.startsWith('Custom'),
-                          () => _pickCustomDateRange(context, kpiFilters),
-                          isDark,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (dateRangeText.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      height: 32,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: ThemeManager().primaryColor.withValues(alpha: isDark ? 0.2 : 0.08),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: ThemeManager().primaryColor.withValues(alpha: isDark ? 0.35 : 0.2),
-                        ),
-                      ),
-                      alignment: Alignment.center,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.calendar_today_rounded,
-                            size: 13,
-                            color: ThemeManager().primaryColor,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            dateRangeText,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: ThemeManager().primaryColor,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
+          Positioned(
+            top: 0,
+            left: 0,
+            child: Text(
+              'FILTER DASHBOARD',
+              style: TextStyle(
+                fontSize: 8,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.3,
+                color: DashTokens.muted(context),
               ),
             ),
           ),
-
-          // 3. Lead Type Filter & Loading Indicator
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(
-                  'Lead Type:',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                DashFilterSelect(
+                  label: 'Period',
+                  value: period,
+                  onTap: () async {
+                    await _pickFilterMenu(
+                      title: 'Period',
+                      options: const ['Today', 'Weekly', 'Monthly', 'Yearly', 'Custom Range'],
+                      current: period.startsWith('Custom') || period.contains('→')
+                          ? 'Custom Range'
+                          : (['Today', 'Weekly', 'Monthly', 'Yearly'].contains(period)
+                              ? period
+                              : 'Monthly'),
+                      onPick: (v) {
+                        if (v == 'Custom Range') {
+                          _pickCustomDateRange(context, kpiFilters);
+                        } else {
+                          context.read<DashboardBloc>().add(UpdateKpiFilter(dateFilter: v));
+                        }
+                      },
+                    );
+                  },
+                ),
+                DashFilterSelect(
+                  label: 'Business',
+                  value: kpiFilters.businessType,
+                  onTap: () => _pickFilterMenu(
+                    title: 'Business',
+                    options: const ['Rent', 'Re-sale', 'Both'],
+                    current: kpiFilters.businessType,
+                    onPick: (v) {
+                      if (v == 'Rent') ThemeManager().setRentMode(true);
+                      if (v == 'Re-sale') ThemeManager().setRentMode(false);
+                      setState(() => _propertyPage = 1);
+                      context.read<DashboardBloc>().add(UpdateKpiFilter(businessType: v));
+                    },
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  height: 32,
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildFilterPill('Both', kpiFilters.leadType == 'Both', () {
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(leadType: 'Both'));
-                      }, isDark),
-                      _buildFilterPill('Listing', kpiFilters.leadType == 'Listing', () {
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(leadType: 'Listing'));
-                      }, isDark),
-                      _buildFilterPill('Requirement', kpiFilters.leadType == 'Requirement', () {
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(leadType: 'Requirement'));
-                      }, isDark),
-                    ],
+                DashFilterSelect(
+                  label: 'Lead Type',
+                  value: kpiFilters.leadType,
+                  onTap: () => _pickFilterMenu(
+                    title: 'Lead Type',
+                    options: const ['Both', 'Listing', 'Requirement'],
+                    current: kpiFilters.leadType,
+                    onPick: (v) {
+                      context.read<DashboardBloc>().add(UpdateKpiFilter(leadType: v));
+                    },
                   ),
                 ),
-                if (isKpiLoading) ...[
-                  const SizedBox(width: 10),
+                if (applied > 0)
+                  DashAppliedChip(
+                    count: applied,
+                    onClear: () {
+                      ThemeManager().setRentMode(true);
+                      setState(() => _propertyPage = 1);
+                      context.read<DashboardBloc>().add(const UpdateKpiFilter(
+                            businessType: 'Both',
+                            dateFilter: 'Monthly',
+                            leadType: 'Both',
+                          ));
+                    },
+                  ),
+                if (isKpiLoading)
                   const SizedBox(
                     width: 14,
                     height: 14,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
-                ],
               ],
             ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildGlobalFilterBar(KpiFilterParams kpiFilters, bool isKpiLoading, DashboardKpisResponse? kpis) {
+    // Legacy segmented filter kept for any residual callers; prefer `_buildHtmlFilterBar`.
+    return _buildHtmlFilterBar(kpiFilters, isKpiLoading, kpis);
   }
 
   Future<void> _pickCustomDateRange(BuildContext context, KpiFilterParams current) async {
@@ -1210,7 +998,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     VoidCallback onTap,
     bool isDark,
   ) {
-    final primaryColor = ThemeManager().primaryColor;
+    final selectedColor = DashTokens.greenOf(context);
 
     return GestureDetector(
       onTap: onTap,
@@ -1225,7 +1013,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           boxShadow: isSelected
               ? [
                   BoxShadow(
-                    color: Colors.black.withOpacity(isDark ? 0.2 : 0.05),
+                    color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
                     blurRadius: 3,
                     offset: const Offset(0, 1),
                   ),
@@ -1236,9 +1024,9 @@ class _DashboardScreenState extends State<DashboardScreen>
           label,
           style: TextStyle(
             fontSize: 11.5,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
             color: isSelected
-                ? primaryColor
+                ? selectedColor
                 : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
           ),
         ),
@@ -1379,11 +1167,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     DashboardKpisResponse? kpis,
     KpiFilterParams kpiFilters,
   ) {
-    final themeManager = ThemeManager();
-    final primaryColor = themeManager.primaryColor;
-
     final bool enableInv = kpis?.isKpiEnabled('available_inventory') ?? true;
     final bool enableLeads = kpis?.isKpiEnabled('total_leads') ?? true;
+    final bool enableTelecallers =
+        _isTelecallerEnabled && (kpis?.isKpiEnabled('telecallers') ?? true);
 
     // Strictly independent of filters: always shows all available inventory and all total leads
     final invCount = (kpis != null && kpis.counts.allAvailableInventory > 0)
@@ -1398,16 +1185,18 @@ class _DashboardScreenState extends State<DashboardScreen>
             ? data.summary.requirements
             : (data.summary.rentalRequirements + data.summary.resaleRequirements));
 
-    final cards = <Widget>[];
+    final telecallersCount = kpis?.counts.telecallers ?? 0;
 
-    // 1. Available Inventory (Independent of filters: Clickable Drilldown)
+    final cards = <Widget>[];
+    var anim = 0;
+
     if (enableInv) {
       cards.add(
-        StatCard(
-          title: 'Available Inventory',
+        DashStatCard(
+          label: 'Available Inventory',
           value: '$invCount',
-          icon: Icons.home_work_rounded,
-          accentColor: primaryColor,
+          dot: DashTokens.green2,
+          animIndex: anim++,
           onTap: () async {
             await KpiDrilldownDialogs.showInventoryDrilldown(
               context,
@@ -1425,14 +1214,13 @@ class _DashboardScreenState extends State<DashboardScreen>
       );
     }
 
-    // 2. Total Leads (Independent of filters: Clickable Drilldown)
     if (enableLeads) {
       cards.add(
-        StatCard(
-          title: 'Total Leads',
+        DashStatCard(
+          label: 'Total Leads',
           value: '$leadsCount',
-          icon: Icons.assignment_rounded,
-          accentColor: const Color(0xFF6366F1),
+          dot: DashTokens.indigo,
+          animIndex: anim++,
           onTap: () async {
             await KpiDrilldownDialogs.showLeadsDrilldown(
               context,
@@ -1450,9 +1238,164 @@ class _DashboardScreenState extends State<DashboardScreen>
       );
     }
 
+    if (enableTelecallers) {
+      cards.add(
+        DashStatCard(
+          label: 'Telecallers',
+          value: '$telecallersCount',
+          dot: DashTokens.cyan,
+          animIndex: anim++,
+          onTap: () async {
+            await KpiDrilldownDialogs.showTelecallersDrilldown(
+              context,
+              params: kpiFilters,
+            );
+            if (mounted) {
+              context.read<DashboardBloc>().add(RefreshDashboard());
+            }
+          },
+        ),
+      );
+    }
+
     if (cards.isEmpty) return const SizedBox.shrink();
 
-    return _buildCardGrid(cards, maxCols: 2);
+    // HTML `.stats` is a compact horizontal row — not a stretched grid.
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: cards,
+      ),
+    );
+  }
+
+  String _journeyActivityLabel(KpiFilterParams filters) {
+    switch (filters.dateFilter.toLowerCase()) {
+      case 'weekly':
+      case 'week':
+        return 'Weekly';
+      case 'yearly':
+      case 'year':
+        return 'Yearly';
+      case 'custom':
+        return 'Custom';
+      case 'all':
+        return 'All time';
+      default:
+        return 'Monthly';
+    }
+  }
+
+  Widget _buildJourneySection(
+    DashboardData data,
+    DashboardKpisResponse? kpis,
+    KpiFilterParams kpiFilters,
+  ) {
+    final leadsCount = (kpis != null && kpis.counts.allTotalLeads > 0)
+        ? kpis.counts.allTotalLeads
+        : (data.summary.requirements > 0
+            ? data.summary.requirements
+            : (data.summary.rentalRequirements + data.summary.resaleRequirements));
+    final telecallersCount = kpis?.counts.telecallers ?? 0;
+    final allocCount = kpis?.counts.leadsAllocated ?? 0;
+    final salesUsers = kpis?.counts.salesUsers ?? 0;
+    final assignedSales = kpis?.counts.assignedToSales ?? 0;
+    final dealWon = kpis?.counts.dealWon ?? 0;
+    final rejected = kpis?.counts.rejectedAfterSiteVisit ?? 0;
+    final followupsToday = data.followups.length;
+    final dueVisits = data.siteVisits.length;
+
+    return DashJourneyRow(
+      activityLabel: _journeyActivityLabel(kpiFilters),
+      items: [
+        DashJourneyItem(
+          tag: 'Leads',
+          theme: DashTokens.blue,
+          number: '$leadsCount',
+          description: 'All-time leads',
+          cta: 'View details',
+          onTap: () async {
+            await KpiDrilldownDialogs.showLeadsDrilldown(
+              context,
+              params: const KpiFilterParams(
+                businessType: 'Both',
+                dateFilter: 'All',
+                leadType: 'Both',
+              ),
+            );
+            if (mounted) context.read<DashboardBloc>().add(RefreshDashboard());
+          },
+        ),
+        DashJourneyItem(
+          tag: 'Telecallers',
+          theme: const Color(0xFF0D9488),
+          number: '$telecallersCount',
+          description: '$allocCount allocated · $telecallersCount telecallers',
+          cta: 'View details',
+          pills: [
+            DashJourneyPill(label: 'Allocated', value: '$allocCount'),
+            DashJourneyPill(label: 'Active', value: '$telecallersCount'),
+          ],
+          visible: _isTelecallerEnabled,
+          onTap: () async {
+            await KpiDrilldownDialogs.showTelecallersDrilldown(
+              context,
+              params: kpiFilters,
+            );
+            if (mounted) context.read<DashboardBloc>().add(RefreshDashboard());
+          },
+        ),
+        DashJourneyItem(
+          tag: 'Sales',
+          theme: DashTokens.violet,
+          number: '$salesUsers',
+          description: 'Interested leads to sales',
+          cta: 'View sales journey',
+          pills: [
+            DashJourneyPill(label: 'Assigned', value: '$assignedSales'),
+          ],
+          onTap: () async {
+            await KpiDrilldownDialogs.showAssignedToSalesDrilldown(
+              context,
+              params: kpiFilters,
+            );
+            if (mounted) context.read<DashboardBloc>().add(RefreshDashboard());
+          },
+        ),
+        DashJourneyItem(
+          tag: 'Follow-ups',
+          theme: DashTokens.amber,
+          number: '$followupsToday',
+          description: 'Scheduled follow-ups & callbacks',
+          cta: 'View follow-ups',
+          pills: [
+            DashJourneyPill(label: 'Today', value: '$followupsToday'),
+            DashJourneyPill(label: 'Visits', value: '$dueVisits'),
+          ],
+          onTap: () => context.go('/requirements?tab=Follow-ups'),
+        ),
+        DashJourneyItem(
+          tag: 'Deals',
+          theme: DashTokens.green,
+          number: '$dealWon',
+          description: 'Won and rejected deals',
+          cta: 'View deal details',
+          pills: [
+            DashJourneyPill(label: 'Won', value: '$dealWon'),
+            DashJourneyPill(label: 'Rejected', value: '$rejected'),
+          ],
+          onTap: () async {
+            await KpiDrilldownDialogs.showDealWonDrilldown(
+              context,
+              params: kpiFilters,
+            );
+            if (mounted) context.read<DashboardBloc>().add(RefreshDashboard());
+          },
+        ),
+      ],
+    );
   }
 
   Widget _buildTelecallerKpisSection(
