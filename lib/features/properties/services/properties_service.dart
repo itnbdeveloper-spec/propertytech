@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import '../../../core/api/api_client.dart';
+import '../../../core/api/api_constants.dart';
 import '../../../core/api/api_exception.dart';
 
 class PropertiesService {
@@ -248,6 +249,16 @@ class PropertiesService {
     }
   }
 
+  Future<void> deleteLookup(String masterType, String id) async {
+    try {
+      await _apiClient.delete('/lookup/$masterType/$id');
+    } on DioException catch (e) {
+      throw ApiException.fromDioException(e);
+    } catch (e) {
+      throw ApiException(message: e.toString());
+    }
+  }
+
   Future<Map<String, dynamic>> checkDuplicate(Map<String, dynamic> checkParams) async {
     try {
       final response = await _apiClient.post('/properties/check-duplicate', checkParams);
@@ -418,6 +429,41 @@ class PropertiesService {
         return data['alias'] as Map<String, dynamic>? ?? {};
       }
       return {};
+    } on DioException catch (e) {
+      throw ApiException.fromDioException(e);
+    } catch (e) {
+      throw ApiException(message: e.toString());
+    }
+  }
+
+  Future<List<String>> getMyShortlistedPropertyIds() async {
+    try {
+      final res = await _apiClient.get(ApiConstants.propertyShortlistsMe);
+      if (res.data is Map<String, dynamic>) {
+        final data = res.data['data'] as Map<String, dynamic>? ?? {};
+        final list = data['propertyIds'] as List<dynamic>? ?? [];
+        return list.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+      }
+      return [];
+    } on DioException catch (e) {
+      throw ApiException.fromDioException(e);
+    } catch (e) {
+      throw ApiException(message: e.toString());
+    }
+  }
+
+  Future<List<String>> togglePropertyShortlist(String propertyId) async {
+    try {
+      final res = await _apiClient.post(
+        ApiConstants.togglePropertyShortlist(propertyId),
+        <String, dynamic>{},
+      );
+      if (res.data is Map<String, dynamic>) {
+        final data = res.data['data'] as Map<String, dynamic>? ?? {};
+        final list = data['propertyIds'] as List<dynamic>? ?? [];
+        return list.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+      }
+      return [];
     } on DioException catch (e) {
       throw ApiException.fromDioException(e);
     } catch (e) {

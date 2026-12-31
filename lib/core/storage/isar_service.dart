@@ -28,10 +28,12 @@ class IsarService {
 
     if (kIsWeb) {
       print("🌐 [ISAR WEB] Bypassing Isar.open. Running local repositories in-memory.");
-      await LookupLocalRepository().loadInMemoryCache();
-      await PropertyLocalRepository().loadInMemoryCache();
-      await RequirementLocalRepository().loadInMemoryCache();
-      await FollowupLocalRepository().loadInMemoryCache();
+      await Future.wait([
+        LookupLocalRepository().loadInMemoryCache(),
+        PropertyLocalRepository().loadInMemoryCache(),
+        RequirementLocalRepository().loadInMemoryCache(),
+        FollowupLocalRepository().loadInMemoryCache(),
+      ]);
       return;
     }
 

@@ -109,6 +109,7 @@ class RequirementsBloc extends Bloc<RequirementsEvent, RequirementsState> {
   final RequirementsRepository requirementsRepository;
   FetchRequirementsEvent? _lastFetchEvent;
   StreamSubscription? _requirementsSubscription;
+  List<RequirementModel> _lastKnownRequirements = const [];
 
   RequirementsBloc({required this.requirementsRepository}) : super(RequirementsInitial()) {
     on<FetchRequirementsEvent>(_onFetchRequirements);
@@ -159,6 +160,7 @@ class RequirementsBloc extends Bloc<RequirementsEvent, RequirementsState> {
         refreshFromServer: event.refreshFromServer,
         forceRefresh: event.forceRefresh,
       );
+      _lastKnownRequirements = list;
       emit(RequirementsLoaded(requirements: list, isSilentRefreshing: false));
     } catch (e) {
       if (!hasExistingData) {
@@ -254,16 +256,16 @@ class RequirementsBloc extends Bloc<RequirementsEvent, RequirementsState> {
     try {
       final updated = await requirementsRepository.updateLeadStatus(event.requirement);
 
-      List<RequirementModel> next = [updated];
-      if (state is RequirementsLoaded) {
-        final current = state as RequirementsLoaded;
-        final patched = current.requirements.map((r) {
-          return r.id == updated.id ? updated : r;
-        }).toList();
-        final exists = current.requirements.any((r) => r.id == updated.id);
-        next = exists ? patched : [...current.requirements, updated];
-        emit(RequirementsLoaded(requirements: next));
-      }
+      final List<RequirementModel> source = state is RequirementsLoaded
+          ? (state as RequirementsLoaded).requirements
+          : _lastKnownRequirements;
+      final patched = source.map((r) {
+        return r.id == updated.id ? updated : r;
+      }).toList();
+      final exists = source.any((r) => r.id == updated.id);
+      final List<RequirementModel> next = exists ? patched : [...source, updated];
+      _lastKnownRequirements = next;
+      emit(RequirementsLoaded(requirements: next));
 
       emit(RequirementsSuccess(
         "Status updated successfully.",

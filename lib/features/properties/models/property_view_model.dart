@@ -213,6 +213,39 @@ class PropertyListItemViewModel {
 /// Standalone filter and sorting pipeline for Property records.
 /// Executes completely outside of widget build() methods.
 class PropertyFilterEngine {
+  static bool matchesListingTab(
+    String propertyListingName,
+    String activeListingTab, {
+    PropertyMetadataModel? metadata,
+  }) {
+    final lt = propertyListingName.trim().toLowerCase();
+    final tab = activeListingTab.trim().toLowerCase();
+    if (tab == 'rent') return lt.contains('rent');
+    if (tab == 're-sale' || tab == 'resale') {
+      final hasSeparateSale = metadata?.listingTypes.any(
+            (l) => l.name.trim().toLowerCase() == 'sale',
+          ) ??
+          false;
+      if (hasSeparateSale) {
+        return lt == 'resale' ||
+            lt == 're-sale' ||
+            lt.contains('resale') ||
+            lt.contains('re-sale');
+      }
+      return lt.contains('sale') ||
+          lt.contains('resale') ||
+          lt.contains('re-sale') ||
+          !lt.contains('rent');
+    }
+    if (tab == 'sale') {
+      return lt == 'sale' ||
+          (lt.contains('sale') &&
+              !lt.contains('resale') &&
+              !lt.contains('re-sale'));
+    }
+    return lt == tab;
+  }
+
   static List<PropertyListItemViewModel> filterAndSort({
     required List<PropertyListItemViewModel> items,
     required String activeListingTab,
@@ -230,6 +263,7 @@ class PropertyFilterEngine {
     String? currentUserName,
     String? currentUserEmail,
     bool archiveTabOnly = false,
+    bool includeArchived = false,
     Set<String> archivedPropertyIds = const {},
     String? selectedStatusFilter,
     String? activeBhkFilter,
@@ -287,7 +321,6 @@ class PropertyFilterEngine {
       }
     }
 
-    final isRentTab = activeListingTab == 'Rent';
     final lowerStatusFilter = selectedStatusFilter?.toLowerCase();
 
     // Pre-calculate selected area tokens ONCE outside the loop
@@ -354,12 +387,10 @@ class PropertyFilterEngine {
         continue;
       }
 
-      // 1. Listing tab (Rent vs Re-Sale)
-      final ltName = p.listingTypeName.toLowerCase();
-      final matchesListing = isRentTab
-          ? ltName.contains('rent')
-          : (ltName.contains('sale') || ltName.contains('resale') || !ltName.contains('rent'));
-      if (!matchesListing) continue;
+      // 1. Listing tab (Rent, Re-Sale, Sale, or any custom listing type)
+      if (!matchesListingTab(p.listingTypeName, activeListingTab, metadata: metadata)) {
+        continue;
+      }
 
       // 2. Category Dropdown
       if (selectedCategory != null && p.categoryId != selectedCategory) {
@@ -508,8 +539,10 @@ class PropertyFilterEngine {
       }
 
       // 7. Archive filter
-      final isArchived = archivedPropertyIds.contains(p.id);
-      if (archiveTabOnly ? !isArchived : isArchived) continue;
+      if (!includeArchived) {
+        final isArchived = archivedPropertyIds.contains(p.id);
+        if (archiveTabOnly ? !isArchived : isArchived) continue;
+      }
 
       // 8. Status filter
       if (lowerStatusFilter != null && p.propertyStatusName.toLowerCase() != lowerStatusFilter) {

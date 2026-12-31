@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/property_model.dart';
 import '../services/properties_service.dart';
 import '../../../core/storage/repository_coordinator.dart';
@@ -7,6 +8,7 @@ import '../../../core/storage/model_mappers.dart';
 import '../../../core/storage/local_repositories.dart';
 import '../../../core/storage/performance_logger.dart';
 import '../../../core/api/api_exception.dart';
+import '../../../core/security/role_guard.dart';
 
 class PropertiesRepository {
   final PropertiesService _propertiesService = PropertiesService();
@@ -387,6 +389,9 @@ class PropertiesRepository {
       if ((propMap['property_images'] == null || (propMap['property_images'] as List).isEmpty) && propertyData['images'] != null) {
         propMap['images'] = propertyData['images'];
       }
+      if ((propMap['property_videos'] == null || (propMap['property_videos'] as List).isEmpty) && propertyData['videos'] != null) {
+        propMap['videos'] = propertyData['videos'];
+      }
       final fresh = PropertyModel.fromJson(propMap);
 
       await _coordinator.propertyLocal.saveProperties([fresh.toLocal()]);
@@ -469,22 +474,45 @@ class PropertiesRepository {
       }
 
       await _coordinator.propertyLocal.saveProperties([fresh.toLocal()]);
+      _lastRefreshAt = null;
       _coordinator.refreshProperties();
       return fresh;
     } catch (e) {
+      if (e is ApiException && e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
+        rethrow;
+      }
       PropertyModel fresh;
       if (existingModel != null) {
-        String? newPortalStatus = existingModel.portalStatus;
-        if (propertyData.containsKey('portal_status')) {
-          newPortalStatus = propertyData['portal_status'] as String?;
-        }
-        String? newStatusId = existingModel.propertyStatusId;
-        if (propertyData.containsKey('property_status_id')) {
-          newStatusId = propertyData['property_status_id'] as String?;
-        }
-        fresh = existingModel.copyWith(
-          portalStatus: newPortalStatus,
-          propertyStatusId: newStatusId,
+        final merged = Map<String, dynamic>.from(existingModel.toJson());
+        merged.addAll(propertyData);
+        merged['id'] = existingModel.id;
+        merged['property_code'] = existingModel.propertyCode;
+        merged['created_at'] = existingModel.createdAt.toIso8601String();
+        merged['created_by'] = existingModel.createdBy;
+        merged['category_name'] = existingModel.categoryName;
+        merged['property_type_name'] = existingModel.propertyTypeName;
+        merged['listing_type_name'] = existingModel.listingTypeName;
+        merged['property_status_name'] = existingModel.propertyStatusName;
+        merged['city_name'] = existingModel.cityName;
+        merged['area_name'] = existingModel.areaName;
+        merged['pincode'] = existingModel.pincode;
+        fresh = PropertyModel.fromJson(merged).copyWith(
+          categoryName: existingModel.categoryName,
+          propertyTypeName: existingModel.propertyTypeName,
+          listingTypeName: existingModel.listingTypeName,
+          propertyStatusName: existingModel.propertyStatusName,
+          cityName: existingModel.cityName,
+          areaName: existingModel.areaName,
+          pincode: existingModel.pincode,
+          configurationName: existingModel.configurationName,
+          furnishingTypeName: existingModel.furnishingTypeName,
+          facingTypeName: existingModel.facingTypeName,
+          ownershipTypeName: existingModel.ownershipTypeName,
+          brokerageTypeName: existingModel.brokerageTypeName,
+          createdByName: existingModel.createdByName,
+          isVerified: existingModel.isVerified,
+          adminId: existingModel.adminId,
+          organizationId: existingModel.organizationId,
         );
       } else {
         final freshData = Map<String, dynamic>.from(propertyData);
@@ -595,13 +623,13 @@ class PropertiesRepository {
         return model;
       } else {
         final model = LookupItem.fromJson(item);
-        final category = masterType == 'property-category' ? 'property_category' :
+        final category = (masterType == 'category' || masterType == 'property-category') ? 'property_category' :
                          masterType == 'property-type' ? 'property_type' :
                          masterType == 'listing-type' ? 'listing_type' :
-                         masterType == 'facing-type' ? 'facing_type' :
+                         (masterType == 'facing' || masterType == 'facing-type') ? 'facing_type' :
                          masterType == 'furnishing-type' ? 'furnishing_type' :
                          masterType == 'ownership-type' ? 'ownership_type' :
-                         masterType == 'brokerage-type' ? 'brokerage_type' : masterType;
+                         (masterType == 'brokerage' || masterType == 'brokerage-type') ? 'brokerage_type' : masterType;
         await _coordinator.lookupLocal.saveSingleLookup(model.toLocal(category));
         _coordinator.refreshLookups();
         return model;
@@ -619,6 +647,12 @@ class PropertiesRepository {
 
       return LookupItem(id: tempId, name: payload['name'] ?? payload['city_name'] ?? '');
     }
+  }
+
+  Future<void> deleteLookup(String masterType, String id) async {
+    await _propertiesService.deleteLookup(masterType, id);
+    await _coordinator.lookupLocal.deleteLookups([id]);
+    _coordinator.refreshLookups();
   }
 
   Future<List<PropertyModel>> searchPropertiesServer(
@@ -651,5 +685,37 @@ class PropertiesRepository {
       // Offline fallback: no duplicate error to block user creation
       return {'isDuplicate': false};
     }
+  }
+
+  String _shortlistPrefsKey() {
+    final uid = RoleGuard.currentUser?.id.trim() ?? '';
+    return uid.isNotEmpty ? 'shortlisted_properties_$uid' : 'shortlisted_properties';
+  }
+
+  Future<Set<String>> getMyShortlistedPropertyIds() async {
+    final key = _shortlistPrefsKey();
+    try {
+      final ids = await _propertiesService.getMyShortlistedPropertyIds();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(key, ids);
+      return ids.toSet();
+    } catch (_) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        return (prefs.getStringList(key) ?? const <String>[]).toSet();
+      } catch (_) {
+        return <String>{};
+      }
+    }
+  }
+
+  Future<Set<String>> togglePropertyShortlist(String propertyId) async {
+    final key = _shortlistPrefsKey();
+    final ids = await _propertiesService.togglePropertyShortlist(propertyId);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(key, ids);
+    } catch (_) {}
+    return ids.toSet();
   }
 }

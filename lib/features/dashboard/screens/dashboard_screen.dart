@@ -51,6 +51,8 @@ import '../../requirements/screens/requirements_screen.dart';
 import '../../integration/services/integration_service.dart';
 import '../widgets/pipeline_funnel_bar.dart';
 import '../widgets/pipeline_stage_drilldown_dialog.dart';
+import '../widgets/dashboard_reference_widgets.dart';
+import '../widgets/dashboard_kpi_modals.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -67,11 +69,13 @@ class _DashboardScreenState extends State<DashboardScreen>
   // Pagination states
   int _propertyPage = 1;
   static const int _propertiesPerPage = 8;
+  int _animEpoch = 0;
 
   bool _isLoadingProperty = false;
   late AnimationController _nameShimmerController;
   static bool _greetingPlayedThisSession = false;
   final Map<String, Future<PropertyModel?>> _propertyDetailFutures = {};
+  final GlobalKey _recentFilterBtnKey = GlobalKey();
   final DashboardRepository _dashboardRepository = DashboardRepository();
 
   bool get _isRent => ThemeManager().isRentMode;
@@ -201,6 +205,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void initState() {
     super.initState();
+    _animEpoch++;
     PermissionMatrixService.instance.addListener(_onPermissionsMatrixChanged);
     _allocationTargetRole = IntegrationService().lastTargetRole ?? 'Telecaller';
     IntegrationService().addListener(_onAllocationRoleChanged);
@@ -421,12 +426,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                           ),
                           const SizedBox(height: 16),
 
-                          // 2. Global Top KPIs (Available Inventory & Total Leads)
-                          _buildGlobalTopKpis(data, kpis, kpiFilters),
-                          const SizedBox(height: 16),
-
-                          // 3. Global Filter Bar (Business Type, Date, Lead Type)
+                          // 2. Reference Filter Bar (#dashFilters)
                           _buildGlobalFilterBar(kpiFilters, isKpiLoading, kpis),
+                          const SizedBox(height: 14),
+
+                          // 3. Compact Top Stats Strip (.stats)
+                          _buildGlobalTopKpis(data, kpis, kpiFilters),
                           const SizedBox(height: 16),
 
                           // 4. Responsive Main Content Area
@@ -437,73 +442,94 @@ class _DashboardScreenState extends State<DashboardScreen>
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  // Telecaller Section KPIs
-                                  if (_isTelecallerEnabled) ...[
-                                    _buildTelecallerKpisSection(data, kpis, kpiFilters),
-                                    const SizedBox(height: 16),
-                                  ],
+                                  // Lead Conversion Journey (.journey)
+                                  KeyedSubtree(
+                                    key: ValueKey('journey_$_animEpoch'),
+                                    child: _buildLeadConversionJourney(
+                                        data, kpis, kpiFilters),
+                                  ),
+                                  const SizedBox(height: 20),
 
                                   // Sales Section KPIs
-                                  _buildSalesKpisSection(data, kpis, kpiFilters),
+                                  DashFadeUp(
+                                    key: ValueKey('sales_kpis_$_animEpoch'),
+                                    delay: const Duration(milliseconds: 180),
+                                    child: _buildSalesKpisSection(
+                                        data, kpis, kpiFilters),
+                                  ),
                                   const SizedBox(height: 16),
 
                                   // Dynamic Custom KPIs (if configured)
                                   _buildDynamicCustomKpisSection(kpis, kpiFilters),
                                   const SizedBox(height: 20),
 
-                                  // Authoritative Lead Pipeline Funnel Bar (above Locality Intelligence)
-                                  _buildPipelineFunnelSection(kpiFilters),
-                                  const SizedBox(height: 20),
-
                                   // Inventory & Demand Analytics Section (Locality Intelligence)
-                                  InventoryDemandAnalyticsSection(
-                                    businessType: kpiFilters.businessType,
+                                  DashFadeUp(
+                                    key: ValueKey('locality_$_animEpoch'),
+                                    delay: const Duration(milliseconds: 240),
+                                    child: InventoryDemandAnalyticsSection(
+                                      businessType: kpiFilters.businessType,
+                                    ),
                                   ),
                                   const SizedBox(height: 24),
 
                                   // Middle Section: Recent Properties & (Note + Follow-ups)
                                   if (isDesktop)
-                                    Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Expanded(
-                                          flex: 7,
-                                          child: recentPropsWidget,
-                                        ),
-                                        const SizedBox(width: 20),
-                                        Expanded(
-                                          flex: 5,
-                                          child: Column(
-                                            children: [
-                                              scheduleWidget,
-                                              if (RoleGuard.isSuperAdmin(role) ||
-                                                  role.trim().toLowerCase() == 'admin' ||
-                                                  PermissionMatrixService.instance.hasPermission(role, 'page.dashboard.followups') ||
-                                                  PermissionMatrixService.instance.hasPermission(role, 'page.dashboard.site_visits')) ...[
-                                                const SizedBox(height: 20),
-                                                followupsWidget,
-                                              ],
-                                            ],
+                                    DashFadeUp(
+                                      key: ValueKey('middle_$_animEpoch'),
+                                      delay: const Duration(milliseconds: 300),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            flex: 7,
+                                            child: recentPropsWidget,
                                           ),
-                                        ),
-                                      ],
+                                          const SizedBox(width: 20),
+                                          Expanded(
+                                            flex: 5,
+                                            child: Column(
+                                              children: [
+                                                scheduleWidget,
+                                                if (RoleGuard.isSuperAdmin(role) ||
+                                                    role.trim().toLowerCase() == 'admin' ||
+                                                    PermissionMatrixService.instance.hasPermission(role, 'page.dashboard.followups') ||
+                                                    PermissionMatrixService.instance.hasPermission(role, 'page.dashboard.site_visits')) ...[
+                                                  const SizedBox(height: 20),
+                                                  followupsWidget,
+                                                ],
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     )
                                   else
-                                    Column(
-                                      children: [
-                                        recentPropsWidget,
-                                        const SizedBox(height: 20),
-                                        scheduleWidget,
-                                        if (RoleGuard.isSuperAdmin(role) ||
-                                            role.trim().toLowerCase() == 'admin' ||
-                                            PermissionMatrixService.instance.hasPermission(role, 'page.dashboard.followups') ||
-                                            PermissionMatrixService.instance.hasPermission(role, 'page.dashboard.site_visits')) ...[
+                                    DashFadeUp(
+                                      key: ValueKey('middle_mob_$_animEpoch'),
+                                      delay: const Duration(milliseconds: 300),
+                                      child: Column(
+                                        children: [
+                                          recentPropsWidget,
                                           const SizedBox(height: 20),
-                                          followupsWidget,
+                                          scheduleWidget,
+                                          if (RoleGuard.isSuperAdmin(role) ||
+                                              role.trim().toLowerCase() == 'admin' ||
+                                              PermissionMatrixService.instance.hasPermission(role, 'page.dashboard.followups') ||
+                                              PermissionMatrixService.instance.hasPermission(role, 'page.dashboard.site_visits')) ...[
+                                            const SizedBox(height: 20),
+                                            followupsWidget,
+                                          ],
                                         ],
-                                      ],
+                                      ),
                                     ),
+                                  const SizedBox(height: 20),
+                                  DashFadeUp(
+                                    key: ValueKey('status_changes_$_animEpoch'),
+                                    delay: const Duration(milliseconds: 360),
+                                    child: const DashRecentStatusChangesCard(),
+                                  ),
                                   SizedBox(height: isDesktop ? 32 : 96),
                                 ],
                               );
@@ -623,6 +649,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       propertyDetailFuture: _propertyDetailFuture,
       onPropertyTap: (p) => _openPropertyDetails(p.id),
       onFilterTap: () => _showFilterModal(allItems),
+      filterButtonKey: _recentFilterBtnKey,
       activeFilterCount: _selectedAreaFilters.length +
           (_priceSortOrder != 'none' ? 1 : 0),
       currentPage: currentPage,
@@ -700,10 +727,6 @@ class _DashboardScreenState extends State<DashboardScreen>
           _buildDynamicCustomKpisSection(kpis, kpiFilters),
           const SizedBox(height: 16),
 
-          // 7. Authoritative Lead Pipeline Funnel Bar (above Locality Intelligence)
-          _buildPipelineFunnelSection(kpiFilters),
-          const SizedBox(height: 16),
-
           // Inventory & Demand Analytics Section (Locality Intelligence)
           InventoryDemandAnalyticsSection(
             businessType: kpiFilters.businessType,
@@ -723,12 +746,60 @@ class _DashboardScreenState extends State<DashboardScreen>
             followupsWidget,
           ],
           const SizedBox(height: 16),
+          const DashRecentStatusChangesCard(),
+          const SizedBox(height: 16),
         ],
       ),
     );
   }
 
   Widget _buildGlobalFilterBar(KpiFilterParams kpiFilters, bool isKpiLoading, DashboardKpisResponse? kpis) {
+    final dateRangeText = _computeDateRangeDisplay(kpiFilters, kpis);
+    return DashFilterBar(
+      filters: kpiFilters,
+      dateRangeText: dateRangeText,
+      isLoading: isKpiLoading,
+      onBusinessChanged: (biz) {
+        if (biz == 'Rent') {
+          ThemeManager().setRentMode(true);
+        } else if (biz == 'Re-sale') {
+          ThemeManager().setRentMode(false);
+        }
+        setState(() => _propertyPage = 1);
+        context.read<DashboardBloc>().add(UpdateKpiFilter(businessType: biz));
+      },
+      onDatePresetChanged: (preset) {
+        context.read<DashboardBloc>().add(UpdateKpiFilter(dateFilter: preset));
+      },
+      onCustomRangeApplied: (start, end) {
+        final fmt = DateFormat('yyyy-MM-dd');
+        context.read<DashboardBloc>().add(
+              UpdateKpiFilter(
+                dateFilter: 'Custom',
+                startDate: fmt.format(start),
+                endDate: fmt.format(end),
+              ),
+            );
+      },
+      onLeadTypeChanged: (lt) {
+        context.read<DashboardBloc>().add(UpdateKpiFilter(leadType: lt));
+      },
+      onResetAll: () {
+        ThemeManager().setRentMode(true);
+        setState(() => _propertyPage = 1);
+        context.read<DashboardBloc>().add(
+              const UpdateKpiFilter(
+                businessType: 'Rent',
+                dateFilter: 'Weekly',
+                leadType: 'Both',
+              ),
+            );
+      },
+    );
+  }
+
+  // Legacy filter bar removed in favor of DashFilterBar above.
+  Widget _unusedLegacyFilterBarPlaceholder(KpiFilterParams kpiFilters, bool isKpiLoading, DashboardKpisResponse? kpis) {
     final isDark = ThemeManager().isDarkMode;
     final dateRangeText = _computeDateRangeDisplay(kpiFilters, kpis);
     final isMobile = CRMBreakpoints.isPhone(context);
@@ -1294,14 +1365,16 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _buildCardGrid(List<Widget> cards, {int? maxCols}) {
+  Widget _buildCardGrid(List<Widget> cards, {int? maxCols, int? desktopCols}) {
     if (cards.isEmpty) return const SizedBox.shrink();
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final availableWidth = constraints.maxWidth;
         final int cols;
-        if (maxCols != null && maxCols == 2) {
+        if (desktopCols != null && availableWidth >= 1050) {
+          cols = math.min(desktopCols, cards.length);
+        } else if (maxCols != null && maxCols == 2) {
           cols = availableWidth >= 260 ? 2 : 1;
         } else if (maxCols != null) {
           if (availableWidth >= 1050) {
@@ -1363,18 +1436,100 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
+  Widget _buildLeadConversionJourney(
+    DashboardData data,
+    DashboardKpisResponse? kpis,
+    KpiFilterParams kpiFilters,
+  ) {
+    final totalLeads = (kpis != null && kpis.counts.allTotalLeads > 0)
+        ? kpis.counts.allTotalLeads
+        : (data.summary.requirements > 0
+            ? data.summary.requirements
+            : (data.summary.rentalRequirements + data.summary.resaleRequirements));
+    final newAlloc = kpis?.counts.leadsAllocated ?? 0;
+    final oldAlloc = kpis?.counts.oldLeadsAllocated ?? 0;
+    final tcCount = kpis?.counts.telecallers ?? 0;
+    final assignedSales = kpis?.counts.assignedToSales ?? 0;
+    final dealWon = kpis?.counts.dealWon ?? 0;
+    final rejectedAfter = kpis?.counts.rejectedAfterSiteVisit ?? 0;
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final todayEnd = todayStart.add(const Duration(days: 1));
+    int followupsToday = 0;
+    int followupsDue = 0;
+    for (final f in data.followups) {
+      final dt = DateTime.tryParse(f.followupDate);
+      if (dt == null) continue;
+      if (!dt.isBefore(todayStart) && dt.isBefore(todayEnd)) {
+        followupsToday++;
+      } else if (dt.isBefore(todayStart)) {
+        followupsDue++;
+      }
+    }
+    final followupsTotal = data.followups.length;
+
+    return DashLeadConversionJourney(
+      activityLabel: kpiFilters.dateFilter,
+      totalLeads: totalLeads,
+      showTelecallers: _isTelecallerEnabled,
+      newAllocated: newAlloc,
+      oldAllocated: oldAlloc,
+      telecallersCount: tcCount,
+      assignedToSales: assignedSales,
+      followupsTotal: followupsTotal,
+      followupsToday: followupsToday,
+      followupsDue: followupsDue,
+      dealsWon: dealWon,
+      dealsRejected: rejectedAfter,
+      onLeadsTap: () async {
+        await DashboardTotalLeadsDialog.show(
+          context,
+          params: kpiFilters,
+        );
+        if (mounted) {
+          context.read<DashboardBloc>().add(RefreshDashboard());
+        }
+      },
+      onTelecallersTap: () async {
+        await KpiDrilldownDialogs.showLeadsAllocatedDrilldown(
+          context,
+          params: kpiFilters,
+        );
+        if (mounted) {
+          context.read<DashboardBloc>().add(RefreshDashboard());
+        }
+      },
+      onSalesTap: () async {
+        await DashboardSalesJourneyDialog.show(
+          context,
+          params: kpiFilters,
+        );
+        if (mounted) {
+          context.read<DashboardBloc>().add(RefreshDashboard());
+        }
+      },
+      onFollowupsTap: () => context.go('/requirements?tab=Follow-ups'),
+      onDealsTap: () async {
+        await DashboardDealsWonDialog.show(
+          context,
+          params: kpiFilters,
+        );
+        if (mounted) {
+          context.read<DashboardBloc>().add(RefreshDashboard());
+        }
+      },
+    );
+  }
+
   Widget _buildGlobalTopKpis(
     DashboardData data,
     DashboardKpisResponse? kpis,
     KpiFilterParams kpiFilters,
   ) {
-    final themeManager = ThemeManager();
-    final primaryColor = themeManager.primaryColor;
-
     final bool enableInv = kpis?.isKpiEnabled('available_inventory') ?? true;
     final bool enableLeads = kpis?.isKpiEnabled('total_leads') ?? true;
+    final bool enableTc = _isTelecallerEnabled;
 
-    // Strictly independent of filters: always shows all available inventory and all total leads
     final invCount = (kpis != null && kpis.counts.allAvailableInventory > 0)
         ? kpis.counts.allAvailableInventory
         : (data.summary.available > 0
@@ -1387,61 +1542,42 @@ class _DashboardScreenState extends State<DashboardScreen>
             ? data.summary.requirements
             : (data.summary.rentalRequirements + data.summary.resaleRequirements));
 
-    final cards = <Widget>[];
-
-    // 1. Available Inventory (Independent of filters: Clickable Drilldown)
-    if (enableInv) {
-      cards.add(
-        StatCard(
-          title: 'Available Inventory',
-          value: '$invCount',
-          icon: Icons.home_work_rounded,
-          accentColor: primaryColor,
-          onTap: () async {
-            await KpiDrilldownDialogs.showInventoryDrilldown(
-              context,
-              params: const KpiFilterParams(
-                businessType: 'Both',
-                dateFilter: 'All',
-              ),
-              initialStatus: 'Available',
-            );
-            if (mounted) {
-              context.read<DashboardBloc>().add(RefreshDashboard());
+    return DashCompactStatsStrip(
+      availableInventory: invCount,
+      totalLeads: leadsCount,
+      telecallersCount: enableTc ? (kpis?.counts.telecallers ?? 0) : null,
+      showInventory: enableInv,
+      showTotalLeads: enableLeads,
+      onInventoryTap: () async {
+        await DashboardAvailablePropertiesDialog.show(
+          context,
+          params: kpiFilters,
+        );
+        if (mounted) {
+          context.read<DashboardBloc>().add(RefreshDashboard());
+        }
+      },
+      onTotalLeadsTap: () async {
+        await DashboardTotalLeadsDialog.show(
+          context,
+          params: kpiFilters,
+        );
+        if (mounted) {
+          context.read<DashboardBloc>().add(RefreshDashboard());
+        }
+      },
+      onTelecallersTap: enableTc
+          ? () async {
+              await KpiDrilldownDialogs.showTelecallersDrilldown(
+                context,
+                params: kpiFilters,
+              );
+              if (mounted) {
+                context.read<DashboardBloc>().add(RefreshDashboard());
+              }
             }
-          },
-        ),
-      );
-    }
-
-    // 2. Total Leads (Independent of filters: Clickable Drilldown)
-    if (enableLeads) {
-      cards.add(
-        StatCard(
-          title: 'Total Leads',
-          value: '$leadsCount',
-          icon: Icons.assignment_rounded,
-          accentColor: const Color(0xFF6366F1),
-          onTap: () async {
-            await KpiDrilldownDialogs.showLeadsDrilldown(
-              context,
-              params: const KpiFilterParams(
-                businessType: 'Both',
-                dateFilter: 'All',
-                leadType: 'Both',
-              ),
-            );
-            if (mounted) {
-              context.read<DashboardBloc>().add(RefreshDashboard());
-            }
-          },
-        ),
-      );
-    }
-
-    if (cards.isEmpty) return const SizedBox.shrink();
-
-    return _buildCardGrid(cards, maxCols: 2);
+          : null,
+    );
   }
 
   Widget _buildTelecallerKpisSection(
@@ -1580,7 +1716,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           icon: Icons.headset_mic_rounded,
           color: const Color(0xFF0EA5E9),
         ),
-        _buildCardGrid(cards),
+        _buildCardGrid(cards, desktopCols: 6),
       ],
     );
   }
@@ -1634,7 +1770,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           icon: Icons.badge_rounded,
           accentColor: const Color(0xFF10B981),
           onTap: () async {
-            await KpiDrilldownDialogs.showAssignedToSalesDrilldown(
+            await DashboardSalesJourneyDialog.show(
               context,
               params: kpiFilters,
             );
@@ -1738,27 +1874,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       );
     }
 
-    // 5. Deal Won
-    if (enableDealWon) {
-      cards.add(
-        StatCard(
-          title: 'Deal Won',
-          value: '$dealWonCount',
-          icon: Icons.emoji_events_rounded,
-          accentColor: const Color(0xFFF59E0B),
-          onTap: () async {
-            await KpiDrilldownDialogs.showDealWonDrilldown(
-              context,
-              params: kpiFilters,
-            );
-            if (mounted) {
-              context.read<DashboardBloc>().add(RefreshDashboard());
-            }
-          },
-        ),
-      );
-    }
-
     if (cards.isEmpty) return const SizedBox.shrink();
 
     return Column(
@@ -1769,7 +1884,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           icon: Icons.trending_up_rounded,
           color: const Color(0xFF10B981),
         ),
-        _buildCardGrid(cards),
+        _buildCardGrid(cards, desktopCols: 6),
       ],
     );
   }
@@ -1824,7 +1939,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           icon: Icons.tune_rounded,
           color: const Color(0xFF8B5CF6),
         ),
-        _buildCardGrid(cards),
+        _buildCardGrid(cards, desktopCols: 6),
       ],
     );
   }
@@ -2141,189 +2256,350 @@ class _DashboardScreenState extends State<DashboardScreen>
         },
       );
     } else {
-      showDialog(
-        context: context,
-        builder: (ctx) {
-          return StatefulBuilder(
-            builder: (context, setModalState) {
-              final filteredAreas = distinctAreas.where((area) {
-                if (locationSearchQuery.isEmpty) return true;
-                return area.toLowerCase().contains(
-                  locationSearchQuery.toLowerCase(),
-                );
-              }).toList();
+      final box =
+          _recentFilterBtnKey.currentContext?.findRenderObject() as RenderBox?;
+      final screen = MediaQuery.sizeOf(context);
+      const popoverWidth = 340.0;
+      double left = 260;
+      double top = 200;
+      if (box != null) {
+        final offset = box.localToGlobal(Offset.zero);
+        left = offset.dx.clamp(16.0, screen.width - popoverWidth - 16.0);
+        top = (offset.dy + box.size.height + 8)
+            .clamp(16.0, screen.height - 440.0);
+      }
 
-              return AlertDialog(
-                backgroundColor: CRMColors.cardBgOf(context),
-                title: Text(
-                  'Filter Recent Properties',
-                  style: CRMTypography.sectionTitle.copyWith(
-                    color: CRMColors.textOf(context),
-                  ),
-                ),
-                content: SizedBox(
-                  width: CRMBreakpoints.adaptiveWidth(context, 400),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Price Sorting',
-                          style: CRMTypography.bodyMedium.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: CRMColors.textOf(context),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        RadioListTile<String>(
-                          title: const Text('Default Order (Newest First)'),
-                          value: 'none',
-                          groupValue: tempPriceSort,
-                          dense: true,
-                          activeColor: CRMColors.primary,
-                          onChanged: (val) =>
-                              setModalState(() => tempPriceSort = val!),
-                        ),
-                        RadioListTile<String>(
-                          title: const Text('Price: High to Low'),
-                          value: 'high_to_low',
-                          groupValue: tempPriceSort,
-                          dense: true,
-                          activeColor: CRMColors.primary,
-                          onChanged: (val) =>
-                              setModalState(() => tempPriceSort = val!),
-                        ),
-                        RadioListTile<String>(
-                          title: const Text('Price: Low to High'),
-                          value: 'low_to_high',
-                          groupValue: tempPriceSort,
-                          dense: true,
-                          activeColor: CRMColors.primary,
-                          onChanged: (val) =>
-                              setModalState(() => tempPriceSort = val!),
-                        ),
-                        const Divider(height: 24),
-                        Text(
-                          'Area Filter (Multi-select)',
-                          style: CRMTypography.bodyMedium.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: CRMColors.textOf(context),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          style: TextStyle(color: CRMColors.textOf(context)),
-                          decoration: InputDecoration(
-                            hintText: 'Search locations / areas...',
-                            prefixIcon: const Icon(
-                              Icons.search_rounded,
-                              size: 18,
-                            ),
-                            filled: true,
-                            fillColor: CRMColors.backgroundOf(context),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(
-                                CRMBorderRadius.s,
-                              ),
-                              borderSide: BorderSide(
-                                color: CRMColors.borderOf(context),
-                              ),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(
-                                CRMBorderRadius.s,
-                              ),
-                              borderSide: BorderSide(
-                                color: CRMColors.borderOf(
-                                  context,
-                                ).withOpacity(0.5),
-                              ),
-                            ),
-                          ),
-                          onChanged: (val) {
-                            setModalState(() {
-                              locationSearchQuery = val.trim();
-                            });
-                          },
-                        ),
-                        const SizedBox(height: 8),
-                        if (filteredAreas.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Text(
-                              distinctAreas.isEmpty
-                                  ? 'No area options available.'
-                                  : 'No matching locations found.',
-                              style: TextStyle(
-                                color: CRMColors.textSecondaryOf(context),
-                              ),
-                            ),
-                          )
-                        else
-                          ...filteredAreas.map((area) {
-                            final isChecked = tempAreas.contains(area);
-                            return CheckboxListTile(
-                              title: Text(
-                                area,
-                                style: const TextStyle(fontSize: 14),
-                              ),
-                              value: isChecked,
-                              dense: true,
-                              activeColor: CRMColors.primary,
-                              onChanged: (val) {
-                                setModalState(() {
-                                  if (val == true) {
-                                    tempAreas.add(area);
-                                  } else {
-                                    tempAreas.remove(area);
-                                  }
-                                });
-                              },
+      showGeneralDialog(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: 'Filter Recent Properties',
+        barrierColor: Colors.black.withValues(alpha: 0.08),
+        transitionDuration: const Duration(milliseconds: 160),
+        pageBuilder: (ctx, _, __) {
+          final isDark = ThemeManager().isDarkMode;
+          final bg = isDark ? const Color(0xFF1E293B) : Colors.white;
+          final border =
+              isDark ? const Color(0xFF334155) : const Color(0xFFE5E7EB);
+          final textColor =
+              isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+          final subColor =
+              isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+          const accent = Color(0xFF059669);
+
+          return Stack(
+            children: [
+              Positioned(
+                left: left,
+                top: top,
+                width: popoverWidth,
+                child: Material(
+                  color: Colors.transparent,
+                  child: StatefulBuilder(
+                    builder: (context, setModalState) {
+                      final filteredAreas = distinctAreas.where((area) {
+                        if (locationSearchQuery.isEmpty) return true;
+                        return area.toLowerCase().contains(
+                              locationSearchQuery.toLowerCase(),
                             );
-                          }),
-                      ],
-                    ),
+                      }).toList();
+
+                      final sortOptions = [
+                        ('none', 'Default Order', 'Newest listed first'),
+                        ('high_to_low', 'Price: High to Low', 'Highest price first'),
+                        ('low_to_high', 'Price: Low to High', 'Lowest price first'),
+                      ];
+
+                      return Container(
+                        constraints: const BoxConstraints(maxHeight: 430),
+                        decoration: BoxDecoration(
+                          color: bg,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: border),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 24,
+                              offset: const Offset(0, 10),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 14, 10, 10),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Filter Recent Properties',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: textColor,
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                      color: subColor,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 28,
+                                      minHeight: 28,
+                                    ),
+                                    onPressed: () => Navigator.pop(ctx),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Divider(height: 1, color: border),
+                            Flexible(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(10),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    ...sortOptions.map((opt) {
+                                      final sel = tempPriceSort == opt.$1;
+                                      return InkWell(
+                                        onTap: () => setModalState(
+                                          () => tempPriceSort = opt.$1,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 9,
+                                          ),
+                                          margin: const EdgeInsets.only(
+                                            bottom: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: sel
+                                                ? accent.withValues(
+                                                    alpha: 0.09,
+                                                  )
+                                                : Colors.transparent,
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      opt.$2,
+                                                      style: TextStyle(
+                                                        fontSize: 13.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: sel
+                                                            ? accent
+                                                            : textColor,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      opt.$3,
+                                                      style: TextStyle(
+                                                        fontSize: 11.5,
+                                                        color: subColor,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (sel)
+                                                const Icon(
+                                                  Icons.check_rounded,
+                                                  size: 18,
+                                                  color: accent,
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    }),
+                                    const SizedBox(height: 6),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 4,
+                                      ),
+                                      child: TextField(
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: textColor,
+                                        ),
+                                        decoration: InputDecoration(
+                                          hintText: 'Search areas…',
+                                          hintStyle: TextStyle(
+                                            fontSize: 12.5,
+                                            color: subColor,
+                                          ),
+                                          prefixIcon: Icon(
+                                            Icons.search_rounded,
+                                            size: 16,
+                                            color: subColor,
+                                          ),
+                                          isDense: true,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 8,
+                                          ),
+                                          border: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(9),
+                                            borderSide:
+                                                BorderSide(color: border),
+                                          ),
+                                          enabledBorder: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(9),
+                                            borderSide:
+                                                BorderSide(color: border),
+                                          ),
+                                        ),
+                                        onChanged: (val) => setModalState(
+                                          () =>
+                                              locationSearchQuery = val.trim(),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    if (filteredAreas.isEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.all(10),
+                                        child: Text(
+                                          'No matching areas.',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: subColor,
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      ...filteredAreas.map((area) {
+                                        final checked =
+                                            tempAreas.contains(area);
+                                        return InkWell(
+                                          onTap: () => setModalState(() {
+                                            if (checked) {
+                                              tempAreas.remove(area);
+                                            } else {
+                                              tempAreas.add(area);
+                                            }
+                                          }),
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                              vertical: 8,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: checked
+                                                  ? accent.withValues(
+                                                      alpha: 0.09,
+                                                    )
+                                                  : Colors.transparent,
+                                              borderRadius:
+                                                  BorderRadius.circular(9),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    area,
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight: checked
+                                                          ? FontWeight.w700
+                                                          : FontWeight.w500,
+                                                      color: checked
+                                                          ? accent
+                                                          : textColor,
+                                                    ),
+                                                  ),
+                                                ),
+                                                if (checked)
+                                                  const Icon(
+                                                    Icons.check_rounded,
+                                                    size: 16,
+                                                    color: accent,
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      }),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Divider(height: 1, color: border),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  TextButton(
+                                    onPressed: () {
+                                      setModalState(() {
+                                        tempAreas.clear();
+                                        tempPriceSort = 'none';
+                                        locationSearchQuery = '';
+                                      });
+                                    },
+                                    child: const Text('Reset'),
+                                  ),
+                                  const Spacer(),
+                                  ElevatedButton(
+                                    onPressed: () {
+                                      setState(() {
+                                        _selectedAreaFilters = tempAreas;
+                                        _priceSortOrder = tempPriceSort;
+                                        _propertyPage = 1;
+                                      });
+                                      Navigator.pop(ctx);
+                                    },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: accent,
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 8,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    child: const Text('Apply'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
-                actions: [
-                  Row(
-                    children: [
-                      TextButton(
-                        onPressed: () {
-                          setModalState(() {
-                            tempAreas.clear();
-                            tempPriceSort = 'none';
-                            locationSearchQuery = '';
-                          });
-                        },
-                        child: const Text('Reset All'),
-                      ),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('Cancel'),
-                      ),
-                      const SizedBox(width: 8),
-                      CRMButton(
-                        label: 'Apply Filters',
-                        onPressed: () {
-                          setState(() {
-                            _selectedAreaFilters = tempAreas;
-                            _priceSortOrder = tempPriceSort;
-                          });
-                          Navigator.pop(ctx);
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              );
-            },
+              ),
+            ],
           );
         },
       );
@@ -2733,8 +3009,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   void _openPropertyDetails(String propertyId) {
     final bool isMobile = MediaQuery.of(context).size.width < 600;
     if (kIsWeb && !isMobile) {
-      final String url = '${Uri.base.origin}/properties/$propertyId';
-      launchUrl(Uri.parse(url), webOnlyWindowName: '_blank');
+      context.go('/properties?openId=$propertyId');
     } else {
       setState(() {
         _isLoadingProperty = true;

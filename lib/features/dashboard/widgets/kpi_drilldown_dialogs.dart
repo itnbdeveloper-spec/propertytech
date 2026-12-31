@@ -58,11 +58,18 @@ class KpiDrilldownDialogs {
     );
   }
 
-  /// Lead Lifecycle & Details Modal
+  /// Lead Lifecycle & Details Page Navigation
   static Future<T?> showLeadDetails<T>(
     BuildContext context, {
     required LeadListItem lead,
-  }) {
+  }) async {
+    final cleanId = lead.id.trim();
+    if (cleanId.isNotEmpty) {
+      final router = GoRouter.of(context);
+      await Navigator.of(context, rootNavigator: true).maybePop();
+      router.go('/requirements?leadId=$cleanId');
+      return null;
+    }
     return showDialog<T>(
       context: context,
       builder: (ctx) => _LeadDetailsDialog(lead: lead),

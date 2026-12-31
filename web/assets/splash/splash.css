@@ -1,0 +1,197 @@
+/* PropKart splash screen - from Figma "Splash1" (node 4:148), 1440x900 artboard */
+@property --pk-logo-scale { syntax: '<number>'; initial-value: 1; inherits: false; }
+@property --pk-logo-y { syntax: '<length>'; initial-value: 0px; inherits: false; }
+
+html.pk-splash-off #pkSplash { display: none !important; }
+html.pk-splash-lock, html.pk-splash-lock body { overflow: hidden !important; }
+
+#pkSplash {
+  position: fixed; inset: 0; z-index: 2147483000;
+  background: #f9fafb;
+  font-family: 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  opacity: 1; transition: opacity .45s ease, visibility .45s ease;
+}
+#pkSplash.is-leaving { opacity: 0; visibility: hidden; pointer-events: none; }
+#pkSplash *, #pkSplash *::before, #pkSplash *::after { box-sizing: border-box; margin: 0; }
+#pkSplash img { display: block; max-width: none; }
+#pkSplash p { line-height: 1.2; white-space: nowrap; font-style: normal; }
+
+/* 1440x900 stage, scaled to fit the viewport by splash.js */
+.pk-splash__stage {
+  position: absolute; left: 50%; top: 50%;
+  width: 1440px; height: 900px;
+  transform: translate(-50%, -50%) scale(var(--pk-splash-scale, 1));
+  transform-origin: 50% 50%;
+}
+
+/* Property Signal diagram */
+.pk-splash__diagram { position: absolute; left: 216px; top: 144px; width: 1008px; height: 310px; }
+.pk-splash__routes { position: absolute; left: -3.5px; top: 0; }
+
+.pk-splash__tile {
+  position: absolute; width: 154px; height: 103px;
+  background: #fff; border: 1px solid #d5e7de; border-radius: 18px;
+  filter: drop-shadow(0 7px 12px rgba(28, 73, 59, .07));
+}
+.pk-splash__tile--leads { left: 148px; top: 102px; }
+.pk-splash__tile--props { left: 710px; top: 133px; }
+.pk-splash__tile > * { position: absolute; }
+.pk-splash__dot { top: 21px; width: 12px; height: 12px; }
+.pk-splash__bar { left: 21px; height: 4px; border-radius: 2px; background: #e2f0ea; }
+.pk-splash__skyline { left: 17px; top: 13px; width: 118px; height: 34px; }
+.pk-splash__tile-label {
+  left: 21px; top: 77px; font-size: 11px; font-weight: 500;
+  letter-spacing: 1.8px; color: #395b50;
+}
+
+/* Brand beacon */
+.pk-splash__beacon {
+  position: absolute; left: 394px; top: 37px; width: 220px; height: 220px;
+  background: #e6f4ed; border: 1px solid #cfebde; border-radius: 52px;
+}
+.pk-splash__beacon-border {
+  position: absolute; left: 19px; top: 19px; width: 180px; height: 180px;
+  background: #f2faf6; border: 1px solid #cdebdd; border-radius: 43px;
+}
+.pk-splash__beacon-surface {
+  position: absolute; left: 17px; top: 17px; width: 144px; height: 144px;
+  background: #fff; border: 1px solid #d5e8de; border-radius: 34px;
+  filter: drop-shadow(0 10px 16px rgba(20, 92, 68, .13));
+}
+.pk-splash__logo {
+  position: absolute; left: 24.1px; top: 24.1px; width: 93.808px; height: 93.808px;
+  background: #000; border-radius: 23px; overflow: hidden;
+  transform-origin: 50% 50%;
+  transform: translateY(var(--pk-logo-y)) scale(var(--pk-logo-scale));
+  animation: pkLogoOpacity 3.8s linear infinite, pkLogoScale 3.8s linear infinite, pkLogoY 3.8s linear infinite;
+}
+.pk-splash__logo img { width: 100%; height: 93.808px; object-fit: cover; pointer-events: none; }
+.pk-splash__port { position: absolute; }
+.pk-splash__port--ring { width: 14px; height: 14px; }
+.pk-splash__port--dot { width: 6px; height: 6px; }
+
+@keyframes pkLogoOpacity {
+  0% { opacity: 0; }
+  9.211% { opacity: 0; animation-timing-function: ease-out; }
+  21.053% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes pkLogoScale {
+  0% { --pk-logo-scale: .86; }
+  9.211% { --pk-logo-scale: .86; animation-timing-function: cubic-bezier(.45, 1.45, .8, 1); }
+  30.263% { --pk-logo-scale: 1; }
+  100% { --pk-logo-scale: 1; }
+}
+@keyframes pkLogoY {
+  0% { --pk-logo-y: 14.924px; }
+  9.211% { --pk-logo-y: 14.924px; animation-timing-function: cubic-bezier(.45, 1.45, .8, 1); }
+  30.263% { --pk-logo-y: 0px; }
+  100% { --pk-logo-y: 0px; }
+}
+
+/* PropKart lockup */
+.pk-splash__lockup { position: absolute; left: 545px; top: 462px; width: 350px; height: 87px; }
+.pk-splash__wordmark {
+  position: absolute; left: 0; top: 0;
+  font-size: 72px; font-weight: 800; letter-spacing: -4.5px; color: #151b38;
+}
+.pk-splash__wordmark span { color: #047857; }
+.pk-splash__badge {
+  position: absolute; left: 301px; top: 32px; padding: 6px 9px;
+  background: #e4f4ec; border: 1px solid #a7f3d0; border-radius: 7px;
+  font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: #047857;
+}
+
+.pk-splash__tagline {
+  position: absolute; left: 492px; top: 556px;
+  font-size: 18px; font-weight: 400; letter-spacing: -.1px; color: #465953;
+}
+
+/* Segmented loading indicator: 16 segments, 9px wide, 15px pitch */
+.pk-splash__loader { position: absolute; left: 603px; top: 634px; width: 234px; height: 7px; }
+.pk-splash__seg {
+  position: absolute; top: 0; width: 9px; height: 7px; border-radius: 3px;
+  background: #dfede6; transition: background-color .2s ease;
+}
+.pk-splash__seg.is-next { background: #83c6ad; }
+.pk-splash__seg.is-done { background: #047857; }
+
+.pk-splash__status {
+  position: absolute; left: 0; width: 1440px; top: 659px; text-align: center;
+  font-size: 14px; font-weight: 500; letter-spacing: .05px; color: #4c625a;
+}
+
+.pk-splash__divider { position: absolute; left: 704px; top: 817px; width: 32px; height: 1px; background: #c4dbd0; }
+.pk-splash__footer {
+  position: absolute; left: 0; width: 1440px; top: 836px; text-align: center;
+  font-size: 13px; font-weight: 400; letter-spacing: .15px; color: #51665e;
+}
+
+/* Skip control - pinned to the viewport's top-right */
+.pk-splash__skip {
+  position: absolute; top: 42px; right: 49px;
+  padding: 10px 18px; border: 1px solid #dce8e2; border-radius: 22px; background: #fff;
+  font: 600 14px/1.2 'Inter', system-ui, sans-serif; color: #324f45;
+  cursor: pointer; transition: background-color .15s ease, border-color .15s ease;
+}
+.pk-splash__skip:hover { background: #f2faf6; border-color: #a7d5c1; }
+.pk-splash__skip:focus-visible { outline: 2px solid #047857; outline-offset: 2px; }
+
+
+/* ---- Diagram animation: routes, Leads + Properties tiles ---- */
+.pk-splash__routes { opacity: 0; animation: pkFadeIn .7s ease-out .15s forwards; }
+.pk-splash__tile { opacity: 0; }
+.pk-splash__tile--leads {
+  translate: -28px 0;
+  animation: pkTileIn .7s cubic-bezier(.22, 1, .36, 1) .45s forwards,
+             pkFloat 3.4s ease-in-out 1.2s infinite;
+}
+.pk-splash__tile--props {
+  translate: 28px 0;
+  animation: pkTileIn .7s cubic-bezier(.22, 1, .36, 1) .6s forwards,
+             pkFloat 3.4s ease-in-out 1.9s infinite;
+}
+/* Leads: dots pop in one by one, then keep pulsing like incoming leads */
+.pk-splash__tile--leads .pk-splash__dot {
+  opacity: 0; transform: scale(.4);
+  animation: pkPop .35s cubic-bezier(.34, 1.56, .64, 1) forwards,
+             pkPulse 1.5s ease-in-out infinite;
+}
+.pk-splash__tile--leads .pk-splash__dot:nth-child(1) { animation-delay: .9s, 1.4s; }
+.pk-splash__tile--leads .pk-splash__dot:nth-child(2) { animation-delay: 1.0s, 1.6s; }
+.pk-splash__tile--leads .pk-splash__dot:nth-child(3) { animation-delay: 1.1s, 1.8s; }
+/* Detail bars grow from the left */
+.pk-splash__tile .pk-splash__bar {
+  transform: scaleX(0); transform-origin: 0 50%;
+  animation: pkGrow .6s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+.pk-splash__tile--leads .pk-splash__bar:nth-of-type(1) { animation-delay: 1.05s; }
+.pk-splash__tile--leads .pk-splash__bar:nth-of-type(2) { animation-delay: 1.2s; }
+.pk-splash__tile--props .pk-splash__bar { animation-delay: 1.35s; }
+/* Properties: skyline rises from its base line */
+.pk-splash__skyline {
+  clip-path: inset(100% 0 0 0);
+  animation: pkRise .8s cubic-bezier(.22, 1, .36, 1) 1.05s forwards;
+}
+.pk-splash__tile-label { opacity: 0; animation: pkFadeIn .5s ease-out forwards; }
+.pk-splash__tile--leads .pk-splash__tile-label { animation-delay: 1.25s; }
+.pk-splash__tile--props .pk-splash__tile-label { animation-delay: 1.45s; }
+
+@keyframes pkFadeIn { to { opacity: 1; } }
+@keyframes pkTileIn { to { opacity: 1; translate: 0 0; } }
+@keyframes pkFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes pkPop { to { opacity: 1; transform: scale(1); } }
+@keyframes pkPulse { 0%, 100% { filter: none; } 50% { filter: brightness(.88) saturate(1.3); } }
+@keyframes pkGrow { to { transform: scaleX(1); } }
+@keyframes pkRise { to { clip-path: inset(0 0 0 0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pk-splash__logo, .pk-splash__routes, .pk-splash__tile, .pk-splash__tile *,
+  .pk-splash__tile--leads .pk-splash__dot, .pk-splash__tile .pk-splash__bar,
+  .pk-splash__skyline, .pk-splash__tile-label {
+    animation: none !important; opacity: 1 !important; translate: none !important;
+    transform: none !important; clip-path: none !important;
+  }
+}

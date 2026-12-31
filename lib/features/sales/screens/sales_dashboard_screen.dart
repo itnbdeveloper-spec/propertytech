@@ -101,6 +101,9 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
     });
     _dashboardStreamSub = RepositoryCoordinator().dashboardStream.listen((_) {
       _loadCampaignKpis();
+      if (mounted) {
+        context.read<SalesDashboardBloc>().add(SalesDashboardRequested());
+      }
     });
   }
 
@@ -234,6 +237,7 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
                 userName: RoleGuard.currentUser?.fullName.isNotEmpty == true
                     ? RoleGuard.currentUser!.fullName
                     : userName,
+                trailing: _buildRentResaleToggle(),
               ),
               if (state.error != null)
                 Padding(
@@ -241,184 +245,192 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
                   child: Text(state.error!, style: const TextStyle(color: Colors.red)),
                 ),
               const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  _buildRentResaleToggle(),
-                ],
-              ),
-              const SizedBox(height: 16),
 
-              // KPI Cards Grid (Identical to Telecaller StatCard Grid in Image 2)
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  _clickableKpi(
-                    context,
-                    'Available Inventory',
-                    '$availableCount',
-                    Icons.home_work_outlined,
-                    '/properties',
-                    accentColor: const Color(0xFF2563EB),
-                  ),
-                  _clickableKpi(
-                    context,
-                    'Site Visit Done',
-                    '$siteVisitsDoneCount',
-                    Icons.location_on_outlined,
-                    '/requirements?tab=Leads&group=all&status=Site%20Visit%20Done&mode=${_isRentMode ? 'rent' : 'resale'}',
-                    accentColor: const Color(0xFF059669),
-                  ),
-                  _clickableKpi(
-                    context,
-                    'Active Leads',
-                    '$activeLeadsCount',
-                    Icons.assignment_outlined,
-                    '/requirements?tab=leads&group=all&status=All&mode=${_isRentMode ? 'rent' : 'resale'}',
-                    accentColor: const Color(0xFF8B5CF6),
-                  ),
-                  _clickableKpi(
-                    context,
-                    'Deals Won',
-                    '$dealsWonCount',
-                    Icons.emoji_events_outlined,
-                    '/requirements?tab=won&status=All&mode=${_isRentMode ? 'rent' : 'resale'}',
-                    accentColor: const Color(0xFFF59E0B),
-                  ),
-                  _clickableKpi(
-                    context,
-                    'Assigned Leads',
-                    '$assignedLeadsCount',
-                    Icons.assignment_ind_rounded,
-                    '/requirements?tab=leads&group=assigned&status=All&mode=${_isRentMode ? 'rent' : 'resale'}',
-                    accentColor: const Color(0xFF06B6D4),
-                  ),
-                  _clickableKpi(
-                    context,
-                    'New Leads',
-                    '$newLeadsCount',
-                    Icons.fiber_new_rounded,
-                    '/requirements?tab=leads&group=all&status=New&mode=${_isRentMode ? 'rent' : 'resale'}',
-                    accentColor: const Color(0xFFEC4899),
-                  ),
-                  _clickableKpi(
-                    context,
-                    'Follow-ups Due',
-                    '$dueFollowupsCount',
-                    Icons.event_busy_rounded,
-                    '/requirements?tab=follow-ups&section=Follow%20ups&subTab=Due&mode=${_isRentMode ? 'rent' : 'resale'}',
-                    accentColor: const Color(0xFFEF4444),
-                  ),
-                  _clickableKpi(
-                    context,
-                    'Active Follow-ups\n(Today + Future)',
-                    '$activeFollowupsCount',
-                    Icons.event_note_rounded,
-                    '/requirements?tab=follow-ups&section=Follow%20ups&subTab=Today&mode=${_isRentMode ? 'rent' : 'resale'}',
-                    accentColor: const Color(0xFF6366F1),
-                  ),
-                  _campaignKpiCard(
-                    context,
-                    title: 'Auto Allocate Leads',
-                    value: '${_campaignKpiData?.allocatedTotal ?? 0}',
-                    subtitle: '${_campaignKpiData?.allocatedListing ?? 0} Listing · ${_campaignKpiData?.allocatedRequirement ?? 0} Req',
-                    icon: Icons.assignment_ind_outlined,
-                    accentColor: const Color(0xFF0D9488),
-                    onTap: () {
-                      final filters = KpiFilterParams(
-                        businessType: _isRentMode ? 'rent' : 'resale',
-                        dateFilter: 'all',
-                      );
-                      SalesCampaignLeadsDialog.showAllocated(
-                        context,
-                        filters: filters,
-                        initialData: _campaignKpiData,
-                      );
-                    },
-                  ),
-                  _campaignKpiCard(
-                    context,
-                    title: 'Interested',
-                    value: '${_campaignKpiData?.interested ?? 0}',
-                    subtitle: '${_campaignKpiData?.interestedListing ?? 0} Listing · ${_campaignKpiData?.interestedRequirement ?? 0} Req',
-                    icon: Icons.thumb_up_alt_outlined,
-                    accentColor: const Color(0xFF10B981),
-                    onTap: () {
-                      final filters = KpiFilterParams(
-                        businessType: _isRentMode ? 'rent' : 'resale',
-                        dateFilter: 'all',
-                      );
-                      SalesCampaignLeadsDialog.showInterested(
-                        context,
-                        filters: filters,
-                        initialData: _campaignKpiData,
-                      );
-                    },
-                  ),
-                  _campaignKpiCard(
-                    context,
-                    title: 'Rejected',
-                    value: '${_campaignKpiData?.rejected ?? 0}',
-                    subtitle: '${_campaignKpiData?.rejectedListing ?? 0} Listing · ${_campaignKpiData?.rejectedRequirement ?? 0} Req',
-                    icon: Icons.cancel_outlined,
-                    accentColor: const Color(0xFFEF4444),
-                    onTap: () {
-                      final filters = KpiFilterParams(
-                        businessType: _isRentMode ? 'rent' : 'resale',
-                        dateFilter: 'all',
-                      );
-                      SalesCampaignLeadsDialog.showRejected(
-                        context,
-                        filters: filters,
-                        initialData: _campaignKpiData,
-                      );
-                    },
-                  ),
-                ],
+              // KPI Cards Grid (matching SALES/index.html .sd-kpis)
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth;
+                  final cols = w >= 960
+                      ? 6
+                      : w >= 680
+                          ? 3
+                          : 2;
+                  const gap = 12.0;
+                  final itemWidth = (w - (gap * (cols - 1))) / cols;
+                  final kpiItems = <Widget>[
+                    _clickableKpi(
+                      context,
+                      'Available Inventory',
+                      '$availableCount',
+                      Icons.home_work_outlined,
+                      '/properties',
+                      accentColor: const Color(0xFF2563EB),
+                      cardWidth: itemWidth,
+                    ),
+                    _clickableKpi(
+                      context,
+                      'Site Visit Done',
+                      '$siteVisitsDoneCount',
+                      Icons.location_on_outlined,
+                      '/requirements?tab=Leads&group=all&status=Site%20Visit%20Done&mode=${_isRentMode ? 'rent' : 'resale'}',
+                      accentColor: const Color(0xFF16A34A),
+                      cardWidth: itemWidth,
+                    ),
+                    _clickableKpi(
+                      context,
+                      'Active Leads',
+                      '$activeLeadsCount',
+                      Icons.groups_outlined,
+                      '/requirements?tab=leads&group=all&status=All&mode=${_isRentMode ? 'rent' : 'resale'}',
+                      accentColor: const Color(0xFF7C3AED),
+                      cardWidth: itemWidth,
+                    ),
+                    _clickableKpi(
+                      context,
+                      'Deals Won',
+                      '$dealsWonCount',
+                      Icons.emoji_events_outlined,
+                      '/requirements?tab=won&status=All&mode=${_isRentMode ? 'rent' : 'resale'}',
+                      accentColor: const Color(0xFFD97706),
+                      cardWidth: itemWidth,
+                    ),
+                    _clickableKpi(
+                      context,
+                      'Assigned Leads',
+                      '$assignedLeadsCount',
+                      Icons.person_outline_rounded,
+                      '/requirements?tab=leads&group=assigned&status=All&mode=${_isRentMode ? 'rent' : 'resale'}',
+                      accentColor: const Color(0xFF0891B2),
+                      cardWidth: itemWidth,
+                    ),
+                    _clickableKpi(
+                      context,
+                      'New Leads',
+                      '$newLeadsCount',
+                      Icons.auto_awesome_outlined,
+                      '/requirements?tab=leads&group=all&status=New&mode=${_isRentMode ? 'rent' : 'resale'}',
+                      accentColor: const Color(0xFFDB2777),
+                      cardWidth: itemWidth,
+                    ),
+                    _clickableKpi(
+                      context,
+                      'Follow-ups Due',
+                      '$dueFollowupsCount',
+                      Icons.calendar_today_outlined,
+                      '/requirements?tab=follow-ups&section=Follow%20ups&subTab=Due&mode=${_isRentMode ? 'rent' : 'resale'}',
+                      accentColor: const Color(0xFFDC2626),
+                      cardWidth: itemWidth,
+                    ),
+                    _clickableKpi(
+                      context,
+                      'Active Follow-ups',
+                      '$activeFollowupsCount',
+                      Icons.schedule_rounded,
+                      '/requirements?tab=follow-ups&section=Follow%20ups&subTab=Today&mode=${_isRentMode ? 'rent' : 'resale'}',
+                      subLabel: '(Today + Future)',
+                      accentColor: const Color(0xFF4F46E5),
+                      cardWidth: itemWidth,
+                    ),
+                    _campaignKpiCard(
+                      context,
+                      title: 'Auto Allocate Leads',
+                      value: '${_campaignKpiData?.allocatedTotal ?? 0}',
+                      subtitle: '${_campaignKpiData?.allocatedListing ?? 0} Listing · ${_campaignKpiData?.allocatedRequirement ?? 0} Req',
+                      icon: Icons.autorenew_rounded,
+                      accentColor: const Color(0xFF0D9488),
+                      cardWidth: itemWidth,
+                      onTap: () {
+                        final filters = KpiFilterParams(
+                          businessType: _isRentMode ? 'rent' : 'resale',
+                          dateFilter: 'all',
+                        );
+                        SalesCampaignLeadsDialog.showAllocated(
+                          context,
+                          filters: filters,
+                          initialData: _campaignKpiData,
+                        );
+                      },
+                    ),
+                    _campaignKpiCard(
+                      context,
+                      title: 'Interested',
+                      value: '${_campaignKpiData?.interested ?? 0}',
+                      subtitle: '${_campaignKpiData?.interestedListing ?? 0} Listing · ${_campaignKpiData?.interestedRequirement ?? 0} Req',
+                      icon: Icons.thumb_up_alt_outlined,
+                      accentColor: const Color(0xFF16A34A),
+                      cardWidth: itemWidth,
+                      onTap: () {
+                        final filters = KpiFilterParams(
+                          businessType: _isRentMode ? 'rent' : 'resale',
+                          dateFilter: 'all',
+                        );
+                        SalesCampaignLeadsDialog.showInterested(
+                          context,
+                          filters: filters,
+                          initialData: _campaignKpiData,
+                        );
+                      },
+                    ),
+                    _campaignKpiCard(
+                      context,
+                      title: 'Rejected',
+                      value: '${_campaignKpiData?.rejected ?? 0}',
+                      subtitle: '${_campaignKpiData?.rejectedListing ?? 0} Listing · ${_campaignKpiData?.rejectedRequirement ?? 0} Req',
+                      icon: Icons.cancel_outlined,
+                      accentColor: const Color(0xFFDC2626),
+                      cardWidth: itemWidth,
+                      onTap: () {
+                        final filters = KpiFilterParams(
+                          businessType: _isRentMode ? 'rent' : 'resale',
+                          dateFilter: 'all',
+                        );
+                        SalesCampaignLeadsDialog.showRejected(
+                          context,
+                          filters: filters,
+                          initialData: _campaignKpiData,
+                        );
+                      },
+                    ),
+                  ];
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: kpiItems,
+                  );
+                },
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 18),
 
               if (isWide) ...[
-                // Row 1: My Scheduled on Left (flex 6), Personal Notes on Right (flex 4)
+                // Row 1 (sd-row): My Scheduled (1.55) on Left, Personal Notes & Tasks (1.0) on Right
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      flex: 6,
+                      flex: 155,
                       child: _buildScheduledCard(context, allFollowups, allSiteVisits, followupsCatMap, siteVisitsCatMap),
                     ),
-                    const SizedBox(width: 24),
+                    const SizedBox(width: 16),
                     Expanded(
-                      flex: 4,
+                      flex: 100,
                       child: _buildPersonalNotesCard(context, notes),
                     ),
                   ],
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
 
-                // Row 2: Recent Properties Listed & Activity Logs on Left (flex 11), Recent Leads on Right (flex 9)
+                // Row 2 (sd-row2): Recent Properties Listed (1.0) on Left, Recent Leads Assigned (1.15) on Right
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      flex: 11,
-                      child: Column(
-                        children: [
-                          _buildRecentPropertiesCard(context, safeList(d['recentProperties'])),
-                          const SizedBox(height: 24),
-                          _buildRecentActivityCard(context, activityLogs),
-                        ],
-                      ),
+                      flex: 100,
+                      child: _buildRecentPropertiesCard(context, safeList(d['recentProperties'])),
                     ),
-                    const SizedBox(width: 24),
+                    const SizedBox(width: 16),
                     Expanded(
-                      flex: 9,
-                      child: Column(
-                        children: [
-                          _buildRecentLeadsCard(context, recentLeads),
-                        ],
-                      ),
+                      flex: 115,
+                      child: _buildRecentLeadsCard(context, recentLeads),
                     ),
                   ],
                 ),
@@ -430,8 +442,6 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
                 _buildPersonalNotesCard(context, notes),
                 const SizedBox(height: 24),
                 _buildRecentLeadsCard(context, recentLeads),
-                const SizedBox(height: 24),
-                _buildRecentActivityCard(context, activityLogs),
               ],
               const SizedBox(height: 40),
             ],
@@ -684,10 +694,6 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
 
           // Section 4: Personal Notes
           _buildPersonalNotesCard(context, notes),
-          const SizedBox(height: 16),
-
-          // Section 5: Recent Activity
-          _buildRecentActivityCard(context, activityLogs),
           const SizedBox(height: 24),
         ],
       ),
@@ -1126,21 +1132,36 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
   }
 
   Widget _togglePill(String title, bool isSelected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? CRMColors.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          title,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            color: isSelected ? Colors.white : const Color(0xFF64748B),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: 32,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: isSelected ? const Color(0xFF047857) : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: isSelected
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFF047857).withValues(alpha: 0.45),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                      spreadRadius: -4,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: isSelected ? Colors.white : const Color(0xFF64748B),
+            ),
           ),
         ),
       ),
@@ -1174,293 +1195,274 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
     final startIndex = (currentPage - 1) * _followupsPerPage;
     final pagedItems = currentItems.skip(startIndex).take(_followupsPerPage).toList();
 
-    return Card(
-      elevation: 0.5,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Title Row
-            Row(
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header (.sd-ch)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(8)),
-                  child: const Icon(Icons.schedule_rounded, color: Color(0xFFD97706), size: 18),
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.schedule_rounded, color: Color(0xFFB45309), size: 16),
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  'My Scheduled',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
                 ),
                 const SizedBox(width: 8),
-                const Expanded(
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                   child: Text(
-                    'My Scheduled',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
+                    '$totalCount pending',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
-                  child: Text('$totalCount', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
-                ),
-                const SizedBox(width: 4),
-                IconButton(
-                  onPressed: () => context.go('/requirements?tab=follow-ups'),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                  tooltip: 'View All',
-                  visualDensity: VisualDensity.compact,
+                const Spacer(),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => context.go('/requirements?tab=follow-ups'),
+                    child: const Text(
+                      'View all →',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
+                    ),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+          ),
+          const Divider(height: 1, color: Color(0xFFE5E7EB)),
 
-            // Main Tabs Row: [ My Follow-ups ] | [ My Site Visit Sched. ]
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _mainTabPill('My Follow-ups', isFollowups, () {
+          // Main Tabs Row (.sd-tabs): full-width 50/50 split
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _mainTabPill('My Follow-ups', isFollowups, () {
                     setState(() {
                       _mainScheduledTab = 'Follow-ups';
                       _followupsPage = 1;
                     });
                   }),
-                  const SizedBox(width: 8),
-                  _mainTabPill('My Site Visit Sched.', !isFollowups, () {
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _mainTabPill('My Site Visit Sched.', !isFollowups, () {
                     setState(() {
                       _mainScheduledTab = 'Site Visits';
                       _followupsPage = 1;
                     });
                   }),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // Sub-Tabs Row: [ Today's (Count) ] | [ Due (Count) ] | [ Future (Count) ]
-            Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _subTabPill("Today's", _subScheduledTab == 'Today', () {
-                      setState(() {
-                        _subScheduledTab = 'Today';
-                        _followupsPage = 1;
-                      });
-                    }, count: (activeCat['today'] ?? []).length),
-                  ),
-                  Expanded(
-                    child: _subTabPill('Due', _subScheduledTab == 'Due', () {
-                      setState(() {
-                        _subScheduledTab = 'Due';
-                        _followupsPage = 1;
-                      });
-                    }, count: (activeCat['due'] ?? []).length),
-                  ),
-                  Expanded(
-                    child: _subTabPill('Future', _subScheduledTab == 'Future', () {
-                      setState(() {
-                        _subScheduledTab = 'Future';
-                        _followupsPage = 1;
-                      });
-                    }, count: (activeCat['future'] ?? []).length),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 24),
-
-            if (pagedItems.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Center(
-                  child: Column(
-                    children: [
-                      Icon(
-                        isFollowups ? Icons.event_available_rounded : Icons.place_outlined,
-                        size: 36,
-                        color: Colors.grey.shade400,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'No ${_subScheduledTab.toLowerCase()} ${isFollowups ? 'follow-ups' : 'site visits'} found.',
-                        style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-                      ),
-                    ],
-                  ),
                 ),
-              )
-            else ...[
-              ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: pagedItems.length,
-                separatorBuilder: (context, index) => const SizedBox(height: 10),
-                itemBuilder: (context, i) {
-                  final item = pagedItems[i] as Map;
-                  final req = item['requirement'] as Map? ?? {};
-                  final prop = item['property'] as Map? ?? {};
-                  final customerName = req['customer_name']?.toString() ?? 'Customer';
-                  final mobile = req['mobile']?.toString() ?? '';
-                  final propertyTitle = prop['title']?.toString() ?? prop['property_code']?.toString() ?? 'Property';
+              ],
+            ),
+          ),
 
-                  final dateStr = item['followup_date'] ?? item['visit_date'] ?? item['created_at'] ?? '';
-                  DateTime? parsedDate;
-                  if (dateStr.isNotEmpty) parsedDate = DateTime.tryParse(dateStr);
+          // Sub-Tabs Row (.sd-sub)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _subTabPill("Today's", _subScheduledTab == 'Today', () {
+                    setState(() {
+                      _subScheduledTab = 'Today';
+                      _followupsPage = 1;
+                    });
+                  }, count: (activeCat['today'] ?? []).length),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _subTabPill('Due', _subScheduledTab == 'Due', () {
+                    setState(() {
+                      _subScheduledTab = 'Due';
+                      _followupsPage = 1;
+                    });
+                  }, count: (activeCat['due'] ?? []).length, isDue: true),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _subTabPill('Future', _subScheduledTab == 'Future', () {
+                    setState(() {
+                      _subScheduledTab = 'Future';
+                      _followupsPage = 1;
+                    });
+                  }, count: (activeCat['future'] ?? []).length),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFFE5E7EB)),
 
-                  final remarks = item['remarks']?.toString() ?? item['notes']?.toString() ?? '';
+          if (pagedItems.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 18),
+              child: Center(
+                child: Text(
+                  'No ${_subScheduledTab.toLowerCase()} ${isFollowups ? 'follow-ups' : 'site visits'} found.',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                ),
+              ),
+            )
+          else ...[
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: pagedItems.length,
+              separatorBuilder: (context, index) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              itemBuilder: (context, i) {
+                final item = pagedItems[i] as Map;
+                final req = item['requirement'] as Map? ?? {};
+                final prop = item['property'] as Map? ?? {};
+                final customerName = req['customer_name']?.toString() ?? 'Customer';
+                final mobile = req['mobile']?.toString() ?? '';
+                final propertyTitle = prop['title']?.toString() ?? prop['property_code']?.toString() ?? 'Property';
 
-                  return Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: _subScheduledTab == 'Due'
-                                ? const Color(0xFFFEE2E2)
-                                : (_subScheduledTab == 'Today' ? const Color(0xFFFEF3C7) : const Color(0xFFD1FAE5)),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Icon(
-                            isFollowups ? Icons.access_time_rounded : Icons.location_on_outlined,
-                            color: _subScheduledTab == 'Due'
-                                ? const Color(0xFFDC2626)
-                                : (_subScheduledTab == 'Today' ? const Color(0xFFD97706) : const Color(0xFF059669)),
-                            size: 18,
-                          ),
+                final dateStr = item['followup_date'] ?? item['visit_date'] ?? item['created_at'] ?? '';
+                DateTime? parsedDate;
+                if (dateStr.isNotEmpty) parsedDate = DateTime.tryParse(dateStr);
+
+                final remarks = item['remarks']?.toString() ?? item['notes']?.toString() ?? '';
+
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: _subScheduledTab == 'Due'
+                              ? const Color(0xFFFEF2F2)
+                              : (_subScheduledTab == 'Today' ? const Color(0xFFFFFBEB) : const Color(0xFFECFDF5)),
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      customerName,
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B)),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                    decoration: BoxDecoration(
-                                      color: _subScheduledTab == 'Due'
-                                          ? const Color(0xFFFEE2E2)
-                                          : (_subScheduledTab == 'Today' ? const Color(0xFFFEF3C7) : const Color(0xFFD1FAE5)),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      _subScheduledTab.toUpperCase(),
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: _subScheduledTab == 'Due'
-                                            ? const Color(0xFFDC2626)
-                                            : (_subScheduledTab == 'Today' ? const Color(0xFFD97706) : const Color(0xFF059669)),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                    decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(6)),
-                                    child: Text(_isRentMode ? 'Rent' : 'Re-Sale', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF2563EB))),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              LayoutBuilder(
-                                builder: (context, itemConstraints) {
-                                  final showMobileText = itemConstraints.maxWidth >= 320 && mobile.isNotEmpty;
-                                  return Row(
-                                    children: [
-                                      Icon(Icons.calendar_today_outlined, size: 12, color: Colors.grey.shade500),
-                                      const SizedBox(width: 4),
-                                      Expanded(
-                                        child: Text(
-                                          '${parsedDate != null ? DateFormat('EEE, d MMM • h:mm a').format(parsedDate) : 'Today'} · $propertyTitle',
-                                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      if (showMobileText) ...[
-                                        const SizedBox(width: 8),
-                                        Icon(Icons.phone_outlined, size: 12, color: Colors.grey.shade500),
-                                        const SizedBox(width: 4),
-                                        Text(mobile, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-                                      ],
-                                    ],
-                                  );
-                                },
-                              ),
-                              if (remarks.isNotEmpty) ...[
-                                const SizedBox(height: 4),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          isFollowups ? Icons.access_time_rounded : Icons.location_on_outlined,
+                          color: _subScheduledTab == 'Due'
+                              ? const Color(0xFFDC2626)
+                              : (_subScheduledTab == 'Today' ? const Color(0xFFB45309) : const Color(0xFF047857)),
+                          size: 17,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
                                 Text(
-                                  remarks,
-                                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700, fontStyle: FontStyle.italic),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  customerName,
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: Color(0xFF0F172A)),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: _subScheduledTab == 'Due'
+                                        ? const Color(0xFFFEF2F2)
+                                        : (_subScheduledTab == 'Today' ? const Color(0xFFFFFBEB) : const Color(0xFFECFDF5)),
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Text(
+                                    _subScheduledTab.toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.3,
+                                      color: _subScheduledTab == 'Due'
+                                          ? const Color(0xFFDC2626)
+                                          : (_subScheduledTab == 'Today' ? const Color(0xFFB45309) : const Color(0xFF047857)),
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(5)),
+                                  child: Text(
+                                    _isRentMode ? 'Rent' : 'Re-Sale',
+                                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF1D4ED8)),
+                                  ),
                                 ),
                               ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${parsedDate != null ? DateFormat('EEE, d MMM • h:mm a').format(parsedDate) : 'Today'} · $propertyTitle',
+                              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            if (remarks.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                remarks,
+                                style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569), fontStyle: FontStyle.italic),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ],
-                          ),
+                          ],
                         ),
+                      ),
+                      if (mobile.isNotEmpty) ...[
+                        const SizedBox(width: 8),
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (mobile.isNotEmpty) ...[
-                              IconButton(
-                                icon: const Icon(Icons.phone_forwarded, size: 17, color: Color(0xFF059669)),
-                                tooltip: 'Call client',
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                padding: EdgeInsets.zero,
-                                onPressed: () => _launchPhoneCall(mobile),
+                            Text(
+                              mobile,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF475569),
+                                fontFeatures: [FontFeature.tabularFigures()],
                               ),
-                              const SizedBox(width: 2),
-                              IconButton(
-                                icon: const Icon(Icons.chat_outlined, size: 17, color: Color(0xFF25D366)),
-                                tooltip: 'WhatsApp',
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                padding: EdgeInsets.zero,
-                                onPressed: () => _launchWhatsAppMessage(mobile),
-                              ),
-                              const SizedBox(width: 2),
-                            ],
-                            IconButton(
-                              icon: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Colors.grey),
-                              visualDensity: VisualDensity.compact,
-                              constraints: const BoxConstraints(minWidth: 26, minHeight: 32),
-                              padding: EdgeInsets.zero,
-                              onPressed: () => context.go('/requirements?tab=follow-ups'),
+                            ),
+                            const SizedBox(width: 8),
+                            _schedIconBtn(
+                              icon: Icons.phone_outlined,
+                              tooltip: 'Call client',
+                              onTap: () => _launchPhoneCall(mobile),
+                            ),
+                            const SizedBox(width: 6),
+                            _schedIconBtn(
+                              icon: Icons.chat_bubble_outline_rounded,
+                              tooltip: 'WhatsApp',
+                              onTap: () => _launchWhatsAppMessage(mobile),
                             ),
                           ],
                         ),
                       ],
-                    ),
-                  );
-                },
-              ),
+                    ],
+                  ),
+                );
+              },
+            ),
               if (currentItems.length > _followupsPerPage) ...[
                 const SizedBox(height: 12),
                 LayoutBuilder(
@@ -1540,76 +1542,121 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
             ],
           ],
         ),
-      ),
-    );
+      );
   }
 
-  Widget _mainTabPill(String label, bool isSelected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: isSelected ? CRMColors.primary : const Color(0xFFF1F5F9),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-            color: isSelected ? Colors.white : const Color(0xFF64748B),
+  Widget _schedIconBtn({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFE5E7EB)),
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, size: 15, color: const Color(0xFF16A34A)),
           ),
         ),
       ),
     );
   }
 
-  Widget _subTabPill(String label, bool isSelected, VoidCallback onTap, {int? count}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? CRMColors.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                  color: isSelected ? Colors.white : const Color(0xFF64748B),
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+  Widget _mainTabPill(String label, bool isSelected, VoidCallback onTap) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 36,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: isSelected ? const Color(0xFF047857) : Colors.white,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: isSelected ? const Color(0xFF047857) : const Color(0xFFE5E7EB),
             ),
-            if (count != null) ...[
-              const SizedBox(width: 3),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                decoration: BoxDecoration(
-                  color: isSelected ? Colors.white.withValues(alpha: 0.25) : const Color(0xFFE2E8F0),
-                  borderRadius: BorderRadius.circular(10),
-                ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: isSelected ? Colors.white : const Color(0xFF475569),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _subTabPill(
+    String label,
+    bool isSelected,
+    VoidCallback onTap, {
+    int? count,
+    bool isDue = false,
+  }) {
+    final activeBg = isDue ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5);
+    final activeFg = isDue ? const Color(0xFFB91C1C) : const Color(0xFF047857);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 32,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            color: isSelected ? activeBg : const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
                 child: Text(
-                  '$count',
+                  label,
                   style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: isSelected ? Colors.white : const Color(0xFF475569),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: isSelected ? activeFg : const Color(0xFF64748B),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (count != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF475569),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -1682,191 +1729,248 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
       return _buildMobileRecentLeadsCard(context, filteredLeads, currentPage, safeTotalPages, startIndex, pagedLeads);
     }
 
-    return Card(
-      elevation: 0.5,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(8)),
-                  child: const Icon(Icons.handshake_outlined, color: Color(0xFF059669), size: 20),
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF5F3FF),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.person_add_alt_1_outlined, color: Color(0xFF7C3AED), size: 16),
                 ),
                 const SizedBox(width: 10),
-                const Text('Recent Leads Assigned', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+                const Text('Recent Leads Assigned', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
                 const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(12)),
-                  child: Text('$totalItems', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF059669))),
+                  decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(999)),
+                  child: Text('$totalItems', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
                 ),
                 const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  onPressed: () => context.read<SalesDashboardBloc>().add(SalesDashboardRequested()),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => context.go('/requirements'),
+                    child: const Text(
+                      'View all leads →',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
+                    ),
+                  ),
                 ),
               ],
             ),
-            const Divider(height: 24),
-            if (filteredLeads.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Center(
-                  child: Column(
-                    children: [
-                      Icon(Icons.assignment_turned_in_outlined, size: 36, color: Colors.grey.shade400),
-                      const SizedBox(height: 8),
-                      Text(
-                        _isRentMode ? 'No assigned rental leads yet.' : 'No assigned re-sale leads yet.',
-                        style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else ...[
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  horizontalMargin: 8,
-                  columnSpacing: 18,
-                  headingRowHeight: 40,
-                  dataRowMinHeight: 48,
-                  dataRowMaxHeight: 56,
-                  headingTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
-                  columns: const [
-                    DataColumn(label: Text('#')),
-                    DataColumn(label: Text('Client Name')),
-                    DataColumn(label: Text('Phone')),
-                    DataColumn(label: Text('Type')),
-                    DataColumn(label: Text('Status')),
-                    DataColumn(label: Text('Created At')),
-                    DataColumn(label: Text('Actions')),
-                  ],
-                  rows: pagedLeads.asMap().entries.map((entry) {
-                    final index = (currentPage - 1) * _transferredPerPage + entry.key + 1;
-                    final lead = entry.value as Map;
-                    final clientName = (lead['customer_name'] ?? 'Lead').toString();
-                    final phone = (lead['mobile'] ?? '').toString();
-                    final leadType = (lead['listing_type_name'] ?? 'Requirement').toString();
-                    final status = (lead['status'] ?? 'New').toString();
-                    final isUncontacted = lead['is_uncontacted'] == true;
-
-                    String timeStr = '-';
-                    if (lead['created_at'] != null) {
-                      final dt = DateTime.tryParse(lead['created_at'].toString());
-                      if (dt != null) timeStr = DateFormat('d MMM, h:mm a').format(dt.toLocal());
-                    }
-
-                    return DataRow(
-                      cells: [
-                        DataCell(Text('$index', style: const TextStyle(fontSize: 12, color: Colors.grey))),
-                        DataCell(
-                          Row(
-                            children: [
-                              Text(clientName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                              if (isUncontacted) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                  decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(4)),
-                                  child: const Text('⚠️ 24h', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        DataCell(Text(phone, style: const TextStyle(fontSize: 12, color: Color(0xFF475569)))),
-                        DataCell(
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: leadType.toLowerCase().contains('rent') ? const Color(0xFFFEF3C7) : const Color(0xFFEFF6FF),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(leadType, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: leadType.toLowerCase().contains('rent') ? const Color(0xFFD97706) : const Color(0xFF2563EB))),
-                          ),
-                        ),
-                        DataCell(
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(6)),
-                            child: Text(status, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF059669))),
-                          ),
-                        ),
-                        DataCell(Text(timeStr, style: const TextStyle(fontSize: 12, color: Colors.grey))),
-                        DataCell(
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.phone, size: 16, color: Color(0xFF2563EB)),
-                                onPressed: () => _launchPhoneCall(phone),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.chat, size: 16, color: Color(0xFF10B981)),
-                                onPressed: () => _launchWhatsAppMessage(phone),
-                              ),
-                              OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  minimumSize: const Size(0, 26),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                ),
-                                onPressed: () => context.go('/requirements'),
-                                child: const Text('View', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  }).toList(),
+          ),
+          const Divider(height: 1, color: Color(0xFFE5E7EB)),
+          if (filteredLeads.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 18),
+              child: Center(
+                child: Text(
+                  _isRentMode ? 'No assigned rental leads yet.' : 'No assigned re-sale leads yet.',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                 ),
               ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Showing ${totalItems == 0 ? 0 : (currentPage - 1) * _transferredPerPage + 1}–${min(currentPage * _transferredPerPage, totalItems)} of $totalItems leads',
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+            )
+          else ...[
+            Table(
+              columnWidths: const {
+                0: FixedColumnWidth(32),
+                1: FlexColumnWidth(2.0),
+                2: FlexColumnWidth(1.5),
+                3: FlexColumnWidth(1.6),
+                4: FlexColumnWidth(1.2),
+              },
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+              children: [
+                TableRow(
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF8FAFC),
+                    border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
                   ),
-                  Row(
-                    children: [
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  children: [
+                    for (final h in const ['#', 'CLIENT', 'PHONE', 'STATUS', 'CREATED'])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        child: Text(
+                          h,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                            color: Color(0xFF64748B),
+                          ),
                         ),
-                        onPressed: currentPage > 1 ? () => setState(() => _transferredPage = currentPage - 1) : null,
-                        icon: const Icon(Icons.chevron_left, size: 16),
-                        label: const Text('Previous', style: TextStyle(fontSize: 12)),
                       ),
-                      const SizedBox(width: 8),
-                      Text('Page $currentPage of $safeTotalPages', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ],
+                ),
+                ...pagedLeads.asMap().entries.map((entry) {
+                  final index = (currentPage - 1) * _transferredPerPage + entry.key + 1;
+                  final lead = entry.value as Map;
+                  final leadId = (lead['id'] ?? lead['requirement_id'] ?? '').toString().trim();
+                  final clientName = (lead['customer_name'] ?? 'Lead').toString();
+                  final phone = (lead['mobile'] ?? '').toString();
+                  final status = (lead['status'] ?? 'New').toString();
+                  final stLow = status.toLowerCase();
+                  final String targetTab = (stLow.contains('won') || stLow == 'closed')
+                      ? 'won'
+                      : (stLow.contains('reject') || stLow.contains('not interested'))
+                          ? 'rejected'
+                          : stLow.contains('follow')
+                              ? 'follow-ups'
+                              : 'leads';
+                  final modeStr = _isRentMode ? 'rent' : 'resale';
+                  final leadRoute = leadId.isNotEmpty
+                      ? '/requirements?tab=$targetTab&mode=$modeStr&leadId=${Uri.encodeComponent(leadId)}'
+                      : '/requirements?tab=$targetTab&mode=$modeStr';
+                  void onRowTap() {
+                    ThemeManager().setRentMode(_isRentMode);
+                    context.go(leadRoute);
+                  }
+                  final Color stBg;
+                  final Color stFg;
+                  if (stLow.contains('reject') || stLow.contains('not interested')) {
+                    stBg = const Color(0xFFFEF2F2);
+                    stFg = const Color(0xFFB91C1C);
+                  } else if (stLow.contains('follow')) {
+                    stBg = const Color(0xFFFFFBEB);
+                    stFg = const Color(0xFFB45309);
+                  } else if (stLow.contains('interest') || stLow.contains('won')) {
+                    stBg = const Color(0xFFECFDF5);
+                    stFg = const Color(0xFF047857);
+                  } else {
+                    stBg = const Color(0xFFEFF6FF);
+                    stFg = const Color(0xFF1D4ED8);
+                  }
+
+                  String dateLine = '-';
+                  String timeLine = '';
+                  if (lead['created_at'] != null) {
+                    final dt = DateTime.tryParse(lead['created_at'].toString());
+                    if (dt != null) {
+                      final local = dt.toLocal();
+                      dateLine = DateFormat('d MMM').format(local);
+                      timeLine = DateFormat('h:mm a').format(local);
+                    }
+                  }
+
+                  return TableRow(
+                    decoration: const BoxDecoration(
+                      border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9))),
+                    ),
+                    children: [
+                      _rowCell(onRowTap, Text('$index', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
+                      _rowCell(
+                        onRowTap,
+                        Text(
+                          clientName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
                         ),
-                        onPressed: currentPage < safeTotalPages ? () => setState(() => _transferredPage = currentPage + 1) : null,
-                        icon: const Icon(Icons.chevron_right, size: 16),
-                        label: const Text('Next', style: TextStyle(fontSize: 12)),
+                      ),
+                      _rowCell(
+                        onRowTap,
+                        Text(
+                          phone,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFF0F172A),
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      _rowCell(
+                        onRowTap,
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: stBg,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: stFg),
+                            ),
+                          ),
+                        ),
+                      ),
+                      _rowCell(
+                        onRowTap,
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(dateLine, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                            if (timeLine.isNotEmpty)
+                              Text(timeLine, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                          ],
+                        ),
                       ),
                     ],
-                  ),
-                ],
+                  );
+                }),
+              ],
+            ),
+            if (totalItems > _transferredPerPage) ...[
+              const Divider(height: 1, color: Color(0xFFE5E7EB)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Showing ${totalItems == 0 ? 0 : (currentPage - 1) * _transferredPerPage + 1}–${min(currentPage * _transferredPerPage, totalItems)} of $totalItems leads',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    ),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                          ),
+                          onPressed: currentPage > 1 ? () => setState(() => _transferredPage = currentPage - 1) : null,
+                          icon: const Icon(Icons.chevron_left, size: 16),
+                          label: const Text('Previous', style: TextStyle(fontSize: 12)),
+                        ),
+                        const SizedBox(width: 8),
+                        Text('Page $currentPage of $safeTotalPages', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                          ),
+                          onPressed: currentPage < safeTotalPages ? () => setState(() => _transferredPage = currentPage + 1) : null,
+                          icon: const Icon(Icons.chevron_right, size: 16),
+                          label: const Text('Next', style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ],
           ],
-        ),
+        ],
       ),
     );
   }
@@ -2243,27 +2347,27 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
     );
   }
 
-  // Helper widget matching Telecaller _clickableKpi
-  Widget _clickableKpi(BuildContext context, String title, String value, IconData icon, String route, {Color? accentColor}) {
-    return SizedBox(
-      width: 220,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () {
-            ThemeManager().setRentMode(_isRentMode);
-            context.go(route);
-          },
-          borderRadius: BorderRadius.circular(12),
-          child: StatCard(
-            title: title,
-            value: value,
-            icon: icon,
-            accentColor: accentColor ?? CRMColors.primary,
-            isCompact: true,
-          ),
-        ),
-      ),
+  Widget _clickableKpi(
+    BuildContext context,
+    String title,
+    String value,
+    IconData icon,
+    String route, {
+    String? subLabel,
+    Color? accentColor,
+    double? cardWidth,
+  }) {
+    return _SalesRefKpiTile(
+      title: title,
+      value: value,
+      subLabel: subLabel,
+      icon: icon,
+      accentColor: accentColor ?? CRMColors.primary,
+      width: cardWidth ?? 220,
+      onTap: () {
+        ThemeManager().setRentMode(_isRentMode);
+        context.go(route);
+      },
     );
   }
 
@@ -2325,355 +2429,236 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
       return _buildMobileRecentPropertiesCard(context, filteredProps, currentPage, safeTotalPages, startIndex, pagedProps);
     }
 
-    return Card(
-      elevation: 0.5,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
-                  child: const Icon(Icons.domain_rounded, color: Color(0xFF2563EB), size: 20),
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.domain_rounded, color: Color(0xFF1D4ED8), size: 16),
                 ),
                 const SizedBox(width: 10),
-                const Text('Recent Properties Listed', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+                const Text('Recent Properties Listed', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
                 const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(12)),
-                  child: Text('$totalItems', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
+                  decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(999)),
+                  child: Text('$totalItems', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
                 ),
                 const Spacer(),
-                // Filter Button with active filter badge
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    minimumSize: const Size(0, 32),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    side: BorderSide(color: hasActiveFilters ? const Color(0xFF2563EB) : const Color(0xFFCBD5E1)),
-                    backgroundColor: hasActiveFilters ? const Color(0xFFEFF6FF) : Colors.transparent,
-                  ),
-                  onPressed: () => _showPropertiesFilterDialog(context, allDistinctAreas),
-                  icon: Icon(Icons.tune_rounded, size: 15, color: hasActiveFilters ? const Color(0xFF2563EB) : const Color(0xFF64748B)),
-                  label: Text(
-                    hasActiveFilters ? 'Filter ($activeFilterCount)' : 'Filter',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: hasActiveFilters ? FontWeight.bold : FontWeight.w600,
-                      color: hasActiveFilters ? const Color(0xFF2563EB) : const Color(0xFF475569),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => context.go('/properties'),
+                    child: const Text(
+                      'View all inventory →',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                TextButton.icon(
-                  onPressed: () => context.go('/properties'),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                  label: const Text('View All Inventory', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 ),
               ],
             ),
-            // Active Filter Chips
-            if (hasActiveFilters) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (_propertyPriceSort == 'high_to_low')
-                    Chip(
-                      label: const Text('Price: High to Low', style: TextStyle(fontSize: 11)),
-                      onDeleted: () => setState(() {
-                        _propertyPriceSort = 'none';
-                        _propertiesPage = 1;
-                      }),
-                      deleteIcon: const Icon(Icons.close_rounded, size: 14),
-                    ),
-                  if (_propertyPriceSort == 'low_to_high')
-                    Chip(
-                      label: const Text('Price: Low to High', style: TextStyle(fontSize: 11)),
-                      onDeleted: () => setState(() {
-                        _propertyPriceSort = 'none';
-                        _propertiesPage = 1;
-                      }),
-                      deleteIcon: const Icon(Icons.close_rounded, size: 14),
-                    ),
-                  ..._selectedPropertyAreas.map((area) => Chip(
-                    label: Text(area, style: const TextStyle(fontSize: 11)),
-                    onDeleted: () => setState(() {
-                      _selectedPropertyAreas.remove(area);
-                      _propertiesPage = 1;
-                    }),
-                    deleteIcon: const Icon(Icons.close_rounded, size: 14),
-                  )),
-                  TextButton(
-                    onPressed: () => setState(() {
-                      _propertyPriceSort = 'none';
-                      _selectedPropertyAreas.clear();
-                      _propertiesPage = 1;
-                    }),
-                    child: const Text('Clear all', style: TextStyle(fontSize: 11, color: Colors.red)),
-                  ),
-                ],
-              ),
-            ],
-            const Divider(height: 24),
-            if (filteredProps.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Center(
-                  child: Column(
-                    children: [
-                      Icon(Icons.home_work_outlined, size: 36, color: Colors.grey.shade400),
-                      const SizedBox(height: 8),
-                      Text(
-                        hasActiveFilters
-                            ? 'No properties found matching the selected filter criteria.'
-                            : (_isRentMode
-                                ? 'No rental properties listed in inventory yet.'
-                                : 'No re-sale properties listed in inventory yet.'),
-                        style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-                      ),
-                      if (hasActiveFilters) ...[
-                        const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: () => setState(() {
-                            _propertyPriceSort = 'none';
-                            _selectedPropertyAreas.clear();
-                            _propertiesPage = 1;
-                          }),
-                          child: const Text('Reset filters', style: TextStyle(fontSize: 12)),
-                        ),
-                      ],
-                    ],
-                  ),
+          ),
+          const Divider(height: 1, color: Color(0xFFE5E7EB)),
+          if (filteredProps.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 18),
+              child: Center(
+                child: Text(
+                  _isRentMode
+                      ? 'No rental properties listed in inventory yet.'
+                      : 'No re-sale properties listed in inventory yet.',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                 ),
-              )
-            else ...[
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  horizontalMargin: 12,
-                  columnSpacing: 20,
-                  headingRowHeight: 42,
-                  dataRowMinHeight: 70,
-                  dataRowMaxHeight: 80,
-                  headingTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
-                  columns: const [
-                    DataColumn(label: Text('#')),
-                    DataColumn(label: Text('Property')),
-                    DataColumn(label: Text('Price')),
-                    DataColumn(label: Text('Type')),
-                    DataColumn(label: Text('Area / Location')),
-                    DataColumn(label: Text('Actions')),
-                  ],
-                  rows: pagedProps.asMap().entries.map((entry) {
-                    final index = (currentPage - 1) * _propertiesPerPage + entry.key + 1;
-                    final prop = entry.value as Map;
-                    final code = (prop['property_code'] ?? prop['code'] ?? 'PROP').toString();
-                    final title = (prop['title'] ?? code).toString();
-                    final listingType = (prop['listing_type'] ?? prop['listingType'] ?? 'Sale').toString();
-                    final isRent = _isRentMode ? !listingType.toLowerCase().contains('sale') : listingType.toLowerCase().contains('rent');
-                    final priceVal = prop['price'];
-                    final priceStr = _formatPropPrice(priceVal, isRent: isRent);
-
-                    final status = (prop['status'] ?? 'Available').toString();
-                    final images = prop['images'] as List? ?? [];
-                    final coverImg = images.isNotEmpty ? images.first.toString() : null;
-
-                    String timeStr = '-';
-                    String timeAgo = '';
-                    final dateStr = prop['created_at'] ?? prop['createdAt'];
-                    if (dateStr != null) {
-                      final dt = DateTime.tryParse(dateStr.toString())?.toLocal();
-                      if (dt != null) {
-                        timeStr = DateFormat('d MMM, h:mm a').format(dt);
-                        timeAgo = _formatTimeAgo(dt);
-                      }
-                    }
-
-                    String areaStr = '';
-                    final rawArea = prop['area_name'] ?? prop['area'];
-                    if (rawArea is Map) {
-                      areaStr = (rawArea['area_name'] ?? rawArea['name'] ?? '').toString();
-                    } else if (rawArea != null && rawArea.toString().trim().isNotEmpty) {
-                      areaStr = rawArea.toString().trim();
-                    }
-                    if (areaStr.isEmpty) {
-                      final rawAddr = (prop['address'] ?? prop['location'] ?? '').toString().trim();
-                      areaStr = rawAddr;
-                    }
-                    if (areaStr.isEmpty) {
-                      areaStr = '-';
-                    }
-
-                    return DataRow(
-                      cells: [
-                        DataCell(Text('$index', style: const TextStyle(fontSize: 12, color: Colors.grey))),
-                        DataCell(
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // 1. Property Image: size 58x58 (larger & more clearly visible) with status badge overlay
-                                Stack(
-                                  children: [
-                                    Container(
-                                      width: 58,
-                                      height: 58,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF1F5F9),
-                                        borderRadius: BorderRadius.circular(8),
-                                        image: coverImg != null && coverImg.startsWith('http')
-                                            ? DecorationImage(image: NetworkImage(coverImg), fit: BoxFit.cover)
-                                            : null,
-                                      ),
-                                      child: coverImg == null || !coverImg.startsWith('http')
-                                          ? const Icon(Icons.home_work_outlined, size: 26, color: Color(0xFF94A3B8))
-                                          : null,
-                                    ),
-                                    Positioned(
-                                      bottom: 0,
-                                      left: 0,
-                                      right: 0,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1.5),
-                                        decoration: BoxDecoration(
-                                          color: status.toLowerCase().contains('avail')
-                                              ? const Color(0xFF059669).withValues(alpha: 0.9)
-                                              : (status.toLowerCase().contains('sold') || status.toLowerCase().contains('rented')
-                                                  ? const Color(0xFFDC2626).withValues(alpha: 0.9)
-                                                  : const Color(0xFF334155).withValues(alpha: 0.9)),
-                                          borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
-                                        ),
-                                        child: Text(
-                                          status,
-                                          textAlign: TextAlign.center,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.bold, color: Colors.white),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(width: 12),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 210),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            timeStr,
-                                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          const Text('•', style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            code,
-                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
-                                          ),
-                                        ],
-                                      ),
-                                      if (timeAgo.isNotEmpty) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          timeAgo,
-                                          style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
+              ),
+            )
+          else ...[
+            Table(
+              columnWidths: const {
+                0: FixedColumnWidth(32),
+                1: FlexColumnWidth(2.9),
+                2: FlexColumnWidth(1.2),
+                3: FlexColumnWidth(0.95),
+                4: FlexColumnWidth(1.15),
+              },
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+              children: [
+                TableRow(
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF8FAFC),
+                    border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+                  ),
+                  children: [
+                    for (final h in const ['#', 'PROPERTY', 'PRICE', 'TYPE', 'AREA'])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        child: Text(
+                          h,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                            color: Color(0xFF64748B),
                           ),
                         ),
-                        DataCell(Text(priceStr, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
-                        DataCell(
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      ),
+                  ],
+                ),
+                ...pagedProps.asMap().entries.map((entry) {
+                  final index = (currentPage - 1) * _propertiesPerPage + entry.key + 1;
+                  final prop = entry.value as Map;
+                  final propId = (prop['id'] ?? '').toString();
+                  final code = (prop['property_code'] ?? prop['code'] ?? 'PROP').toString();
+                  final title = (prop['title'] ?? code).toString();
+                  final listingType = (prop['listing_type'] ?? prop['listingType'] ?? 'Sale').toString();
+                  final isRent = _isRentMode ? !listingType.toLowerCase().contains('sale') : listingType.toLowerCase().contains('rent');
+                  final priceVal = prop['price'];
+                  final priceStr = _formatPropPrice(priceVal, isRent: isRent);
+
+                  final images = prop['images'] as List? ?? [];
+                  final coverImg = images.isNotEmpty ? images.first.toString() : null;
+
+                  String timeStr = '-';
+                  String timeAgo = '';
+                  final dateStr = prop['created_at'] ?? prop['createdAt'];
+                  if (dateStr != null) {
+                    final dt = DateTime.tryParse(dateStr.toString())?.toLocal();
+                    if (dt != null) {
+                      timeStr = DateFormat('d MMM, h:mm a').format(dt);
+                      timeAgo = _formatTimeAgo(dt);
+                    }
+                  }
+
+                  String areaStr = '';
+                  final rawArea = prop['area_name'] ?? prop['area'];
+                  if (rawArea is Map) {
+                    areaStr = (rawArea['area_name'] ?? rawArea['name'] ?? '').toString();
+                  } else if (rawArea != null && rawArea.toString().trim().isNotEmpty) {
+                    areaStr = rawArea.toString().trim();
+                  }
+                  if (areaStr.isEmpty) {
+                    areaStr = (prop['address'] ?? prop['location'] ?? '').toString().trim();
+                  }
+                  if (areaStr.isEmpty) areaStr = '-';
+
+                  final VoidCallback? onPropTap = propId.isNotEmpty
+                      ? () => _openPropertyDetails(context, propId)
+                      : null;
+
+                  return TableRow(
+                    decoration: const BoxDecoration(
+                      border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9))),
+                    ),
+                    children: [
+                      _rowCell(onPropTap, Text('$index', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
+                      _rowCell(
+                        onPropTap,
+                        Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(7),
+                                image: coverImg != null && coverImg.startsWith('http')
+                                    ? DecorationImage(image: NetworkImage(coverImg), fit: BoxFit.cover)
+                                    : null,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                                  ),
+                                  Text(
+                                    '$timeStr • $code${timeAgo.isNotEmpty ? ' · $timeAgo' : ''}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _rowCell(onPropTap, Text(priceStr, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
+                      _rowCell(
+                        onPropTap,
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: isRent ? const Color(0xFFEFF6FF) : const Color(0xFFFEF3C7),
-                              borderRadius: BorderRadius.circular(6),
+                              color: isRent ? const Color(0xFFEFF6FF) : const Color(0xFFF5F3FF),
+                              borderRadius: BorderRadius.circular(5),
                             ),
                             child: Text(
-                              listingType,
+                              listingType.toUpperCase(),
                               style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: isRent ? const Color(0xFF2563EB) : const Color(0xFFD97706),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.3,
+                                color: isRent ? const Color(0xFF1D4ED8) : const Color(0xFF7C3AED),
                               ),
                             ),
                           ),
                         ),
-                        // Area / Location column displaying only the property's area/location
-                        DataCell(
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 140),
-                            child: Text(
-                              areaStr,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, color: Color(0xFF334155), fontWeight: FontWeight.w500),
-                            ),
-                          ),
+                      ),
+                      _rowCell(
+                        onPropTap,
+                        Text(
+                          areaStr,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, color: Color(0xFF0F172A)),
                         ),
-                        // Actions column with View button opening Property View Details
-                        DataCell(
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              minimumSize: const Size(0, 28),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                            ),
-                            onPressed: () {
-                              final propId = (prop['id'] ?? '').toString();
-                              if (propId.isNotEmpty) {
-                                _openPropertyDetails(context, propId);
-                              }
-                            },
-                            child: const Text('View', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-                          ),
-                        ),
-                      ],
-                    );
-                  }).toList(),
-                ),
-              ),
-              if (totalItems > _propertiesPerPage) ...[
-                const SizedBox(height: 12),
-                Row(
+                      ),
+                    ],
+                  );
+                }),
+              ],
+            ),
+            if (totalItems > _propertiesPerPage) ...[
+              const Divider(height: 1, color: Color(0xFFE5E7EB)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Showing ${totalItems == 0 ? 0 : (currentPage - 1) * _propertiesPerPage + 1}–${min(currentPage * _propertiesPerPage, totalItems)} of $totalItems ${_isRentMode ? 'rental ' : 're-sale '}properties',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      'Showing ${totalItems == 0 ? 0 : (currentPage - 1) * _propertiesPerPage + 1}–${min(currentPage * _propertiesPerPage, totalItems)} of $totalItems properties',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                     ),
                     Row(
                       children: [
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                           ),
                           onPressed: currentPage > 1 ? () => setState(() => _propertiesPage = currentPage - 1) : null,
                           icon: const Icon(Icons.chevron_left, size: 16),
@@ -2685,7 +2670,7 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                           ),
                           onPressed: currentPage < safeTotalPages ? () => setState(() => _propertiesPage = currentPage + 1) : null,
                           icon: const Icon(Icons.chevron_right, size: 16),
@@ -2695,10 +2680,20 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
                     ),
                   ],
                 ),
-              ],
+              ),
             ],
           ],
+          ],
         ),
+      );
+  }
+
+  Widget _rowCell(VoidCallback? onTap, Widget child) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+        child: child,
       ),
     );
   }
@@ -2975,34 +2970,177 @@ class _SalesDashboardViewState extends State<_SalesDashboardView> {
     required IconData icon,
     required Color accentColor,
     required VoidCallback onTap,
+    double? cardWidth,
   }) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final bool isWide = screenWidth >= 1024;
+    return _SalesRefKpiTile(
+      title: title,
+      value: value,
+      subLabel: subtitle,
+      icon: icon,
+      accentColor: accentColor,
+      width: cardWidth ?? 220,
+      onTap: onTap,
+    );
+  }
+}
 
-    Widget card = Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: StatCard(
-          title: title,
-          value: value,
-          subtitle: subtitle,
-          icon: icon,
-          accentColor: accentColor,
-          isCompact: true,
-          onTap: onTap,
+class _SalesRefKpiTile extends StatefulWidget {
+  final String title;
+  final String value;
+  final String? subLabel;
+  final IconData icon;
+  final Color accentColor;
+  final double width;
+  final VoidCallback onTap;
+
+  const _SalesRefKpiTile({
+    required this.title,
+    required this.value,
+    this.subLabel,
+    required this.icon,
+    required this.accentColor,
+    required this.width,
+    required this.onTap,
+  });
+
+  @override
+  State<_SalesRefKpiTile> createState() => _SalesRefKpiTileState();
+}
+
+class _SalesRefKpiTileState extends State<_SalesRefKpiTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final baseLine = isDark ? const Color(0xFF24304F) : const Color(0xFFE5E7EB);
+    final borderColor = Color.lerp(
+      baseLine,
+      widget.accentColor,
+      _hovered ? 0.60 : 0.30,
+    )!;
+
+    return SizedBox(
+      width: widget.width,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            constraints: const BoxConstraints(minHeight: 74),
+            transform: Matrix4.translationValues(0, _hovered ? -1.0 : 0.0, 0),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF131B33) : Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: borderColor, width: 1.5),
+              boxShadow: _hovered
+                  ? [
+                      BoxShadow(
+                        color: widget.accentColor.withValues(alpha: 0.16),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                        spreadRadius: -6,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 9,
+                  bottom: 9,
+                  child: Container(
+                    width: 3,
+                    decoration: BoxDecoration(
+                      color: widget.accentColor,
+                      borderRadius: const BorderRadius.horizontal(
+                        right: Radius.circular(3),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 9, 10, 9),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              widget.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: isDark
+                                    ? const Color(0xFF94A3B8)
+                                    : const Color(0xFF64748B),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              widget.value,
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                height: 1.15,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                                color: isDark
+                                    ? Colors.white
+                                    : const Color(0xFF0F172A),
+                              ),
+                            ),
+                            if (widget.subLabel != null &&
+                                widget.subLabel!.isNotEmpty) ...[
+                              const SizedBox(height: 1),
+                              Text(
+                                widget.subLabel!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: isDark
+                                      ? const Color(0xFF94A3B8)
+                                      : const Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: widget.accentColor.withValues(alpha: 0.11),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          widget.icon,
+                          size: 14,
+                          color: widget.accentColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
-
-    if (isWide) {
-      return SizedBox(
-        width: 220,
-        child: card,
-      );
-    }
-    return card;
   }
-
 }

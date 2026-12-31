@@ -11,11 +11,13 @@ import '../../../core/design_system/tokens/app_typography.dart';
 import '../../../core/design_system/widgets/cards.dart';
 import '../../../core/design_system/widgets/buttons.dart';
 import '../../../core/design_system/widgets/crm_permission_denied.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../integration/services/integration_service.dart';
 import 'campaign_subshell_header.dart';
 import '../bloc/campaign_connections_bloc.dart';
 import '../models/campaign_connection_model.dart';
 import '../services/portal_integrations_service.dart';
+import 'portal_integration_screen.dart';
 import '../../../core/design_system/tokens/app_breakpoints.dart';
 import '../../../core/design_system/mobile/mobile.dart';
 
@@ -142,9 +144,9 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                 ? AdminActionGate(
                     actionKey: 'page.campaign.add_integration',
                     child: CRMButton(
-                      label: 'Add Integration',
+                      label: 'Add integration',
                       prefixIcon: Icons.add_rounded,
-                      height: isMobile ? 48 : 40,
+                      height: isMobile ? 44 : 38,
                       onPressed: () => _showAddIntegration(context),
                     ),
                   )
@@ -152,12 +154,12 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                     label: 'Back to Connections',
                     prefixIcon: Icons.arrow_back_rounded,
                     variant: CRMButtonVariant.outline,
-                    height: isMobile ? 48 : 40,
+                    height: isMobile ? 44 : 38,
                     onPressed: () => context.go('/campaign/connections'),
                   ),
           ),
 
-          const SizedBox(height: CRMSpacing.l),
+          const SizedBox(height: CRMSpacing.m),
 
           // Active & Ready Connectors Grid
           BlocConsumer<CampaignConnectionsBloc, CampaignConnectionsState>(
@@ -193,65 +195,120 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                   if (focus == 'HOUSING') {
                     return _buildHousingConnectionCard(context, connState);
                   }
+                  final housingConnected =
+                      connState.findByProvider('HOUSING')?.isConnected == true;
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      _buildConnectionsKpiRow(
+                        context,
+                        maxWidth: constraints.maxWidth,
+                        housingConnected: housingConnected,
+                      ),
+                      const SizedBox(height: 22),
+                      _buildSectionHeader(
+                        context,
+                        title: 'Lead sources',
+                        subtitle: 'Campaigns that send leads into PropKart',
+                      ),
+                      const SizedBox(height: 10),
                       if (isWide)
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
-                              child: _buildProviderTile(
+                              child: _buildLeadSourceCard(
                                 context,
                                 title: 'Meta',
-                                subtitle: 'Lead Ads webhook & quality feedback',
+                                subtitle: 'Lead Ads webhook',
+                                description:
+                                    'Sends lead quality feedback back to Meta',
+                                methodValue: 'Webhook (push)',
+                                feedbackValue: 'Lead quality sent back',
                                 icon: Icons.campaign_rounded,
-                                color: CRMColors.terracotta,
-                                route: '/campaign/connections/meta',
-                                status: 'Listening',
+                                iconBg: const Color(0xFFEFF6FF),
+                                iconColor: const Color(0xFF2563EB),
+                                badgeLabel: 'Listening',
+                                badgeColor: const Color(0xFFDC2626),
+                                badgeBg: const Color(0xFFFEF2F2),
+                                viewLeadsLabel: 'View leads from Meta',
+                                onViewLeads: () => context.go('/campaign/meta'),
+                                onOpenSettings: () =>
+                                    _openProviderSettingsDialog(context, 'META'),
                               ),
                             ),
-                            const SizedBox(width: CRMSpacing.l),
+                            const SizedBox(width: 14),
                             Expanded(
-                              child: _buildProviderTile(
+                              child: _buildLeadSourceCard(
                                 context,
                                 title: 'Housing',
-                                subtitle: 'HMAC pull & quality status',
+                                subtitle: 'HMAC-signed API pull',
+                                description:
+                                    'Pulls new leads and updates quality status',
+                                methodValue: 'API pull (HMAC)',
+                                feedbackValue: 'Quality status synced',
                                 icon: Icons.apartment_rounded,
-                                color: const Color(0xFF6C5CE7),
-                                route: '/campaign/connections/housing',
-                                status: connState.findByProvider('HOUSING')?.isConnected == true
-                                    ? 'Connected'
-                                    : 'Ready',
+                                iconBg: const Color(0xFFF5F3FF),
+                                iconColor: const Color(0xFF7C3AED),
+                                badgeLabel:
+                                    housingConnected ? 'Connected' : 'Ready',
+                                badgeColor: const Color(0xFF7C3AED),
+                                badgeBg: const Color(0xFFF5F3FF),
+                                viewLeadsLabel: 'View leads from Housing',
+                                onViewLeads: () =>
+                                    context.go('/campaign/housing'),
+                                onOpenSettings: () =>
+                                    _openProviderSettingsDialog(
+                                        context, 'HOUSING'),
                               ),
                             ),
                           ],
                         )
                       else ...[
-                        _buildProviderTile(
+                        _buildLeadSourceCard(
                           context,
                           title: 'Meta',
-                          subtitle: 'Lead Ads webhook & quality feedback',
+                          subtitle: 'Lead Ads webhook',
+                          description:
+                              'Sends lead quality feedback back to Meta',
+                          methodValue: 'Webhook (push)',
+                          feedbackValue: 'Lead quality sent back',
                           icon: Icons.campaign_rounded,
-                          color: CRMColors.terracotta,
-                          route: '/campaign/connections/meta',
-                          status: 'Listening',
+                          iconBg: const Color(0xFFEFF6FF),
+                          iconColor: const Color(0xFF2563EB),
+                          badgeLabel: 'Listening',
+                          badgeColor: const Color(0xFFDC2626),
+                          badgeBg: const Color(0xFFFEF2F2),
+                          viewLeadsLabel: 'View leads from Meta',
+                          onViewLeads: () => context.go('/campaign/meta'),
+                          onOpenSettings: () =>
+                              _openProviderSettingsDialog(context, 'META'),
                         ),
-                        const SizedBox(height: CRMSpacing.l),
-                        _buildProviderTile(
+                        const SizedBox(height: 14),
+                        _buildLeadSourceCard(
                           context,
                           title: 'Housing',
-                          subtitle: 'HMAC pull & quality status',
+                          subtitle: 'HMAC-signed API pull',
+                          description:
+                              'Pulls new leads and updates quality status',
+                          methodValue: 'API pull (HMAC)',
+                          feedbackValue: 'Quality status synced',
                           icon: Icons.apartment_rounded,
-                          color: const Color(0xFF6C5CE7),
-                          route: '/campaign/connections/housing',
-                          status: connState.findByProvider('HOUSING')?.isConnected == true
-                              ? 'Connected'
-                              : 'Ready',
+                          iconBg: const Color(0xFFF5F3FF),
+                          iconColor: const Color(0xFF7C3AED),
+                          badgeLabel: housingConnected ? 'Connected' : 'Ready',
+                          badgeColor: const Color(0xFF7C3AED),
+                          badgeBg: const Color(0xFFF5F3FF),
+                          viewLeadsLabel: 'View leads from Housing',
+                          onViewLeads: () => context.go('/campaign/housing'),
+                          onOpenSettings: () =>
+                              _openProviderSettingsDialog(context, 'HOUSING'),
                         ),
                       ],
-                      const SizedBox(height: CRMSpacing.l),
-                      _buildPortalSection(context, isWide),
+                      const SizedBox(height: 22),
+                      _buildPortalSection(context, constraints.maxWidth),
+                      const SizedBox(height: 22),
+                      _buildHowLeadsFlowSection(context, isWide),
                     ],
                   );
                 },
@@ -285,58 +342,502 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
     );
   }
 
-  Widget _buildPortalSection(BuildContext context, bool isWide) {
+  Widget _buildSectionHeader(
+    BuildContext context, {
+    required String title,
+    required String subtitle,
+    bool stacked = false,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final titleWidget = Text(
+      title,
+      style: AppShellTokens.inter(
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+        color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF151B38),
+      ),
+    );
+    final subWidget = Text(
+      subtitle,
+      style: AppShellTokens.inter(
+        fontSize: 12.5,
+        color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+      ),
+    );
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          titleWidget,
+          const SizedBox(height: 2),
+          subWidget,
+        ],
+      );
+    }
+    return Wrap(
+      spacing: 10,
+      runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [titleWidget, subWidget],
+    );
+  }
+
+  Widget _buildConnectionsKpiRow(
+    BuildContext context, {
+    required double maxWidth,
+    required bool housingConnected,
+  }) {
+    final savedProviders = _portalIntegrations
+        .map((row) => row['provider']?.toString().toLowerCase())
+        .whereType<String>()
+        .toSet();
+    final activePortals = _portalIntegrations
+        .where((r) => (r['status']?.toString().toUpperCase() ?? '') == 'ACTIVE')
+        .length;
+    final unconfiguredNames = <String>[
+      if (!savedProviders.contains('99acres')) '99acres',
+      if (!savedProviders.contains('magicbricks')) 'MagicBricks',
+      if (!savedProviders.contains('nobroker')) 'NoBroker',
+    ];
+    final activeCount = 1 + (housingConnected ? 1 : 0) + activePortals;
+    final totalSources = 2 + unconfiguredNames.length + _portalIntegrations.length;
+    final pendingCount = totalSources - activeCount;
+
+    final cards = [
+      _buildKpiCard(
+        context,
+        icon: Icons.bolt_rounded,
+        iconBg: const Color(0xFFECFDF5),
+        iconColor: const Color(0xFF047857),
+        label: 'Active connections',
+        value: '$activeCount',
+        hint: housingConnected ? 'Meta, Housing' : 'Meta live',
+      ),
+      _buildKpiCard(
+        context,
+        icon: Icons.sensors_rounded,
+        iconBg: const Color(0xFFFEF2F2),
+        iconColor: const Color(0xFFDC2626),
+        label: 'Listening for leads',
+        value: '1',
+        hint: 'Meta webhook',
+      ),
+      _buildKpiCard(
+        context,
+        icon: Icons.power_off_rounded,
+        iconBg: const Color(0xFFFFFBEB),
+        iconColor: const Color(0xFFD97706),
+        label: 'Portals not set up',
+        value: '${unconfiguredNames.length}',
+        hint: unconfiguredNames.isEmpty
+            ? 'All portals configured'
+            : unconfiguredNames.join(', '),
+      ),
+      _buildKpiCard(
+        context,
+        icon: Icons.hub_outlined,
+        iconBg: const Color(0xFFEFF6FF),
+        iconColor: const Color(0xFF2563EB),
+        label: 'Total sources',
+        value: '$totalSources',
+        hint: '$activeCount live · $pendingCount pending',
+      ),
+    ];
+
+    final cols = maxWidth >= 1000 ? 4 : (maxWidth >= 600 ? 2 : 1);
+    const gap = 11.0;
+    final itemW = cols == 1 ? maxWidth : (maxWidth - gap * (cols - 1)) / cols;
+    return Wrap(
+      spacing: gap,
+      runSpacing: gap,
+      children: cards.map((c) => SizedBox(width: itemW, child: c)).toList(),
+    );
+  }
+
+  Widget _buildKpiCard(
+    BuildContext context, {
+    required IconData icon,
+    required Color iconBg,
+    required Color iconColor,
+    required String label,
+    required String value,
+    required String hint,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF151C28) : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? const Color(0xFF263042) : const Color(0xFFE5E7EB),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: isDark ? iconColor.withValues(alpha: 0.16) : iconBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 19, color: iconColor),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppShellTokens.inter(
+                    fontSize: 12,
+                    color: isDark
+                        ? const Color(0xFFCBD5E1)
+                        : const Color(0xFF334155),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      value,
+                      style: AppShellTokens.inter(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: isDark
+                            ? const Color(0xFFF8FAFC)
+                            : const Color(0xFF151B38),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        hint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppShellTokens.inter(
+                          fontSize: 11.5,
+                          color: isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLeadSourceCard(
+    BuildContext context, {
+    required String title,
+    required String subtitle,
+    required String description,
+    required String methodValue,
+    required String feedbackValue,
+    required IconData icon,
+    required Color iconBg,
+    required Color iconColor,
+    required String badgeLabel,
+    required Color badgeColor,
+    required Color badgeBg,
+    required String viewLeadsLabel,
+    required VoidCallback onViewLeads,
+    required VoidCallback onOpenSettings,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final panelBg = isDark ? const Color(0xFF151C28) : Colors.white;
+    final rowBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    final borderColor =
+        isDark ? const Color(0xFF263042) : const Color(0xFFE5E7EB);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      decoration: BoxDecoration(
+        color: panelBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: isDark ? iconColor.withValues(alpha: 0.16) : iconBg,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(icon, size: 22, color: iconColor),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: AppShellTokens.inter(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: isDark
+                            ? const Color(0xFFF8FAFC)
+                            : const Color(0xFF151B38),
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: AppShellTokens.inter(
+                        fontSize: 12,
+                        color: isDark
+                            ? const Color(0xFF94A3B8)
+                            : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _LiveStatusPill(
+                label: badgeLabel,
+                color: badgeColor,
+                background:
+                    isDark ? badgeColor.withValues(alpha: 0.16) : badgeBg,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            description,
+            style: AppShellTokens.inter(
+              fontSize: 12.5,
+              color: isDark
+                  ? const Color(0xFFCBD5E1)
+                  : const Color(0xFF334155),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildKvRow(context, 'Method', methodValue, rowBg),
+          const SizedBox(height: 6),
+          _buildKvRow(context, 'Feedback', feedbackValue, rowBg),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.only(top: 12),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: isDark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFF1F5F9),
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                InkWell(
+                  onTap: onViewLeads,
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Text(
+                      viewLeadsLabel,
+                      style: AppShellTokens.inter(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF047857),
+                      ),
+                    ),
+                  ),
+                ),
+                OutlinedButton(
+                  onPressed: onOpenSettings,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: isDark
+                        ? const Color(0xFFE2E8F0)
+                        : const Color(0xFF1E293B),
+                    side: BorderSide(color: borderColor),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    minimumSize: const Size(0, 32),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  child: Text(
+                    'Open settings →',
+                    style: AppShellTokens.inter(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark
+                          ? const Color(0xFFE2E8F0)
+                          : const Color(0xFF1E293B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildKvRow(
+    BuildContext context,
+    String label,
+    String value,
+    Color bg,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: AppShellTokens.inter(
+              fontSize: 12,
+              color:
+                  isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+            ),
+          ),
+          Text(
+            value,
+            style: AppShellTokens.inter(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color:
+                  isDark ? const Color(0xFFF1F5F9) : const Color(0xFF151B38),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPortalSection(BuildContext context, double maxWidth) {
     final savedProviders = _portalIntegrations
         .map((row) => row['provider']?.toString().toLowerCase())
         .whereType<String>()
         .toSet();
     final canAdd = RoleGuard.canAction('page.campaign.add_integration');
-    final placeholders = <Map<String, String>>[
-      if (!savedProviders.contains('99acres')) {'title': '99acres', 'provider': '99acres'},
-      if (!savedProviders.contains('magicbricks')) {'title': 'MagicBricks', 'provider': 'magicbricks'},
-      if (!savedProviders.contains('nobroker')) {'title': 'NoBroker', 'provider': 'nobroker'},
+    final placeholders = <Map<String, dynamic>>[
+      if (!savedProviders.contains('99acres'))
+        {
+          'title': '99acres',
+          'provider': '99acres',
+          'mono': '99',
+          'bg': const Color(0xFFE0F2FE),
+          'fg': const Color(0xFF0284C7),
+        },
+      if (!savedProviders.contains('magicbricks'))
+        {
+          'title': 'MagicBricks',
+          'provider': 'magicbricks',
+          'mono': 'MB',
+          'bg': const Color(0xFFFEE2E2),
+          'fg': const Color(0xFFDC2626),
+        },
+      if (!savedProviders.contains('nobroker'))
+        {
+          'title': 'NoBroker',
+          'provider': 'nobroker',
+          'mono': 'NB',
+          'bg': const Color(0xFFFFE4E6),
+          'fg': const Color(0xFFE11D48),
+        },
     ];
     final tiles = <Widget>[
       if (canAdd)
-      for (final item in placeholders)
-        _buildPortalTile(
-          context,
-          title: item['title']!,
-          subtitle: 'API Pull',
-          status: 'Not configured',
-          color: const Color(0xFF3D6B8C),
-          onTap: () => context.go('/campaign/connections/portal/new?provider=${item['provider']}'),
-        ),
+        for (final item in placeholders)
+          _buildPortalTile(
+            context,
+            monogram: item['mono'] as String,
+            monogramBg: item['bg'] as Color,
+            monogramFg: item['fg'] as Color,
+            title: item['title'] as String,
+            subtitle: 'API pull',
+            kvText: 'Needs API key & endpoint',
+            status: 'Not set up',
+            statusColor: const Color(0xFF64748B),
+            onTap: () => _openPortalDialog(
+              context,
+              provider: item['provider'] as String,
+            ),
+          ),
       for (final row in _portalIntegrations)
         _buildPortalTile(
           context,
+          monogram: _portalMonogram(row['name']?.toString() ?? 'API'),
+          monogramBg: const Color(0xFFE0F2FE),
+          monogramFg: _portalStatusColor(row['status']?.toString()),
           title: row['name']?.toString() ?? 'Integration',
           subtitle: _portalSubtitle(row),
+          kvText: (row['lastSuccessfulSyncAt']?.toString().isNotEmpty ?? false)
+              ? 'Synced & active'
+              : 'Needs API key & endpoint',
           status: _portalStatusLabel(row['status']?.toString()),
-          color: _portalStatusColor(row['status']?.toString()),
-          onTap: () => context.go('/campaign/connections/portal/${row['id']}'),
+          statusColor: _portalStatusColor(row['status']?.toString()),
+          onTap: () => _openPortalDialog(
+            context,
+            integrationId: row['id']?.toString(),
+          ),
         ),
+      if (canAdd) _buildAddCustomPortalCard(context),
     ];
+
+    final cols = maxWidth >= 1000 ? 4 : (maxWidth >= 600 ? 2 : 1);
+    const gap = 11.0;
+    final itemW = cols == 1 ? maxWidth : (maxWidth - gap * (cols - 1)) / cols;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Property portal APIs', style: CRMTypography.title),
-        const SizedBox(height: 4),
-        Text(
-          'Configure 99acres, MagicBricks, NoBroker, or any custom portal from the official API details you receive.',
-          style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
+        _buildSectionHeader(
+          context,
+          title: 'Property portal APIs',
+          subtitle:
+              'Connect 99acres, MagicBricks, NoBroker or any other portal using the official API details they give you',
+          stacked: true,
         ),
-        const SizedBox(height: CRMSpacing.m),
-        if (isWide)
-          Wrap(
-            spacing: CRMSpacing.l,
-            runSpacing: CRMSpacing.l,
-            children: tiles.map((tile) => SizedBox(width: 420, child: tile)).toList(),
-          )
-        else
-          ...tiles.expand((tile) => [tile, const SizedBox(height: CRMSpacing.l)]),
+        const SizedBox(height: 10),
+        IntrinsicHeight(
+          child: Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children:
+                tiles.map((t) => SizedBox(width: itemW, child: t)).toList(),
+          ),
+        ),
       ],
     );
+  }
+
+  String _portalMonogram(String name) {
+    final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (parts.isEmpty) return 'AP';
+    if (parts.length == 1) {
+      return parts.first.substring(0, parts.first.length >= 2 ? 2 : 1).toUpperCase();
+    }
+    return '${parts.first[0]}${parts[1][0]}'.toUpperCase();
   }
 
   String _portalSubtitle(Map<String, dynamic> row) {
@@ -376,106 +877,894 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
 
   Widget _buildPortalTile(
     BuildContext context, {
+    required String monogram,
+    required Color monogramBg,
+    required Color monogramFg,
     required String title,
     required String subtitle,
+    required String kvText,
     required String status,
-    required Color color,
+    required Color statusColor,
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: CRMCard(
-        elevated: true,
-        accentBorder: color.withValues(alpha: 0.35),
-        title: title,
-        subtitle: subtitle,
-        headerAction: Text(
-          status.toUpperCase(),
-          style: CRMTypography.captionBold.copyWith(color: color, fontSize: 11),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final panelBg = isDark ? const Color(0xFF151C28) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF263042) : const Color(0xFFE5E7EB);
+    final rowBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: panelBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? monogramFg.withValues(alpha: 0.16)
+                      : monogramBg,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  monogram,
+                  style: AppShellTokens.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: monogramFg,
+                  ),
+                ),
               ),
-              child: Icon(Icons.hub_outlined, color: color),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? statusColor.withValues(alpha: 0.16)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  status,
+                  style: AppShellTokens.inter(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: statusColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            title,
+            style: AppShellTokens.inter(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color:
+                  isDark ? const Color(0xFFF8FAFC) : const Color(0xFF151B38),
             ),
-            const SizedBox(width: 12),
-            Expanded(
+          ),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppShellTokens.inter(
+              fontSize: 12,
+              color:
+                  isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: rowBg,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.vpn_key_outlined,
+                  size: 13,
+                  color: isDark
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF64748B),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    kvText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppShellTokens.inter(
+                      fontSize: 12,
+                      color: isDark
+                          ? const Color(0xFFCBD5E1)
+                          : const Color(0xFF334155),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF047857).withValues(alpha: 0.16)
+                    : const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: isDark
+                      ? const Color(0xFF047857).withValues(alpha: 0.4)
+                      : const Color(0xFFA7F3D0),
+                ),
+              ),
               child: Text(
                 'Configure',
-                style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
+                style: AppShellTokens.inter(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF047857),
+                ),
               ),
             ),
-            Icon(Icons.chevron_right_rounded, color: CRMColors.textSecondaryOf(context)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAddCustomPortalCard(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final borderColor =
+        isDark ? const Color(0xFF334155) : const Color(0xFFD1D5DB);
+    return InkWell(
+      onTap: () => _openPortalDialog(context, provider: 'custom'),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 192),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF151C28) : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderColor, width: 1.2),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: borderColor),
+              ),
+              child: const Icon(
+                Icons.add_rounded,
+                size: 20,
+                color: Color(0xFF047857),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Add a custom portal',
+              style: AppShellTokens.inter(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: isDark
+                    ? const Color(0xFFF8FAFC)
+                    : const Color(0xFF151B38),
+              ),
+            ),
+            Text(
+              'Any portal with an API',
+              style: AppShellTokens.inter(
+                fontSize: 12,
+                color: isDark
+                    ? const Color(0xFF94A3B8)
+                    : const Color(0xFF64748B),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Add portal →',
+              style: AppShellTokens.inter(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF047857),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  void _showAddIntegration(BuildContext context) {
-    const options = [
-      ('99acres', '99acres', 'API Pull'),
-      ('magicbricks', 'MagicBricks', 'API Pull'),
-      ('nobroker', 'NoBroker', 'API Pull'),
-      ('housing', 'Housing', 'API Pull'),
-      ('custom', 'Custom API', 'Any HTTP API'),
-    ];
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Add integration', style: CRMTypography.headline),
-              const SizedBox(height: 8),
-              Text(
-                'Choose a portal. You will enter the official endpoint, credentials, and field names yourself.',
-                style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(ctx)),
-              ),
-              const SizedBox(height: 12),
-              for (final option in options)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.hub_outlined),
-                  title: Text(option.$2),
-                  subtitle: Text(option.$3),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    context.go('/campaign/connections/portal/new?provider=${option.$1}');
-                  },
+  Widget _buildHowLeadsFlowSection(BuildContext context, bool isWide) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final borderColor =
+        isDark ? const Color(0xFF263042) : const Color(0xFFE5E7EB);
+
+    Widget step({
+      required IconData icon,
+      required Color iconBg,
+      required Color iconColor,
+      required String title,
+      required Widget subtitle,
+    }) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: isDark ? iconColor.withValues(alpha: 0.16) : iconBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 20, color: iconColor),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: AppShellTokens.inter(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: isDark
+                        ? const Color(0xFFF8FAFC)
+                        : const Color(0xFF151B38),
+                  ),
                 ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.table_chart_rounded),
-                title: const Text('Google Sheets'),
-                subtitle: const Text('Existing inbox import'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showGoogleSheetsSheet(context);
-                },
+                subtitle,
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    final s1 = step(
+      icon: Icons.power_rounded,
+      iconBg: const Color(0xFFECFDF5),
+      iconColor: const Color(0xFF047857),
+      title: '1. Connect a source',
+      subtitle: Text(
+        'Meta, Housing or a portal sends leads here',
+        style: AppShellTokens.inter(
+          fontSize: 12,
+          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+        ),
+      ),
+    );
+    final s2 = step(
+      icon: Icons.campaign_rounded,
+      iconBg: const Color(0xFFEFF6FF),
+      iconColor: const Color(0xFF2563EB),
+      title: '2. Leads land in Campaign Leads',
+      subtitle: Text(
+        'Sorted into listing and requirement leads',
+        style: AppShellTokens.inter(
+          fontSize: 12,
+          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+        ),
+      ),
+    );
+    final s3 = step(
+      icon: Icons.people_alt_rounded,
+      iconBg: const Color(0xFFF5F3FF),
+      iconColor: const Color(0xFF7C3AED),
+      title: '3. Routed to your team',
+      subtitle: Wrap(
+        spacing: 4,
+        children: [
+          InkWell(
+            onTap: () => context.go('/lead-allocation'),
+            child: Text(
+              'Lead Allocation',
+              style: AppShellTokens.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF047857),
               ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.tune_rounded),
-                title: const Text('Existing connectors'),
-                subtitle: const Text('Meta, Housing, and inbox import'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showManageConnectionsSheet(context);
-                },
-              ),
-            ],
+            ),
+          ),
+          Text(
+            'assigns them to sales',
+            style: AppShellTokens.inter(
+              fontSize: 12,
+              color: isDark
+                  ? const Color(0xFF94A3B8)
+                  : const Color(0xFF64748B),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'How leads flow',
+          style: AppShellTokens.inter(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF151B38),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF151C28) : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: borderColor),
+          ),
+          child: isWide
+              ? Row(
+                  children: [
+                    Expanded(child: s1),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Icon(Icons.arrow_forward_rounded,
+                          size: 16,
+                          color: isDark
+                              ? const Color(0xFF64748B)
+                              : const Color(0xFF94A3B8)),
+                    ),
+                    Expanded(child: s2),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Icon(Icons.arrow_forward_rounded,
+                          size: 16,
+                          color: isDark
+                              ? const Color(0xFF64748B)
+                              : const Color(0xFF94A3B8)),
+                    ),
+                    Expanded(child: s3),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    s1,
+                    const SizedBox(height: 14),
+                    s2,
+                    const SizedBox(height: 14),
+                    s3,
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  void _openProviderSettingsDialog(
+    BuildContext context,
+    String providerFocus,
+  ) {
+    final isMeta = providerFocus.toUpperCase() == 'META';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showDialog(
+      context: context,
+      barrierColor: const Color(0x4D111827),
+      builder: (ctx) {
+        final panelBg = isDark ? const Color(0xFF151C28) : Colors.white;
+        final borderColor =
+            isDark ? const Color(0xFF263042) : const Color(0xFFE5E7EB);
+        final w = MediaQuery.sizeOf(ctx).width;
+        final h = MediaQuery.sizeOf(ctx).height;
+        final dialogW = w < 880 ? w - 32 : 840.0;
+        return Dialog(
+          backgroundColor: panelBg,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
+          ),
+          insetPadding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: dialogW,
+              maxHeight: h * 0.88,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 18, 18, 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? (isMeta
+                                      ? const Color(0xFF2563EB)
+                                      : const Color(0xFF7C3AED))
+                                  .withValues(alpha: 0.18)
+                              : (isMeta
+                                  ? const Color(0xFFEFF6FF)
+                                  : const Color(0xFFF5F3FF)),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          isMeta
+                              ? Icons.campaign_rounded
+                              : Icons.apartment_rounded,
+                          size: 18,
+                          color: isMeta
+                              ? const Color(0xFF2563EB)
+                              : const Color(0xFF7C3AED),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              isMeta ? 'Meta settings' : 'Housing settings',
+                              style: AppShellTokens.inter(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFFF8FAFC)
+                                    : const Color(0xFF151B38),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              isMeta
+                                  ? 'Lead Ads webhook & quality feedback configuration.'
+                                  : 'HMAC-signed API pull & quality sync configuration.',
+                              style: AppShellTokens.inter(
+                                fontSize: 12.5,
+                                color: isDark
+                                    ? const Color(0xFF94A3B8)
+                                    : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => Navigator.pop(ctx),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: isDark
+                                ? const Color(0xFF94A3B8)
+                                : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: borderColor),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: isMeta
+                        ? _buildMetaConnectionCard(ctx)
+                        : BlocConsumer<CampaignConnectionsBloc,
+                            CampaignConnectionsState>(
+                            bloc: CampaignConnectionsBloc()
+                              ..add(const FetchCampaignConnectionsEvent(
+                                  silent: true)),
+                            listener: (bCtx, connState) {
+                              if (connState.successMessage != null) {
+                                ScaffoldMessenger.of(bCtx).showSnackBar(
+                                  SnackBar(
+                                    content: Text(connState.successMessage!),
+                                    backgroundColor: CRMColors.success,
+                                  ),
+                                );
+                                CampaignConnectionsBloc().add(
+                                    const ClearCampaignConnectionMessageEvent());
+                              }
+                              if (connState.errorMessage != null) {
+                                ScaffoldMessenger.of(bCtx).showSnackBar(
+                                  SnackBar(
+                                    content: Text(connState.errorMessage!),
+                                    backgroundColor: CRMColors.danger,
+                                  ),
+                                );
+                                CampaignConnectionsBloc().add(
+                                    const ClearCampaignConnectionMessageEvent());
+                              }
+                            },
+                            builder: (bCtx, connState) =>
+                                _buildHousingConnectionCard(bCtx, connState),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openPortalDialog(
+    BuildContext context, {
+    String? integrationId,
+    String? provider,
+    bool fromPicker = false,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showDialog(
+      context: context,
+      barrierColor: const Color(0x4D111827),
+      builder: (ctx) {
+        final panelBg = isDark ? const Color(0xFF151C28) : Colors.white;
+        final borderColor =
+            isDark ? const Color(0xFF263042) : const Color(0xFFE5E7EB);
+        final w = MediaQuery.sizeOf(ctx).width;
+        final h = MediaQuery.sizeOf(ctx).height;
+        final dialogW = w < 720 ? w - 32 : 680.0;
+        return Dialog(
+          backgroundColor: panelBg,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
+          ),
+          insetPadding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: dialogW,
+              maxHeight: h * 0.88,
+            ),
+            child: PortalIntegrationScreen(
+              integrationId: integrationId,
+              initialProvider: provider,
+              isModal: true,
+              onBackToPicker: fromPicker
+                  ? () {
+                      Navigator.pop(ctx);
+                      _showAddIntegration(context);
+                    }
+                  : null,
+              onCompleted: _loadPortals,
+            ),
+          ),
+        );
+      },
+    ).then((_) => _loadPortals());
+  }
+
+  void _showAddIntegration(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final options = <({
+      String key,
+      String title,
+      String desc,
+      String how,
+      String? mono,
+      IconData? icon,
+      Color bg,
+      Color fg,
+      VoidCallback onTap,
+    })>[
+      (
+        key: 'meta',
+        title: 'Meta Lead Ads',
+        desc: 'Leads from Facebook & Instagram lead forms arrive instantly.',
+        how: 'Webhook (push)',
+        mono: null,
+        icon: Icons.campaign_rounded,
+        bg: const Color(0xFFEFF6FF),
+        fg: const Color(0xFF2563EB),
+        onTap: () => _openProviderSettingsDialog(context, 'META'),
+      ),
+      (
+        key: 'housing',
+        title: 'Housing.com',
+        desc: 'Pulls enquiries from your Housing.com listings.',
+        how: 'API pull (HMAC)',
+        mono: null,
+        icon: Icons.apartment_rounded,
+        bg: const Color(0xFFF5F3FF),
+        fg: const Color(0xFF7C3AED),
+        onTap: () => _openProviderSettingsDialog(context, 'HOUSING'),
+      ),
+      (
+        key: '99acres',
+        title: '99acres',
+        desc: 'Imports buyer & tenant responses from 99acres.',
+        how: 'API pull',
+        mono: '99',
+        icon: null,
+        bg: const Color(0xFFE0F2FE),
+        fg: const Color(0xFF0284C7),
+        onTap: () => _openPortalDialog(
+          context,
+          provider: '99acres',
+          fromPicker: true,
+        ),
+      ),
+      (
+        key: 'magicbricks',
+        title: 'MagicBricks',
+        desc: 'Imports enquiries on your MagicBricks properties.',
+        how: 'API pull',
+        mono: 'MB',
+        icon: null,
+        bg: const Color(0xFFFEE2E2),
+        fg: const Color(0xFFDC2626),
+        onTap: () => _openPortalDialog(
+          context,
+          provider: 'magicbricks',
+          fromPicker: true,
+        ),
+      ),
+      (
+        key: 'nobroker',
+        title: 'NoBroker',
+        desc: 'Imports tenant & buyer contacts from NoBroker.',
+        how: 'API pull',
+        mono: 'NB',
+        icon: null,
+        bg: const Color(0xFFFFE4E6),
+        fg: const Color(0xFFE11D48),
+        onTap: () => _openPortalDialog(
+          context,
+          provider: 'nobroker',
+          fromPicker: true,
+        ),
+      ),
+      (
+        key: 'webhook',
+        title: 'Website / any form',
+        desc: 'Send leads from your website, landing page or Zapier.',
+        how: 'Webhook (push)',
+        mono: null,
+        icon: Icons.bolt_rounded,
+        bg: const Color(0xFFECFDF5),
+        fg: const Color(0xFF047857),
+        onTap: () => _openPortalDialog(
+          context,
+          provider: 'custom',
+          fromPicker: true,
+        ),
+      ),
+      (
+        key: 'sheet',
+        title: 'Google Sheet / CSV',
+        desc: 'Sync rows from a Google Sheet, or upload a CSV once.',
+        how: 'Sheet sync',
+        mono: null,
+        icon: Icons.table_chart_rounded,
+        bg: const Color(0xFFF0FDF4),
+        fg: const Color(0xFF15803D),
+        onTap: () => _showGoogleSheetsSheet(context),
+      ),
+      (
+        key: 'custom',
+        title: 'Custom portal',
+        desc: 'Any portal that gives you an API endpoint and key.',
+        how: 'API pull',
+        mono: '+',
+        icon: null,
+        bg: const Color(0xFFF3F4F6),
+        fg: const Color(0xFF374151),
+        onTap: () => _openPortalDialog(
+          context,
+          provider: 'custom',
+          fromPicker: true,
+        ),
+      ),
+    ];
+
+    showDialog(
+      context: context,
+      barrierColor: const Color(0x4D111827),
+      builder: (ctx) {
+        final panelBg = isDark ? const Color(0xFF151C28) : Colors.white;
+        final borderColor =
+            isDark ? const Color(0xFF263042) : const Color(0xFFE5E7EB);
+        final w = MediaQuery.sizeOf(ctx).width;
+        final dialogW = w < 700 ? w - 32 : 660.0;
+        final twoCol = dialogW >= 540;
+
+        return Dialog(
+          backgroundColor: panelBg,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
+          ),
+          insetPadding: const EdgeInsets.all(16),
+          child: SizedBox(
+            width: dialogW,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 18, 18, 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF047857).withValues(alpha: 0.18)
+                              : const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.link_rounded,
+                          size: 18,
+                          color: Color(0xFF047857),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Add integration',
+                              style: AppShellTokens.inter(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFFF8FAFC)
+                                    : const Color(0xFF151B38),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Pick where your leads come from. You can connect more than one.',
+                              style: AppShellTokens.inter(
+                                fontSize: 12.5,
+                                color: isDark
+                                    ? const Color(0xFF94A3B8)
+                                    : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => Navigator.pop(ctx),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: isDark
+                                ? const Color(0xFF94A3B8)
+                                : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(22, 4, 22, 16),
+                    child: LayoutBuilder(
+                      builder: (c, box) {
+                        const gap = 10.0;
+                        final cardW =
+                            twoCol ? (box.maxWidth - gap) / 2 : box.maxWidth;
+                        return Wrap(
+                          spacing: gap,
+                          runSpacing: gap,
+                          children: options.map((opt) {
+                            return SizedBox(
+                              width: cardW,
+                              child: _IntegrationOptionCard(
+                                title: opt.title,
+                                description: opt.desc,
+                                methodLabel: opt.how,
+                                monogram: opt.mono,
+                                icon: opt.icon,
+                                badgeBg: opt.bg,
+                                badgeFg: opt.fg,
+                                isDark: isDark,
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  opt.onTap();
+                                },
+                              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(22, 12, 22, 16),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: isDark
+                            ? const Color(0xFF1E293B)
+                            : const Color(0xFFF1F5F9),
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: isDark
+                              ? const Color(0xFFE2E8F0)
+                              : const Color(0xFF1E293B),
+                          side: BorderSide(color: borderColor),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: Text(
+                          'Close',
+                          style: AppShellTokens.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: isDark
+                                ? const Color(0xFFE2E8F0)
+                                : const Color(0xFF1E293B),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -911,50 +2200,69 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
           ],
 
           // Action Buttons
-          Wrap(
-            spacing: CRMSpacing.s,
-            runSpacing: CRMSpacing.s,
-            children: [
-              CRMButton(
-                label: isSyncing ? 'Syncing Leads...' : 'Sync Leads Now',
-                prefixIcon: Icons.sync_rounded,
-                height: 48,
-                isLoading: isSyncing,
-                onPressed: (isSyncing || conn == null || !isEnabled)
-                    ? null
-                    : () {
-                        CampaignConnectionsBloc().add(SyncCampaignConnectionEvent(id: conn.id));
-                      },
-              ),
-              CRMButton(
-                label: isTesting ? 'Testing...' : 'Test Connection',
-                prefixIcon: Icons.speed_rounded,
-                variant: CRMButtonVariant.outline,
-                height: 48,
-                isLoading: isTesting,
-                onPressed: (isTesting || conn == null)
-                    ? null
-                    : () {
-                        CampaignConnectionsBloc().add(TestCampaignConnectionEvent(id: conn.id));
-                      },
-              ),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 48),
+          LayoutBuilder(
+            builder: (context, btnBox) {
+              final buttons = <Widget>[
+                CRMButton(
+                  label: isSyncing ? 'Syncing Leads...' : 'Sync Leads Now',
+                  prefixIcon: Icons.sync_rounded,
+                  height: 42,
+                  isLoading: isSyncing,
+                  onPressed: (isSyncing || conn == null || !isEnabled)
+                      ? null
+                      : () {
+                          CampaignConnectionsBloc()
+                              .add(SyncCampaignConnectionEvent(id: conn.id));
+                        },
                 ),
-                icon: const Icon(Icons.edit_rounded, size: 16),
-                label: const Text('Configure Credentials'),
-                onPressed: () => _showHousingCredentialsModal(context, conn),
-              ),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 48),
+                CRMButton(
+                  label: isTesting ? 'Testing...' : 'Test Connection',
+                  prefixIcon: Icons.speed_rounded,
+                  variant: CRMButtonVariant.outline,
+                  height: 42,
+                  isLoading: isTesting,
+                  onPressed: (isTesting || conn == null)
+                      ? null
+                      : () {
+                          CampaignConnectionsBloc()
+                              .add(TestCampaignConnectionEvent(id: conn.id));
+                        },
                 ),
-                icon: const Icon(Icons.menu_book_rounded, size: 16),
-                label: const Text('Housing Setup Guide'),
-                onPressed: () => _showHousingSetupGuide(context),
-              ),
-            ],
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 42),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  icon: const Icon(Icons.edit_rounded, size: 15),
+                  label: const Text('Configure Credentials'),
+                  onPressed: () => _showHousingCredentialsModal(context, conn),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 42),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  icon: const Icon(Icons.menu_book_rounded, size: 15),
+                  label: const Text('Housing Setup Guide'),
+                  onPressed: () => _showHousingSetupGuide(context),
+                ),
+              ];
+              if (btnBox.maxWidth >= 620) {
+                return Row(
+                  children: [
+                    for (int i = 0; i < buttons.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      Expanded(child: buttons[i]),
+                    ],
+                  ],
+                );
+              }
+              return Wrap(
+                spacing: CRMSpacing.s,
+                runSpacing: CRMSpacing.s,
+                children: buttons,
+              );
+            },
           ),
         ],
       ),
@@ -1621,6 +2929,200 @@ class _ConnectionsScreenState extends State<ConnectionsScreen> {
                   ),
                 ],
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IntegrationOptionCard extends StatefulWidget {
+  final String title;
+  final String description;
+  final String methodLabel;
+  final String? monogram;
+  final IconData? icon;
+  final Color badgeBg;
+  final Color badgeFg;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _IntegrationOptionCard({
+    required this.title,
+    required this.description,
+    required this.methodLabel,
+    this.monogram,
+    this.icon,
+    required this.badgeBg,
+    required this.badgeFg,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  State<_IntegrationOptionCard> createState() => _IntegrationOptionCardState();
+}
+
+class _IntegrationOptionCardState extends State<_IntegrationOptionCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _hovered
+        ? (widget.isDark
+            ? const Color(0x1A10B981)
+            : const Color(0xFFECFDF5))
+        : (widget.isDark ? const Color(0xFF151C28) : Colors.white);
+    final border = _hovered
+        ? const Color(0xFF10B981)
+        : (widget.isDark
+            ? const Color(0xFF263042)
+            : const Color(0xFFE5E7EB));
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: border),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: widget.isDark
+                      ? widget.badgeFg.withValues(alpha: 0.16)
+                      : widget.badgeBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: widget.monogram != null
+                    ? Text(
+                        widget.monogram!,
+                        style: AppShellTokens.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: widget.badgeFg,
+                        ),
+                      )
+                    : Icon(widget.icon, size: 20, color: widget.badgeFg),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      style: AppShellTokens.inter(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: widget.isDark
+                            ? const Color(0xFFF8FAFC)
+                            : const Color(0xFF151B38),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppShellTokens.inter(
+                        fontSize: 11.5,
+                        height: 1.4,
+                        color: widget.isDark
+                            ? const Color(0xFF94A3B8)
+                            : const Color(0xFF64748B),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.methodLabel,
+                      style: AppShellTokens.inter(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF047857),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveStatusPill extends StatefulWidget {
+  final String label;
+  final Color color;
+  final Color background;
+
+  const _LiveStatusPill({
+    required this.label,
+    required this.color,
+    required this.background,
+  });
+
+  @override
+  State<_LiveStatusPill> createState() => _LiveStatusPillState();
+}
+
+class _LiveStatusPillState extends State<_LiveStatusPill>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: widget.background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FadeTransition(
+            opacity: Tween<double>(begin: 0.4, end: 1.0).animate(_controller),
+            child: Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: widget.color,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            widget.label,
+            style: AppShellTokens.inter(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: widget.color,
             ),
           ),
         ],

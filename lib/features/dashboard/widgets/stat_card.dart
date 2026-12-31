@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../../core/theme/theme_manager.dart';
 import '../../../core/design_system/widgets/animated_count_roll.dart';
+import 'dashboard_ui/dashboard_tokens.dart';
 
+/// Compact KPI card aligned to Dashboard New_UI (dot + label + count-up).
 class StatCard extends StatefulWidget {
   final String title;
   final String value;
@@ -10,6 +11,7 @@ class StatCard extends StatefulWidget {
   final Color accentColor;
   final VoidCallback? onTap;
   final bool isCompact;
+  final int animIndex;
 
   const StatCard({
     super.key,
@@ -20,8 +22,8 @@ class StatCard extends StatefulWidget {
     required this.accentColor,
     this.onTap,
     this.isCompact = false,
+    this.animIndex = 0,
   });
-
 
   @override
   State<StatCard> createState() => _StatCardState();
@@ -32,7 +34,6 @@ class _StatCardState extends State<StatCard> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = ThemeManager().isDarkMode || Theme.of(context).brightness == Brightness.dark;
     final screenWidth = MediaQuery.of(context).size.width;
     final bool compact = widget.isCompact || screenWidth < 600;
     final bool isVeryNarrow = screenWidth < 360;
@@ -47,134 +48,92 @@ class _StatCardState extends State<StatCard> {
             ? SystemMouseCursors.click
             : SystemMouseCursors.basic,
         child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          constraints: BoxConstraints(
-            minHeight: compact ? (isVeryNarrow ? 62 : 68) : 78,
-          ),
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? (isVeryNarrow ? 7 : 10) : 14,
-            vertical: compact ? (isVeryNarrow ? 8 : 9) : 11,
-          ),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E293B) : Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: _isHovered
-                  ? widget.accentColor.withValues(alpha: 0.5)
-                  : (isDark
-                      ? const Color(0xFF334155)
-                      : const Color(0xFFE8ECF2)),
-              width: 1,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            transform: Matrix4.translationValues(0, _isHovered ? -2 : 0, 0),
+            constraints: BoxConstraints(
+              minHeight: compact ? (isVeryNarrow ? 62 : 68) : 72,
             ),
-            boxShadow: [
-              BoxShadow(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? (isVeryNarrow ? 10 : 12) : 14,
+              vertical: compact ? (isVeryNarrow ? 8 : 10) : 12,
+            ),
+            decoration: BoxDecoration(
+              color: DashTokens.panelBg(context),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
                 color: _isHovered
-                    ? widget.accentColor.withValues(alpha: isDark ? 0.15 : 0.08)
-                    : Colors.black.withValues(alpha: isDark ? 0.2 : 0.02),
-                blurRadius: _isHovered ? 8 : 4,
-                offset: const Offset(0, 1.5),
+                    ? widget.accentColor.withValues(alpha: 0.45)
+                    : DashTokens.line(context),
               ),
-            ],
-          ),
-          child: Stack(
-            children: [
-              // Colored left vertical accent bar
-              Positioned(
-                left: 0,
-                top: 2,
-                bottom: 2,
-                child: Container(
-                  width: 3.0,
-                  decoration: BoxDecoration(
-                    color: widget.accentColor,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-              ),
-
-              // Content inside card
-              Padding(
-                padding: EdgeInsets.only(left: compact ? (isVeryNarrow ? 6 : 8) : 10),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.center,
+              boxShadow: DashTokens.cardShadow(context, hover: _isHovered),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Row(
                   children: [
-                    // Title and Main Value
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            widget.title,
-                            style: TextStyle(
-                              color: isDark
-                                  ? const Color(0xFFE2E8F0)
-                                  : const Color(0xFF68738A),
-                              fontSize: compact ? (isVeryNarrow ? 10 : 11) : 12,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: -0.1,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          AnimatedCountRoll(
-                            value: widget.value,
-                            style: TextStyle(
-                              color: isDark
-                                  ? const Color(0xFFF8FAFC)
-                                  : const Color(0xFF14213D),
-                              fontSize: compact ? (isVeryNarrow ? 16 : 18) : 22,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: -0.6,
-                            ),
-                          ),
-                          if (widget.subtitle != null && widget.subtitle!.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              widget.subtitle!,
-                              style: TextStyle(
-                                color: isDark
-                                    ? const Color(0xFFCBD5E1)
-                                    : const Color(0xFF64748B),
-                                fontSize: compact ? 10 : 11,
-                                fontWeight: FontWeight.w500,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-
-                    SizedBox(width: compact ? 4 : 6),
-
-                    // Circular tinted icon background
                     Container(
-                      width: compact ? (isVeryNarrow ? 26 : 32) : 38,
-                      height: compact ? (isVeryNarrow ? 26 : 32) : 38,
+                      width: 5,
+                      height: 5,
                       decoration: BoxDecoration(
-                        color: widget.accentColor.withValues(alpha: 0.12),
+                        color: widget.accentColor,
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(
-                        widget.icon,
-                        color: widget.accentColor,
-                        size: compact ? (isVeryNarrow ? 14 : 16) : 19,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        widget.title.toUpperCase(),
+                        style: TextStyle(
+                          color: DashTokens.muted(context),
+                          fontSize: compact ? (isVeryNarrow ? 8 : 9) : 9,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.4,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (!compact)
+                      Icon(
+                        widget.icon,
+                        size: 14,
+                        color: widget.accentColor.withValues(alpha: 0.7),
+                      ),
                   ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+                AnimatedCountRoll(
+                  value: widget.value,
+                  style: TextStyle(
+                    color: DashTokens.ink(context),
+                    fontSize: compact ? (isVeryNarrow ? 18 : 22) : 26,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.5,
+                    height: 1.05,
+                  ),
+                ),
+                if (widget.subtitle != null && widget.subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    widget.subtitle!,
+                    style: TextStyle(
+                      color: DashTokens.muted(context),
+                      fontSize: compact ? 10 : 11,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 }

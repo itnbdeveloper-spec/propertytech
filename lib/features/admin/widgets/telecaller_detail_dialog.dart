@@ -2409,71 +2409,378 @@ class _TelecallerDetailDialogState extends State<TelecallerDetailDialog> {
     );
   }
 
-  void _showAllocatedLeadDetails(Map<String, dynamic> lead) {
+  void _showAllocatedLeadDetails(
+    Map<String, dynamic> lead, {
+    int? leadNumber,
+    bool isRequirement = false,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final leadId = lead['id']?.toString() ?? '';
+    final clientName =
+        lead['clientName']?.toString() ?? lead['name']?.toString() ?? 'Lead Details';
+    final phone = lead['phone']?.toString().trim() ?? '';
+    final source =
+        lead['source']?.toString() ?? lead['rawSource']?.toString() ?? 'META';
+    final status = (lead['status']?.toString() ??
+            lead['salesListingStatus']?.toString() ??
+            (isRequirement ? 'Assigned to Sales' : 'None'))
+        .trim();
+    final receivedOn = lead['receivedOn']?.toString();
+    final assignedTo = lead['assignedSalesperson']?.toString() ??
+        lead['transferLeads']?.toString() ??
+        widget.telecallerName ??
+        'Salesperson';
+    final campaign = lead['campaign']?.toString().trim() ?? '';
+    final category = lead['category']?.toString().trim() ?? '';
+    final email = _leadText(lead, 'email', const ['email']);
+    final city = _leadText(lead, 'city', const ['city']);
+    final notes = lead['notes']?.toString().trim() ?? '';
+
+    final propertyType = isRequirement
+        ? _leadText(
+            lead,
+            'config',
+            const [
+              'what_type_of_home',
+              'type_of_property',
+              'property_type',
+              'configuration',
+              'bhk',
+            ],
+          )
+        : (lead['propertyType']?.toString().trim().isNotEmpty == true
+            ? _humanizeLeadValue(lead['propertyType'].toString())
+            : _humanizeLeadValue(category));
+    final budgetOrRentLabel = isRequirement ? 'Budget' : 'Expected Rent';
+    final budgetOrRentValue = isRequirement
+        ? _leadText(lead, 'budget', const ['budget'])
+        : _leadText(
+            lead,
+            'expectedRent',
+            const ['expected_monthly_rent', 'expected monthly rent', 'expected_rent'],
+          );
+    final locationLabel = isRequirement ? 'Preferred Area' : 'Property Location';
+    final locationValue = isRequirement
+        ? _leadText(
+            lead,
+            'preferredArea',
+            const [
+              'which_area',
+              'which_location',
+              'preferred_area',
+              'preferred_location',
+            ],
+          )
+        : _leadText(
+            lead,
+            'propertyLocation',
+            const [
+              'where_is_your_property_located',
+              'property_location',
+              'property location',
+            ],
+          );
+
     final fields = <Map<String, String>>[];
+    final seenLabels = <String>{
+      'client / owner name',
+      'client name',
+      'owner name',
+      'name',
+      'full name',
+      'phone',
+      'phone number',
+      'mobile',
+      'mobile number',
+      'source',
+      'status',
+    };
+
+    void addField(String label, String? value) {
+      final cleanLabel = label.trim();
+      final text = (value ?? '').trim();
+      if (cleanLabel.isEmpty || text.isEmpty || text == 'null' || text == '—') {
+        return;
+      }
+      final normalized = cleanLabel.toLowerCase().replaceAll('_', ' ');
+      if (!seenLabels.add(normalized)) return;
+      fields.add({'label': cleanLabel, 'value': _humanizeLeadValue(text)});
+    }
+
+    if (receivedOn != null && receivedOn.trim().isNotEmpty) {
+      final ago = _formatTimeAgoDisplay(receivedOn);
+      addField(
+        'Received On',
+        ago.isNotEmpty ? '${_formatDateTimeDisplay(receivedOn)} ($ago)' : _formatDateTimeDisplay(receivedOn),
+      );
+    }
+    addField('Property Type', propertyType);
+    addField(budgetOrRentLabel, budgetOrRentValue);
+    addField(locationLabel, locationValue);
+    addField('City', city);
+    addField('Email ID', email);
+    addField('Campaign', campaign);
+    addField('Category', category);
+    addField('Notes', notes);
+
     final rawFields = lead['detailFields'];
     if (rawFields is List) {
       for (final item in rawFields) {
         if (item is! Map) continue;
-        final label = item['label']?.toString().trim() ?? '';
-        final value = item['value']?.toString().trim() ?? '';
-        if (label.isEmpty || value.isEmpty) continue;
-        fields.add({'label': label, 'value': value});
+        addField(item['label']?.toString() ?? '', item['value']?.toString());
       }
     }
-    if (fields.isEmpty) {
-      void add(String label, String? value) {
-        final text = (value ?? '').trim();
-        if (text.isEmpty) return;
-        fields.add({'label': label, 'value': text});
-      }
-      add('Client / Owner Name', lead['clientName']?.toString() ?? lead['name']?.toString());
-      add('Phone', lead['phone']?.toString());
-      add('Email', lead['email']?.toString());
-      add('Source', lead['source']?.toString() ?? lead['rawSource']?.toString());
-      add('Campaign', lead['campaign']?.toString());
-      add('Category', lead['category']?.toString());
-      add('Property Type', lead['propertyType']?.toString());
-      add('Status', lead['status']?.toString() ?? lead['salesListingStatus']?.toString());
-      add('Notes', lead['notes']?.toString());
-      final raw = lead['rawJson'];
-      if (raw is Map) {
-        raw.forEach((key, value) {
-          if (value == null || value is Map || value is List) return;
-          add(key.toString().replaceAll('_', ' '), value.toString());
-        });
-      }
+
+    final raw = lead['rawJson'];
+    if (raw is Map) {
+      raw.forEach((key, value) {
+        if (value == null || value is Map || value is List) return;
+        final normalizedKey = key.toString().toLowerCase().replaceAll('_', ' ');
+        if (normalizedKey.contains('full name') ||
+            normalizedKey.contains('phone') ||
+            normalizedKey.contains('mobile') ||
+            normalizedKey == 'email' ||
+            normalizedKey == 'city' ||
+            normalizedKey == 'budget' ||
+            normalizedKey.contains('expected') && normalizedKey.contains('rent') ||
+            normalizedKey.contains('property located') ||
+            normalizedKey.contains('property location') ||
+            normalizedKey.contains('which area') ||
+            normalizedKey.contains('which location') ||
+            normalizedKey.contains('preferred area') ||
+            normalizedKey.contains('preferred location') ||
+            normalizedKey.contains('type of home') ||
+            normalizedKey.contains('type of property') ||
+            normalizedKey.contains('property type') ||
+            normalizedKey == 'configuration' ||
+            normalizedKey == 'bhk') {
+          return;
+        }
+        addField(key.toString().replaceAll('_', ' '), value.toString());
+      });
     }
+
+    final surfaceBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final mutedColor = isDark ? Colors.white60 : const Color(0xFF64748B);
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(lead['clientName']?.toString() ?? lead['name']?.toString() ?? 'Lead details'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 0),
+        contentPadding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+        title: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (leadNumber != null) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: CRMColors.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '#$leadNumber',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: CRMColors.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: Text(
+                          clientName,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _buildSourceBadge(source),
+                      isRequirement
+                          ? _buildReadOnlyStatusChip(
+                              status.isEmpty ? 'Assigned to Sales' : status,
+                              Colors.blue,
+                            )
+                          : _buildPropertyListingStatusLabel(lead, isDark),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () => Navigator.of(ctx).pop(),
+              splashRadius: 18,
+              tooltip: 'Close',
+            ),
+          ],
+        ),
         content: SizedBox(
-          width: 460,
-          child: fields.isEmpty
-              ? const Text('No additional campaign details are stored for this lead.')
-              : SingleChildScrollView(
+          width: CRMBreakpoints.isPhone(context) ? double.maxFinite : 520,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: surfaceBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: borderColor),
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final field in fields)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(field['label'] ?? '', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                              Text(field['value'] ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                            ],
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Mobile Number',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: mutedColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  phone.isNotEmpty ? phone : '—',
+                                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                          if (phone.isNotEmpty) ...[
+                            IconButton(
+                              tooltip: 'Call',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _makePhoneCall(phone),
+                              icon: Icon(Icons.phone_outlined, size: 18, color: CRMColors.primary),
+                            ),
+                            IconButton(
+                              tooltip: 'WhatsApp',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _sendWhatsAppMessage(phone),
+                              icon: const Icon(
+                                Icons.chat_bubble_outline,
+                                size: 18,
+                                color: Color(0xFF25D366),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const Divider(height: 18),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Assigned To',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: mutedColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  assignedTo,
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (leadId.isNotEmpty)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                side: BorderSide(color: CRMColors.primary.withValues(alpha: 0.4)),
+                              ),
+                              onPressed: () {
+                                Navigator.of(ctx).pop();
+                                _reassignLead(leadId);
+                              },
+                              icon: const Icon(Icons.swap_horiz, size: 14),
+                              label: const Text('Reassign', style: TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 14),
+                if (fields.isEmpty)
+                  Text(
+                    'No additional details stored for this lead.',
+                    style: TextStyle(fontSize: 12.5, color: mutedColor),
+                  )
+                else
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: surfaceBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: borderColor),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (int i = 0; i < fields.length; i++) ...[
+                          Text(
+                            fields[i]['label'] ?? '',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: mutedColor,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            fields[i]['value'] ?? '',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          if (i < fields.length - 1) const SizedBox(height: 10),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
         ],
       ),
     );
@@ -2728,6 +3035,30 @@ class _TelecallerDetailDialogState extends State<TelecallerDetailDialog> {
   }
 
   Widget _buildPropertyListingLeadsTable(List<Map<String, dynamic>> leads, bool isDark, bool isMobile) {
+    return _buildSalesSimplifiedLeadsList(
+      leads: leads,
+      isDark: isDark,
+      isMobile: isMobile,
+      isRequirement: false,
+    );
+  }
+
+  Widget _buildRequirementLeadsTable(List<Map<String, dynamic>> leads, bool isDark, bool isMobile) {
+    return _buildSalesSimplifiedLeadsList(
+      leads: leads,
+      isDark: isDark,
+      isMobile: isMobile,
+      isRequirement: true,
+    );
+  }
+
+  Widget _buildSalesSimplifiedLeadsList({
+    required List<Map<String, dynamic>> leads,
+    required bool isDark,
+    required bool isMobile,
+    required bool isRequirement,
+  }) {
+    final typeLabel = isRequirement ? 'Requirement Leads' : 'Property Listing Leads';
     if (leads.isEmpty) {
       return Container(
         width: double.infinity,
@@ -2741,12 +3072,16 @@ class _TelecallerDetailDialogState extends State<TelecallerDetailDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.holiday_village_outlined, size: 36, color: Colors.grey.shade400),
+              Icon(
+                isRequirement ? Icons.person_search_outlined : Icons.holiday_village_outlined,
+                size: 36,
+                color: Colors.grey.shade400,
+              ),
               const SizedBox(height: 8),
               Text(
                 _selectedCategoryName != null
-                    ? 'No Property Listing Leads currently allocated for $_selectedCampaignName ($_selectedCategoryName).'
-                    : 'No Property Listing Leads currently allocated to this salesperson.',
+                    ? 'No $typeLabel currently allocated for $_selectedCampaignName ($_selectedCategoryName).'
+                    : 'No $typeLabel currently allocated to this salesperson.',
                 style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                 textAlign: TextAlign.center,
               ),
@@ -2760,11 +3095,17 @@ class _TelecallerDetailDialogState extends State<TelecallerDetailDialog> {
       return Column(
         children: [
           for (int i = 0; i < leads.length; i++)
-            _buildPropertyListingLeadMobileCard(leads[i], i + 1, isDark),
+            _buildSalesSimplifiedMobileCard(
+              lead: leads[i],
+              index: i + 1,
+              isDark: isDark,
+              isRequirement: isRequirement,
+            ),
         ],
       );
     }
 
+    const headerStyle = TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5);
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -2774,171 +3115,309 @@ class _TelecallerDetailDialogState extends State<TelecallerDetailDialog> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowColor: WidgetStateProperty.all(
-              isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-            ),
-            dataRowMinHeight: 48,
-            dataRowMaxHeight: 56,
-            horizontalMargin: 14,
-            columnSpacing: 18,
-            columns: const [
-              DataColumn(label: Text('#', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Source', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Transfer Leads', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Client / Owner Name', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Phone Number', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Received On', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Property Type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Expected Rent', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Property Location', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('City', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-              DataColumn(label: Text('Email ID', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-            ],
-            rows: leads.asMap().entries.map((entry) {
-              final idx = entry.key;
-              final lead = entry.value;
-              final leadId = lead['id']?.toString() ?? '';
-              final source = lead['source']?.toString() ?? 'META';
-              final clientName = lead['clientName']?.toString() ?? '—';
-              final phone = lead['phone']?.toString() ?? '';
-              final receivedOn = lead['receivedOn']?.toString();
-              final propType = lead['propertyType']?.toString() ?? lead['category']?.toString() ?? '—';
-              final transferLeadsName = lead['transferLeads']?.toString() ?? widget.telecallerName ?? 'Salesperson';
-              final expectedRent = _leadText(lead, 'expectedRent', const ['expected_monthly_rent', 'expected monthly rent', 'expected_rent']);
-              final propertyLocation = _leadText(lead, 'propertyLocation', const ['where_is_your_property_located', 'property_location', 'property location']);
-              final city = _leadText(lead, 'city', const ['city']);
-              final email = _leadText(lead, 'email', const ['email']);
-
-              return DataRow(
-                color: WidgetStateProperty.resolveWith<Color?>((states) {
-                  final status = (lead['status']?.toString() ?? '').toLowerCase();
-                  if (status == 'interested') {
-                    return const Color(0xFF10B981).withValues(alpha: 0.08);
-                  }
-                  return idx.isEven
-                      ? (isDark ? const Color(0xFF1E293B) : const Color(0xFFFAFAFA))
-                      : (isDark ? const Color(0xFF0F172A).withValues(alpha: 0.5) : Colors.white);
-                }),
-                cells: [
-                  DataCell(Text('${idx + 1}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12))),
-                  DataCell(_buildSourceBadge(source)),
-                  DataCell(_buildPropertyListingStatusLabel(lead, isDark)),
-                  DataCell(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 120),
-                          child: Text(
-                            transferLeadsName,
-                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            side: BorderSide(color: CRMColors.primary.withValues(alpha: 0.4)),
-                          ),
-                          onPressed: () => _reassignLead(leadId),
-                          icon: const Icon(Icons.swap_horiz, size: 12),
-                          label: const Text('Reassign', style: TextStyle(fontSize: 10.5)),
-                        ),
-                      ],
-                    ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: DataTable(
+                  showCheckboxColumn: false,
+                  headingRowColor: WidgetStateProperty.all(
+                    isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
                   ),
-                  DataCell(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 120),
-                          child: Text(
-                            clientName,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Lead details',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.info_outline, size: 16),
-                          onPressed: () => _showAllocatedLeadDetails(lead),
-                        ),
-                      ],
-                    ),
-                  ),
-                  DataCell(
-                    phone.isNotEmpty
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(phone, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
-                              const SizedBox(width: 4),
-                              InkWell(
-                                onTap: () => _makePhoneCall(phone),
-                                borderRadius: BorderRadius.circular(4),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(2),
-                                  child: Icon(Icons.phone_outlined, size: 14, color: CRMColors.primary),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              InkWell(
-                                onTap: () => _sendWhatsAppMessage(phone),
-                                borderRadius: BorderRadius.circular(4),
-                                child: const Padding(
-                                  padding: EdgeInsets.all(2),
-                                  child: Icon(Icons.chat_bubble_outline, size: 14, color: Color(0xFF25D366)),
-                                ),
-                              ),
+                  dataRowMinHeight: 54,
+                  dataRowMaxHeight: 68,
+                  horizontalMargin: 12,
+                  columnSpacing: 14,
+                  columns: const [
+                    DataColumn(label: Text('#', style: headerStyle)),
+                    DataColumn(label: Text('Source', style: headerStyle)),
+                    DataColumn(label: Text('Status', style: headerStyle)),
+                    DataColumn(label: Text('Client / Owner Name', style: headerStyle)),
+                    DataColumn(label: Text('Property Type', style: headerStyle)),
+                    DataColumn(label: Text('Received On', style: headerStyle)),
+                  ],
+                  rows: leads.asMap().entries.map((entry) {
+                    final idx = entry.key;
+                    final lead = entry.value;
+                    final source = lead['source']?.toString() ?? 'META';
+                    final clientName = lead['clientName']?.toString() ?? '—';
+                    final phone = lead['phone']?.toString().trim() ?? '';
+                    final reqStatus = lead['status']?.toString() ?? 'Assigned to Sales';
+                    final receivedOn = lead['receivedOn']?.toString();
+                    final propType = isRequirement
+                        ? _leadText(
+                            lead,
+                            'config',
+                            const [
+                              'what_type_of_home',
+                              'type_of_property',
+                              'property_type',
+                              'configuration',
+                              'bhk',
                             ],
                           )
-                        : const Text('—', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                  ),
-                  DataCell(
-                    Column(
+                        : (lead['propertyType']?.toString().trim().isNotEmpty == true
+                            ? _humanizeLeadValue(lead['propertyType'].toString())
+                            : _humanizeLeadValue(lead['category']?.toString() ?? ''));
+                    final displayPropType = propType.isNotEmpty ? propType : '—';
+
+                    return DataRow(
+                      onSelectChanged: (_) => _showAllocatedLeadDetails(
+                        lead,
+                        leadNumber: idx + 1,
+                        isRequirement: isRequirement,
+                      ),
+                      color: WidgetStateProperty.resolveWith<Color?>((states) {
+                        if (!isRequirement &&
+                            (lead['status']?.toString() ?? '').toLowerCase() == 'interested') {
+                          return const Color(0xFF10B981).withValues(alpha: 0.08);
+                        }
+                        return idx.isEven
+                            ? (isDark ? const Color(0xFF1E293B) : const Color(0xFFFAFAFA))
+                            : (isDark ? const Color(0xFF0F172A).withValues(alpha: 0.5) : Colors.white);
+                      }),
+                      cells: [
+                        DataCell(
+                          Text(
+                            '${idx + 1}',
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                          ),
+                        ),
+                        DataCell(_buildSourceBadge(source)),
+                        DataCell(
+                          isRequirement
+                              ? _buildReadOnlyStatusChip(reqStatus, Colors.blue)
+                              : _buildPropertyListingStatusLabel(lead, isDark),
+                        ),
+                        DataCell(
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 190),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  clientName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  phone.isNotEmpty ? phone : '—',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: isDark ? Colors.white70 : const Color(0xFF64748B),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 135),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                                ),
+                              ),
+                              child: Text(
+                                displayPropType,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? Colors.white : const Color(0xFF334155),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _formatDateTimeDisplay(receivedOn),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    _formatTimeAgoDisplay(receivedOn),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: isDark ? Colors.white54 : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                size: 16,
+                                color: isDark ? Colors.white38 : const Color(0xFF94A3B8),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  }).toList(),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSalesSimplifiedMobileCard({
+    required Map<String, dynamic> lead,
+    required int index,
+    required bool isDark,
+    required bool isRequirement,
+  }) {
+    final source = lead['source']?.toString() ?? 'META';
+    final clientName = lead['clientName']?.toString() ?? '—';
+    final phone = lead['phone']?.toString().trim() ?? '';
+    final reqStatus = lead['status']?.toString() ?? 'Assigned to Sales';
+    final receivedOn = lead['receivedOn']?.toString();
+    final propType = isRequirement
+        ? _leadText(
+            lead,
+            'config',
+            const [
+              'what_type_of_home',
+              'type_of_property',
+              'property_type',
+              'configuration',
+              'bhk',
+            ],
+          )
+        : (lead['propertyType']?.toString().trim().isNotEmpty == true
+            ? _humanizeLeadValue(lead['propertyType'].toString())
+            : _humanizeLeadValue(lead['category']?.toString() ?? ''));
+    final displayPropType = propType.isNotEmpty ? propType : '—';
+
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 8),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _showAllocatedLeadDetails(
+          lead,
+          leadNumber: index,
+          isRequirement: isRequirement,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text('#$index', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey)),
+                  const SizedBox(width: 8),
+                  _buildSourceBadge(source),
+                  const Spacer(),
+                  isRequirement
+                      ? _buildReadOnlyStatusChip(reqStatus, Colors.blue)
+                      : _buildPropertyListingStatusLabel(lead, isDark),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          _formatDateTimeDisplay(receivedOn),
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                          clientName,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
+                        const SizedBox(height: 2),
                         Text(
-                          _formatTimeAgoDisplay(receivedOn),
-                          style: TextStyle(fontSize: 10, color: isDark ? Colors.white54 : const Color(0xFF64748B)),
+                          phone.isNotEmpty ? phone : '—',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: isDark ? Colors.white70 : const Color(0xFF64748B),
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  DataCell(
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1)),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: isDark ? Colors.white38 : const Color(0xFF94A3B8),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
                       ),
-                      child: Text(
-                        propType,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isDark ? Colors.white : const Color(0xFF334155)),
+                    ),
+                    child: Text(
+                      displayPropType,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? Colors.white : const Color(0xFF334155),
                       ),
                     ),
                   ),
-                  DataCell(_buildLeadTextCell(expectedRent, maxWidth: 130)),
-                  DataCell(_buildLeadTextCell(propertyLocation, maxWidth: 150)),
-                  DataCell(_buildLeadTextCell(city, maxWidth: 120)),
-                  DataCell(_buildLeadTextCell(email, maxWidth: 180)),
+                  Text(
+                    'Received: ${_formatDateTimeDisplay(receivedOn)} (${_formatTimeAgoDisplay(receivedOn)})',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? Colors.white54 : const Color(0xFF64748B),
+                    ),
+                  ),
                 ],
-              );
-            }).toList(),
+              ),
+            ],
           ),
         ),
       ),
@@ -2979,23 +3458,6 @@ class _TelecallerDetailDialogState extends State<TelecallerDetailDialog> {
     return '';
   }
 
-  Widget _buildLeadTextCell(String value, {double maxWidth = 140}) {
-    if (value.isEmpty) {
-      return const Text('—', style: TextStyle(fontSize: 12, color: Colors.grey));
-    }
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxWidth),
-      child: Tooltip(
-        message: value,
-        child: Text(
-          value,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-    );
-  }
-
   Widget _buildReadOnlyStatusChip(String label, Color color) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -3016,416 +3478,6 @@ class _TelecallerDetailDialogState extends State<TelecallerDetailDialog> {
     if (status == 'interested') return _buildReadOnlyStatusChip('Interested', const Color(0xFF10B981));
     if (status == 'rejected') return _buildReadOnlyStatusChip('Rejected', const Color(0xFFEF4444));
     return _buildReadOnlyStatusChip('None', isDark ? Colors.white70 : const Color(0xFF64748B));
-  }
-
-  Widget _buildPropertyListingLeadMobileCard(Map<String, dynamic> lead, int index, bool isDark) {
-    final leadId = lead['id']?.toString() ?? '';
-    final source = lead['source']?.toString() ?? 'META';
-    final clientName = lead['clientName']?.toString() ?? '—';
-    final phone = lead['phone']?.toString() ?? '';
-    final receivedOn = lead['receivedOn']?.toString();
-    final propType = lead['propertyType']?.toString() ?? lead['category']?.toString() ?? '—';
-    final transferLeadsName = lead['transferLeads']?.toString() ?? widget.telecallerName ?? 'Salesperson';
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 8),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text('#$index', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey)),
-                const SizedBox(width: 8),
-                _buildSourceBadge(source),
-                const Spacer(),
-                _buildPropertyListingStatusLabel(lead, isDark),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    clientName,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  ),
-                  onPressed: () => _reassignLead(leadId),
-                  icon: const Icon(Icons.swap_horiz, size: 12),
-                  label: const Text('Reassign', style: TextStyle(fontSize: 11)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                if (phone.isNotEmpty)
-                  InkWell(
-                    onTap: () => _sendWhatsAppMessage(phone),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.chat_bubble_outline, size: 12, color: Color(0xFF25D366)),
-                        const SizedBox(width: 4),
-                        Text(phone, style: const TextStyle(fontSize: 12, color: Color(0xFF25D366), fontWeight: FontWeight.w600)),
-                      ],
-                    ),
-                  ),
-                Text('• Assigned to $transferLeadsName', style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
-                Text('• Type: $propType', style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Received: ${_formatDateTimeDisplay(receivedOn)} (${_formatTimeAgoDisplay(receivedOn)})',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRequirementLeadsTable(List<Map<String, dynamic>> leads, bool isDark, bool isMobile) {
-    if (leads.isEmpty) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(28),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-        ),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.person_search_outlined, size: 36, color: Colors.grey.shade400),
-              const SizedBox(height: 8),
-              Text(
-                _selectedCategoryName != null
-                    ? 'No Requirement Leads currently allocated for $_selectedCampaignName ($_selectedCategoryName).'
-                    : 'No Requirement Leads currently allocated to this salesperson.',
-                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (!isMobile) {
-      return _buildRequirementLeadsDataTable(leads, isDark);
-    }
-
-    return Column(
-      children: [
-        for (int i = 0; i < leads.length; i++)
-          Builder(
-            builder: (context) {
-              final lead = leads[i];
-              final leadId = lead['id']?.toString() ?? '';
-              final clientName = lead['clientName']?.toString() ?? 'Requirement Lead';
-              final config = lead['config']?.toString() ?? lead['category']?.toString() ?? 'Property';
-              final budget = lead['budget']?.toString() ?? 'Budget on Request';
-              final source = lead['source']?.toString() ?? 'META';
-              final phone = lead['phone']?.toString() ?? '';
-              final assignedTo = lead['assignedSalesperson']?.toString() ?? widget.telecallerName ?? 'Salesperson';
-              final status = lead['status']?.toString() ?? 'Assigned to Sales';
-              final receivedOn = lead['receivedOn']?.toString();
-
-              return Card(
-                elevation: 0,
-                margin: const EdgeInsets.only(bottom: 10),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  side: BorderSide(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: CRMColors.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text('#${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: CRMColors.primary)),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(clientName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.blue.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(status, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blue)),
-                                ),
-                              ],
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            ),
-                            onPressed: () => _reassignLead(leadId),
-                            icon: const Icon(Icons.swap_horiz, size: 12),
-                            label: const Text('Reassign', style: TextStyle(fontSize: 11)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.home_outlined, size: 14, color: Color(0xFF64748B)),
-                              const SizedBox(width: 4),
-                              Text(config, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.currency_rupee, size: 14, color: Color(0xFF64748B)),
-                              const SizedBox(width: 4),
-                              Text(budget, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                          _buildSourceBadge(source),
-                          if (phone.isNotEmpty)
-                            InkWell(
-                              onTap: () => _sendWhatsAppMessage(phone),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.chat_bubble_outline, size: 13, color: Color(0xFF25D366)),
-                                  const SizedBox(width: 4),
-                                  Text(phone, style: const TextStyle(fontSize: 12, color: Color(0xFF25D366), fontWeight: FontWeight.w600)),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Assigned to: $assignedTo', style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
-                          Text(
-                            'Added by: Propkart Admin · ${_formatTimeAgoDisplay(receivedOn)}',
-                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-      ],
-    );
-  }
-
-  Widget _buildRequirementLeadsDataTable(List<Map<String, dynamic>> leads, bool isDark) {
-    const headerStyle = TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5);
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowColor: WidgetStateProperty.all(
-              isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-            ),
-            dataRowMinHeight: 48,
-            dataRowMaxHeight: 56,
-            horizontalMargin: 14,
-            columnSpacing: 18,
-            columns: const [
-              DataColumn(label: Text('#', style: headerStyle)),
-              DataColumn(label: Text('Source', style: headerStyle)),
-              DataColumn(label: Text('Status', style: headerStyle)),
-              DataColumn(label: Text('Transfer Leads', style: headerStyle)),
-              DataColumn(label: Text('Client Name', style: headerStyle)),
-              DataColumn(label: Text('Phone Number', style: headerStyle)),
-              DataColumn(label: Text('Received On', style: headerStyle)),
-              DataColumn(label: Text('Property Type', style: headerStyle)),
-              DataColumn(label: Text('Budget', style: headerStyle)),
-              DataColumn(label: Text('Preferred Area', style: headerStyle)),
-              DataColumn(label: Text('City', style: headerStyle)),
-              DataColumn(label: Text('Email ID', style: headerStyle)),
-            ],
-            rows: leads.asMap().entries.map((entry) {
-              final idx = entry.key;
-              final lead = entry.value;
-              final leadId = lead['id']?.toString() ?? '';
-              final source = lead['source']?.toString() ?? 'META';
-              final clientName = lead['clientName']?.toString() ?? '—';
-              final phone = lead['phone']?.toString() ?? '';
-              final receivedOn = lead['receivedOn']?.toString();
-              final status = lead['status']?.toString() ?? 'Assigned to Sales';
-              final assignedTo = lead['assignedSalesperson']?.toString() ?? widget.telecallerName ?? 'Salesperson';
-              final propertyType = _leadText(lead, 'config', const ['what_type_of_home', 'type_of_property', 'property_type', 'configuration', 'bhk']);
-              final budget = _leadText(lead, 'budget', const ['budget']);
-              final area = _leadText(lead, 'preferredArea', const ['which_area', 'which_location', 'preferred_area', 'preferred_location']);
-              final city = _leadText(lead, 'city', const ['city']);
-              final email = _leadText(lead, 'email', const ['email']);
-
-              return DataRow(
-                color: WidgetStateProperty.resolveWith<Color?>((states) {
-                  return idx.isEven
-                      ? (isDark ? const Color(0xFF1E293B) : const Color(0xFFFAFAFA))
-                      : (isDark ? const Color(0xFF0F172A).withValues(alpha: 0.5) : Colors.white);
-                }),
-                cells: [
-                  DataCell(Text('${idx + 1}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12))),
-                  DataCell(_buildSourceBadge(source)),
-                  DataCell(_buildReadOnlyStatusChip(status, Colors.blue)),
-                  DataCell(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 120),
-                          child: Text(
-                            assignedTo,
-                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            side: BorderSide(color: CRMColors.primary.withValues(alpha: 0.4)),
-                          ),
-                          onPressed: () => _reassignLead(leadId),
-                          icon: const Icon(Icons.swap_horiz, size: 12),
-                          label: const Text('Reassign', style: TextStyle(fontSize: 10.5)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  DataCell(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 130),
-                          child: Text(
-                            clientName,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Lead details',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.info_outline, size: 16),
-                          onPressed: () => _showAllocatedLeadDetails(lead),
-                        ),
-                      ],
-                    ),
-                  ),
-                  DataCell(
-                    phone.isNotEmpty
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(phone, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
-                              const SizedBox(width: 4),
-                              InkWell(
-                                onTap: () => _makePhoneCall(phone),
-                                borderRadius: BorderRadius.circular(4),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(2),
-                                  child: Icon(Icons.phone_outlined, size: 14, color: CRMColors.primary),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              InkWell(
-                                onTap: () => _sendWhatsAppMessage(phone),
-                                borderRadius: BorderRadius.circular(4),
-                                child: const Padding(
-                                  padding: EdgeInsets.all(2),
-                                  child: Icon(Icons.chat_bubble_outline, size: 14, color: Color(0xFF25D366)),
-                                ),
-                              ),
-                            ],
-                          )
-                        : const Text('—', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                  ),
-                  DataCell(
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          _formatDateTimeDisplay(receivedOn),
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                        ),
-                        Text(
-                          _formatTimeAgoDisplay(receivedOn),
-                          style: TextStyle(fontSize: 10, color: isDark ? Colors.white54 : const Color(0xFF64748B)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  DataCell(_buildLeadTextCell(propertyType, maxWidth: 130)),
-                  DataCell(_buildLeadTextCell(budget, maxWidth: 150)),
-                  DataCell(_buildLeadTextCell(area, maxWidth: 150)),
-                  DataCell(_buildLeadTextCell(city, maxWidth: 120)),
-                  DataCell(_buildLeadTextCell(email, maxWidth: 180)),
-                ],
-              );
-            }).toList(),
-          ),
-        ),
-      ),
-    );
   }
 
 }

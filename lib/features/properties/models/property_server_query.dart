@@ -24,11 +24,16 @@ class PropertyServerQuery {
     if (categoryId != null && categoryId.isNotEmpty) params['categoryId'] = categoryId;
     if (configurationIds.isNotEmpty) params['configurationIds'] = configurationIds.join(',');
     if (areaIds.isNotEmpty) params['areaIds'] = areaIds.join(',');
-    final listing = (listingTab ?? '').toLowerCase();
-    if (listing.contains('rent')) {
+    final listing = (listingTab ?? '').trim().toLowerCase();
+    if (listing == 'rent' || listing.contains('rent')) {
       params['listingName'] = 'rent';
-    } else if (listing.contains('sale')) {
+    } else if (listing == 're-sale' ||
+        listing == 'resale' ||
+        listing.contains('resale') ||
+        listing.contains('re-sale')) {
       params['listingName'] = 'resale';
+    } else if (listing.isNotEmpty) {
+      params['listingName'] = listing;
     }
     if (minPrice != null) params['minPrice'] = minPrice.toString();
     if (maxPrice != null) params['maxPrice'] = maxPrice.toString();

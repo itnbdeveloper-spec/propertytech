@@ -142,11 +142,20 @@ class PropKartTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: colors.surfaceElevated,
-        contentTextStyle: CRMTypography.body.copyWith(color: colors.text),
+        backgroundColor: const Color(0xFF0F172A),
+        elevation: 10,
+        contentTextStyle: CRMTypography.body.copyWith(
+          color: Colors.white,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
+        actionTextColor: const Color(0xFF34D399),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(CRMBorderRadius.button),
-          side: BorderSide(color: colors.border, width: 1.0),
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: Colors.white.withValues(alpha: 0.10),
+            width: 1.0,
+          ),
         ),
       ),
       tooltipTheme: TooltipThemeData(

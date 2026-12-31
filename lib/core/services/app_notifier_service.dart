@@ -190,6 +190,12 @@ class AppNotifierService {
         case 'message':
           targetRoute = '/messages';
           break;
+        case 'password_change_request':
+          targetRoute = '/users?tab=password-requests';
+          break;
+        case 'password_updated':
+          targetRoute = '/profile';
+          break;
         default:
           targetRoute = '/requirements';
           break;

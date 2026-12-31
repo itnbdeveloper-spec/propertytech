@@ -7,6 +7,10 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../auth/bloc/auth_bloc.dart';
+import '../../properties/models/property_model.dart';
+import '../../properties/repository/properties_repository.dart';
+import '../../requirements/models/requirement_model.dart';
+import '../../requirements/repository/requirements_repository.dart';
 import '../../../core/theme/theme_manager.dart';
 import '../../../core/design_system/tokens/app_breakpoints.dart';
 import '../../../core/design_system/tokens/app_colors.dart';
@@ -736,6 +740,24 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
   final Set<String> _collapsedTeams = {};
   final Map<String, String> _userWallpapers = {};
   String? _activeAuthUserId;
+  _ChatAttachment? _pendingAttachment;
+
+  static final RegExp _attRegex = RegExp(r'\[\[PK_ATT\|(lead|prop)\|([^|\]]*)\|([^|\]]*)\|([^\]]*)\]\]');
+
+  ({String text, _ChatAttachment? attachment}) _parseMessageContent(String raw) {
+    final m = _attRegex.firstMatch(raw);
+    if (m == null) return (text: raw, attachment: null);
+    final clean = raw.replaceFirst(_attRegex, '').trim();
+    return (
+      text: clean,
+      attachment: _ChatAttachment(
+        type: m.group(1) ?? 'lead',
+        id: m.group(2) ?? '',
+        title: m.group(3) ?? '',
+        subtitle: m.group(4) ?? '',
+      ),
+    );
+  }
   final Map<String, int> _previousUnreadByUser = {};
   String? _targetUserIdFromRoute;
 
@@ -918,12 +940,17 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
 
   void _recomputeFilteredAndGroupedUsers() {
     final authState = context.read<AuthBloc>().state;
-    final currentUserRole = authState is Authenticated ? authState.user.role.toLowerCase() : '';
-    final isSuperAdmin = currentUserRole == 'super admin';
+    final currentUserId = authState is Authenticated ? authState.user.id : '';
+    final currentUserRole = authState is Authenticated ? authState.user.role.toLowerCase().trim() : '';
+    final isCurrentAdmin = currentUserRole == 'admin';
 
     final filtered = _users.where((user) {
-      // Telecaller, Salesperson, and Admin accounts must not see Admin users (only Super Admin sees Admins)
-      if (!isSuperAdmin && user.role.toLowerCase().contains('admin')) {
+      if (currentUserId.isNotEmpty && user.id == currentUserId) {
+        return false;
+      }
+      // Admin accounts do not see other Admin accounts (only Super Admin sees all Admins).
+      // Telecaller and Salesperson accounts DO see their Admin so they can receive & reply to Admin messages.
+      if (isCurrentAdmin && user.role.toLowerCase().contains('admin')) {
         return false;
       }
 
@@ -936,7 +963,10 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
       if (!matchesSearch) return false;
 
       if (_selectedRoleFilter == 'All') return true;
-      if (_selectedRoleFilter == 'Admins') {
+      if (_selectedRoleFilter == 'Unread') {
+        return user.unreadCount > 0;
+      }
+      if (_selectedRoleFilter == 'Admins' || _selectedRoleFilter == 'Admin') {
         return user.role.toLowerCase().contains('admin');
       }
       if (_selectedRoleFilter == 'Telecallers') {
@@ -1000,7 +1030,52 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
         final isMobile = screenWidth < 768;
         TeamChatUserModel? userToLoad;
 
-        var users = fetchedUsers;
+        var users = List<TeamChatUserModel>.from(fetchedUsers);
+
+        // Ensure Salesperson & Telecaller always have their Admin in the roster,
+        // even if the backend /team-messages/users endpoint hasn't restarted yet.
+        final authState = context.read<AuthBloc>().state;
+        final myRole = authState is Authenticated ? authState.user.role.toLowerCase().trim() : '';
+        final myId = authState is Authenticated ? authState.user.id : '';
+        final isEmployee = myRole != 'admin' && myRole != 'super admin' && myRole.isNotEmpty;
+        if (isEmployee && !users.any((u) => u.role.toLowerCase().contains('admin'))) {
+          String? adminId;
+          String? adminName;
+          for (final u in users) {
+            final aid = (u.adminId ?? '').trim();
+            if (aid.isNotEmpty && aid != myId) {
+              adminId = aid;
+              adminName = (u.adminName ?? '').trim().isNotEmpty ? u.adminName!.trim() : 'Propkart Admin';
+              break;
+            }
+          }
+          if (adminId != null) {
+            String? lastMsg;
+            DateTime? lastAt;
+            try {
+              final conv = await _service.getConversation(adminId);
+              if (conv.isNotEmpty) {
+                lastMsg = conv.last.message;
+                lastAt = conv.last.createdAt;
+              }
+            } catch (_) {}
+            users.insert(
+              0,
+              TeamChatUserModel(
+                id: adminId,
+                name: adminName ?? 'Propkart Admin',
+                email: 'Admin',
+                role: 'Admin',
+                isActive: true,
+                adminId: adminId,
+                adminName: adminName ?? 'Propkart Admin',
+                teamName: adminName ?? 'Propkart Admin',
+                lastMessage: lastMsg,
+                lastMessageAt: lastAt,
+              ),
+            );
+          }
+        }
 
         // Check for new incoming messages during background silent poll and display notification
         if (silent && _previousUnreadByUser.isNotEmpty) {
@@ -1128,8 +1203,11 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
   }
 
   Future<void> _sendMessage() async {
-    final text = _messageController.text.trim();
-    if (text.isEmpty || _selectedUser == null || _isSending) return;
+    final rawText = _messageController.text.trim();
+    final att = _pendingAttachment;
+    if ((rawText.isEmpty && att == null) || _selectedUser == null || _isSending) {
+      return;
+    }
 
     if (_viewingAdminChat) {
       setState(() => _viewingAdminChat = false);
@@ -1137,15 +1215,22 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
 
     final targetUser = _selectedUser!;
     _messageController.clear();
-
     setState(() {
+      _pendingAttachment = null;
       _isSending = true;
     });
+
+    final displayText = rawText.isNotEmpty
+        ? rawText
+        : (att!.type == 'lead' ? 'Shared a lead' : 'Shared a property');
+    final payloadText = att == null
+        ? displayText
+        : '$displayText\n[[PK_ATT|${att.type}|${att.id}|${att.title.replaceAll('|', ' ')}|${att.subtitle.replaceAll('|', ' ')}]]';
 
     try {
       final sentMessage = await _service.sendMessage(
         receiverId: targetUser.id,
-        message: text,
+        message: payloadText,
       );
       if (mounted) {
         setState(() {
@@ -1239,7 +1324,7 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                       color: isDark ? const Color(0xFF1E293B) : Colors.white,
                       borderRadius: (isMobile && _selectedUser != null)
                           ? BorderRadius.zero
-                          : BorderRadius.circular(12),
+                          : BorderRadius.circular(14),
                       border: (isMobile && _selectedUser != null)
                           ? null
                           : Border.all(
@@ -1267,6 +1352,16 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                               Expanded(
                                 child: _buildChatThread(isDark, primaryColor, currentUserId, currentUserRole),
                               ),
+                              if (MediaQuery.sizeOf(context).width >= 1180 && _selectedUser != null) ...[
+                                Container(
+                                  width: 1,
+                                  color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                                ),
+                                SizedBox(
+                                  width: 280,
+                                  child: _buildContactInfoPanel(isDark, primaryColor),
+                                ),
+                              ],
                             ],
                           ),
                   ),
@@ -1279,33 +1374,16 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
     );
   }
 
-  // ── Top Page Header with Back Button ──────────────────────────
+  // ── Top Page Header matching messages.html ─────────────────────
   Widget _buildTopHeader(
     BuildContext context,
     bool isDark,
     Color primaryColor,
     String currentUserRole,
   ) {
+    final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
     return Row(
       children: [
-        // Back Button
-        IconButton.filledTonal(
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/dashboard');
-            }
-          },
-          icon: const Icon(Icons.arrow_back_rounded, size: 20),
-          tooltip: 'Back to Dashboard',
-          style: IconButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            backgroundColor: primaryColor.withValues(alpha: 0.12),
-            foregroundColor: primaryColor,
-          ),
-        ),
-        const SizedBox(width: CRMSpacing.m),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1314,11 +1392,13 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                 children: [
                   Flexible(
                     child: Text(
-                      'Team Messages',
+                      'Messages',
                       overflow: TextOverflow.ellipsis,
-                      style: CRMTypography.sectionTitle.copyWith(
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
                         color: CRMColors.textOf(context),
-                        fontWeight: FontWeight.bold,
                       ),
                     ),
                   ),
@@ -1342,15 +1422,51 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
               ),
               const SizedBox(height: 2),
               Text(
-                'Direct end-to-end messaging across Propkart Admin, Telecallers, and Sales team',
-                style: CRMTypography.caption.copyWith(
+                'Chat with your team about leads, site visits and properties.',
+                style: TextStyle(
+                  fontSize: 13,
                   color: CRMColors.textSecondaryOf(context),
                 ),
               ),
             ],
           ),
         ),
-        // Refresh Button
+        if (!CRMBreakpoints.isPhone(context)) ...[
+          OutlinedButton(
+            onPressed: () {
+              setState(() {
+                _users = _users
+                    .map((u) => TeamChatUserModel(
+                          id: u.id,
+                          name: u.name,
+                          email: u.email,
+                          role: u.role,
+                          isActive: u.isActive,
+                          adminId: u.adminId,
+                          teamName: u.teamName,
+                          adminName: u.adminName,
+                          unreadCount: 0,
+                          lastMessage: u.lastMessage,
+                          lastMessageAt: u.lastMessageAt,
+                        ))
+                    .toList();
+                _recomputeFilteredAndGroupedUsers();
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('All conversations marked as read')),
+              );
+            },
+            style: OutlinedButton.styleFrom(
+              foregroundColor: CRMColors.textOf(context),
+              side: BorderSide(color: borderColor),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+            child: const Text('Mark all as read'),
+          ),
+          const SizedBox(width: 6),
+        ],
         IconButton(
           onPressed: () => _loadUsers(),
           icon: const Icon(Icons.refresh_rounded, size: 20),
@@ -1361,14 +1477,91 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
     );
   }
 
+  void _showNewMessageDialog(BuildContext context, bool isDark, Color primaryColor) {
+    if (_users.isEmpty) return;
+    TeamChatUserModel chosen = _selectedUser ?? _users.first;
+    final ctrl = TextEditingController();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('New message', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<TeamChatUserModel>(
+                  value: _users.contains(chosen) ? chosen : _users.first,
+                  decoration: const InputDecoration(
+                    labelText: 'To',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: _users
+                      .map((u) => DropdownMenuItem(
+                            value: u,
+                            child: Text('${u.name} · ${u.role}'),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setModal(() => chosen = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Message',
+                    hintText: 'Type your message…',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final text = ctrl.text.trim();
+                Navigator.pop(ctx);
+                _selectUser(chosen);
+                if (text.isNotEmpty) {
+                  _messageController.text = text;
+                  _sendMessage();
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF059669),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Start chat'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ── Left User Sidebar ─────────────────────────────────────────
   Widget _buildUserSidebar(bool isDark, Color primaryColor) {
     final authState = context.read<AuthBloc>().state;
     final currentUserRole = authState is Authenticated ? authState.user.role.toLowerCase() : '';
     final isSuperAdmin = currentUserRole == 'super admin';
+    final isAdmin = currentUserRole.trim() == 'admin';
     final roles = isSuperAdmin
-        ? ['All', 'Admins', 'Telecallers', 'Sales']
-        : ['All', 'Telecallers', 'Sales'];
+        ? ['All', 'Unread', 'Admins', 'Telecallers', 'Sales']
+        : isAdmin
+            ? ['All', 'Unread', 'Telecallers', 'Sales']
+            : ['All', 'Unread', 'Admin', 'Telecallers', 'Sales'];
 
     return Column(
       children: [
@@ -1428,7 +1621,7 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                 ),
               ),
               const SizedBox(height: 8),
-              // Role Filter Chips
+              // Role Filter Chips matching messages.html (.ms-f)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
@@ -1436,28 +1629,35 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                     final isSelected = _selectedRoleFilter == role;
                     return Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(role),
-                        selected: isSelected,
-                        selectedColor: primaryColor.withValues(alpha: 0.15),
-                        backgroundColor: Colors.transparent,
-                        labelStyle: CRMTypography.captionBold.copyWith(
-                          fontSize: 11,
-                          color: isSelected ? primaryColor : CRMColors.textSecondaryOf(context),
-                        ),
-                        side: BorderSide(
-                          color: isSelected ? primaryColor : CRMColors.borderOf(context),
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(CRMBorderRadius.badge),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) {
+                      child: InkWell(
+                        onTap: () {
                           setState(() {
                             _selectedRoleFilter = role;
                             _recomputeFilteredAndGroupedUsers();
                           });
                         },
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? (isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A))
+                                : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9)),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            role,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isSelected
+                                  ? (isDark ? const Color(0xFF0F172A) : Colors.white)
+                                  : CRMColors.textSecondaryOf(context),
+                            ),
+                          ),
+                        ),
                       ),
                     );
                   }).toList(),
@@ -1697,7 +1897,9 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          user.lastMessage ?? user.email,
+                          user.lastMessage != null
+                              ? _parseMessageContent(user.lastMessage!).text
+                              : user.email,
                           style: TextStyle(
                             fontSize: 11,
                             color: user.unreadCount > 0
@@ -2043,10 +2245,138 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                             ),
                 ),
 
-                // Seamless floating input bar (no background container)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                // Quick Replies Bar + Attach Lead / Attach Property matching messages.html (.ms-qr)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+                  color: isEffectiveDark ? const Color(0xFF0F172A) : Colors.white,
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ...[
+                        'Call the client now 📞',
+                        'Share property details',
+                        'Book a site visit',
+                        'Update the lead status',
+                      ].map((q) {
+                        return InkWell(
+                          onTap: () {
+                            _messageController.text = q;
+                            _messageFocusNode.requestFocus();
+                          },
+                          borderRadius: BorderRadius.circular(999),
+                          child: Container(
+                            height: 28,
+                            padding: const EdgeInsets.symmetric(horizontal: 11),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: isEffectiveDark
+                                    ? const Color(0xFF334155)
+                                    : const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  q,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: isEffectiveDark
+                                        ? const Color(0xFFCBD5E1)
+                                        : const Color(0xFF334155),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                      _buildAttachChip(
+                        label: _pendingAttachment?.type == 'prop'
+                            ? '✓ Property attached'
+                            : '+ Attach property',
+                        active: _pendingAttachment?.type == 'prop',
+                        isDark: isEffectiveDark,
+                        onTap: () => _openPropertyPicker(isEffectiveDark),
+                      ),
+                    ],
+                  ),
+                ),
+
+                if (_pendingAttachment != null)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                    color: isEffectiveDark ? const Color(0xFF0F172A) : Colors.white,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: isEffectiveDark
+                            ? const Color(0xFF1E293B)
+                            : const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: const Color(0xFF059669).withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _pendingAttachment!.type == 'lead'
+                                ? Icons.person_outline_rounded
+                                : Icons.home_work_outlined,
+                            size: 16,
+                            color: const Color(0xFF059669),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _pendingAttachment!.title,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isEffectiveDark ? Colors.white : const Color(0xFF0F172A),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (_pendingAttachment!.subtitle.isNotEmpty)
+                                  Text(
+                                    _pendingAttachment!.subtitle,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: isEffectiveDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            onPressed: () => setState(() => _pendingAttachment = null),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // Input Bar matching messages.html (.ms-in)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                  color: isEffectiveDark ? const Color(0xFF0F172A) : Colors.white,
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Expanded(
                         child: KeyboardListener(
@@ -2068,37 +2398,37 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                               color: isEffectiveDark ? Colors.white : const Color(0xFF0F172A),
                             ),
                             decoration: InputDecoration(
-                              hintText: 'Type your message to ${targetUser.name}...',
+                              hintText: 'Message ${targetUser.name}…',
                               hintStyle: TextStyle(
                                 fontSize: 13,
                                 color: isEffectiveDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
                               ),
                               fillColor: isEffectiveDark
-                                  ? const Color(0xFF0F172A).withValues(alpha: 0.85)
-                                  : Colors.white.withValues(alpha: 0.95),
+                                  ? const Color(0xFF1E293B)
+                                  : Colors.white,
                               filled: true,
                               isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                               border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
+                                borderRadius: BorderRadius.circular(12),
                                 borderSide: BorderSide(
                                   color: isEffectiveDark
-                                      ? Colors.white.withValues(alpha: 0.12)
-                                      : Colors.black.withValues(alpha: 0.08),
+                                      ? const Color(0xFF334155)
+                                      : const Color(0xFFE2E8F0),
                                 ),
                               ),
                               enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
+                                borderRadius: BorderRadius.circular(12),
                                 borderSide: BorderSide(
                                   color: isEffectiveDark
-                                      ? Colors.white.withValues(alpha: 0.12)
-                                      : Colors.black.withValues(alpha: 0.08),
+                                      ? const Color(0xFF334155)
+                                      : const Color(0xFFE2E8F0),
                                 ),
                               ),
                               focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
+                                borderRadius: BorderRadius.circular(12),
                                 borderSide: BorderSide(
-                                  color: themeConfig.primaryAccent.withValues(alpha: 0.7),
+                                  color: themeConfig.primaryAccent,
                                   width: 1.5,
                                 ),
                               ),
@@ -2107,20 +2437,23 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                         ),
                       ),
                       const SizedBox(width: 8),
-                      IconButton.filled(
+                      ElevatedButton.icon(
                         onPressed: _isSending ? null : _sendMessage,
                         icon: _isSending
                             ? const SizedBox(
-                                width: 16,
-                                height: 16,
+                                width: 15,
+                                height: 15,
                                 child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                               )
-                            : const Icon(Icons.send_rounded, size: 18),
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          backgroundColor: themeConfig.outgoingBubble,
+                            : const Icon(Icons.send_rounded, size: 15),
+                        label: const Text('Send'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
                           foregroundColor: Colors.white,
-                          elevation: 1,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                         ),
                       ),
                     ],
@@ -2250,13 +2583,21 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
               const SizedBox(height: 3),
             ],
             Text(
-              msg.message,
+              _parseMessageContent(msg.message).text,
               style: TextStyle(
                 fontSize: 13.5,
                 color: textColor,
                 height: 1.35,
               ),
             ),
+            if (_parseMessageContent(msg.message).attachment != null) ...[
+              const SizedBox(height: 8),
+              _buildAttachmentCard(
+                _parseMessageContent(msg.message).attachment!,
+                isMe: isMe,
+                isEffectiveDark: isEffectiveDark,
+              ),
+            ],
             const SizedBox(height: 4),
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -2436,18 +2777,12 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
           final dialogWidth = isMobile ? (screenWidth - 32).clamp(280.0, 540.0) : 620.0;
           final contentWidth = dialogWidth - (isMobile ? 32 : 48);
 
-          final colorCardWidth = isMobile
-              ? (contentWidth >= 330
-                  ? ((contentWidth - 20) / 3).floorToDouble()
-                  : ((contentWidth - 10) / 2).floorToDouble())
-              : 104.0;
-          final designCardWidth = isMobile
-              ? (contentWidth >= 260
-                  ? ((contentWidth - 12) / 2).floorToDouble()
-                  : contentWidth)
-              : 130.0;
+          final screen = MediaQuery.sizeOf(ctx);
+          final dialogW = (screen.width - (isMobile ? 32 : 80)).clamp(300.0, 680.0);
+          final dialogMaxH = (screen.height * 0.82).clamp(360.0, 640.0);
 
           return Dialog(
+            backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
             insetPadding: EdgeInsets.symmetric(
@@ -2456,14 +2791,14 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
             ),
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                maxWidth: 620,
-                maxHeight: (MediaQuery.of(ctx).size.height * 0.85).clamp(380.0, 580.0),
+                maxWidth: dialogW,
+                maxHeight: dialogMaxH,
               ),
               child: Padding(
                 padding: EdgeInsets.all(isMobile ? 16 : 24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
                       children: [
@@ -2503,15 +2838,15 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                             ],
                           ),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 20),
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          tooltip: 'Close',
-                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                        ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                     Text(
                       'Choose a visual theme for your chat with $targetUserName (applies to your account only):',
                       style: TextStyle(
@@ -2816,6 +3151,10 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
                                 }).toList(),
                               ),
                       ),
+                    ],
+                          ],
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Align(
@@ -2835,4 +3174,614 @@ class _TeamMessagesScreenState extends State<TeamMessagesScreen>
     );
   }
 
+  // ── Right Contact Info Panel matching messages.html (.ms-r) ───
+  Widget _buildContactInfoPanel(bool isDark, Color primaryColor) {
+    final user = _selectedUser!;
+    final roleColor = _getRoleColor(user.role);
+    final border = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final ink = isDark ? Colors.white : const Color(0xFF0F172A);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final initials = user.name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((e) => e.isNotEmpty)
+        .take(2)
+        .map((e) => e[0].toUpperCase())
+        .join();
+    final firstName = user.name.trim().split(RegExp(r'\s+')).first;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.only(bottom: 16),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: border)),
+            ),
+            child: Column(
+              children: [
+                CircleAvatar(
+                  radius: 32,
+                  backgroundColor: roleColor.withValues(alpha: 0.14),
+                  child: Text(
+                    initials.isNotEmpty ? initials : 'U',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: roleColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  user.name,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  user.role,
+                  style: TextStyle(fontSize: 12, color: muted),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'CONTACT',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.5,
+              color: muted,
+            ),
+          ),
+          const SizedBox(height: 8),
+          _infoKv('Email', user.email.isNotEmpty ? user.email : '—', ink, muted),
+          _infoKv(
+            'Team',
+            (user.teamName ?? '').isNotEmpty ? user.teamName! : 'Propkart',
+            ink,
+            muted,
+          ),
+          _infoKv('Status', user.isActive ? 'Active' : 'Inactive', ink, muted),
+          const SizedBox(height: 16),
+          Text(
+            'QUICK LINKS',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.5,
+              color: muted,
+            ),
+          ),
+          const SizedBox(height: 8),
+          _quickLinkTile(
+            icon: Icons.assignment_outlined,
+            title: "Open $firstName's leads",
+            subtitle: 'View assigned pipeline',
+            ink: ink,
+            muted: muted,
+            border: border,
+            onTap: () => context.go('/requirements'),
+          ),
+          const SizedBox(height: 8),
+          _quickLinkTile(
+            icon: Icons.badge_outlined,
+            title: 'Employee profile',
+            subtitle: 'Role, login access, workload',
+            ink: ink,
+            muted: muted,
+            border: border,
+            onTap: () => context.go('/users'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _infoKv(String label, String value, Color ink, Color muted) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12.5, color: muted)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: ink,
+              ),
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickLinkTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color ink,
+    required Color muted,
+    required Color border,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          border: Border.all(color: border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 17, color: const Color(0xFF059669)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: ink,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 11, color: muted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAttachChip({
+    required String label,
+    required bool active,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        decoration: BoxDecoration(
+          color: active
+              ? const Color(0xFF059669).withValues(alpha: 0.12)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active
+                ? const Color(0xFF059669)
+                : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active
+                    ? const Color(0xFF059669)
+                    : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAttachmentCard(
+    _ChatAttachment att, {
+    required bool isMe,
+    required bool isEffectiveDark,
+  }) {
+    final isLead = att.type == 'lead';
+    final cardBg = isEffectiveDark ? const Color(0xFF0F172A) : Colors.white;
+    final cardBorder = isEffectiveDark
+        ? const Color(0xFF334155)
+        : const Color(0xFFE2E8F0);
+    final titleColor = isEffectiveDark ? Colors.white : const Color(0xFF0F172A);
+    final subColor = isEffectiveDark
+        ? const Color(0xFF94A3B8)
+        : const Color(0xFF64748B);
+
+    return InkWell(
+      onTap: () {
+        if (att.id.trim().isEmpty) return;
+        if (isLead) {
+          context.go('/requirements?leadId=${att.id.trim()}&viewOnly=1');
+        } else {
+          context.go('/properties?openId=${att.id.trim()}');
+        }
+      },
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 230),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: cardBorder),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: const Color(0xFF059669).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                isLead ? Icons.person_outline_rounded : Icons.home_work_outlined,
+                size: 18,
+                color: const Color(0xFF059669),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    att.title,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: titleColor,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (att.subtitle.isNotEmpty)
+                    Text(
+                      att.subtitle,
+                      style: TextStyle(fontSize: 11, color: subColor),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right_rounded, size: 18, color: subColor),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openLeadPicker(bool isDark) async {
+    final searchCtrl = TextEditingController();
+    List<RequirementModel> leads = [];
+    bool loading = true;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          if (loading) {
+            RequirementsRepository()
+                .getRequirements(refreshFromServer: false)
+                .then((res) {
+              if (!ctx.mounted) return;
+              setModal(() {
+                leads = res;
+                loading = false;
+              });
+            }).catchError((_) {
+              if (!ctx.mounted) return;
+              setModal(() => loading = false);
+            });
+          }
+
+          final q = searchCtrl.text.trim().toLowerCase();
+          final filtered = leads.where((l) {
+            if (q.isEmpty) return true;
+            final hay =
+                '${l.clientName} ${l.clientMobile} ${l.areaNames.join(' ')} ${l.configurationName ?? ''} ${l.propertyTypeName}'
+                    .toLowerCase();
+            return hay.contains(q);
+          }).toList();
+
+          return Dialog(
+            backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480, maxHeight: 540),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.person_outline_rounded, size: 20, color: Color(0xFF059669)),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Attach Lead (Select 1)',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: searchCtrl,
+                      onChanged: (_) => setModal(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Search lead name, mobile, area…',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: loading
+                          ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                          : filtered.isEmpty
+                              ? const Center(child: Text('No leads found'))
+                              : ListView.separated(
+                                  itemCount: filtered.length,
+                                  separatorBuilder: (_, __) => const Divider(height: 1),
+                                  itemBuilder: (_, i) {
+                                    final l = filtered[i];
+                                    final area = l.areaNames.isNotEmpty
+                                        ? l.areaNames.first
+                                        : 'Any area';
+                                    final sub =
+                                        '${l.configurationName ?? l.propertyTypeName} · $area · ${l.clientMobile}';
+                                    return ListTile(
+                                      dense: true,
+                                      leading: CircleAvatar(
+                                        radius: 16,
+                                        backgroundColor: const Color(0xFFECFDF5),
+                                        child: Text(
+                                          l.clientName.isNotEmpty
+                                              ? l.clientName[0].toUpperCase()
+                                              : 'L',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF059669),
+                                          ),
+                                        ),
+                                      ),
+                                      title: Text(
+                                        l.clientName,
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        sub,
+                                        style: const TextStyle(fontSize: 11.5),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onTap: () {
+                                        setState(() {
+                                          _pendingAttachment = _ChatAttachment(
+                                            type: 'lead',
+                                            id: l.id,
+                                            title: l.clientName,
+                                            subtitle: sub,
+                                          );
+                                        });
+                                        Navigator.pop(ctx);
+                                        _messageFocusNode.requestFocus();
+                                      },
+                                    );
+                                  },
+                                ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openPropertyPicker(bool isDark) async {
+    final searchCtrl = TextEditingController();
+    List<PropertyModel> props = [];
+    bool loading = true;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          if (loading) {
+            PropertiesRepository()
+                .getProperties(refreshFromServer: false)
+                .then((res) {
+              if (!ctx.mounted) return;
+              setModal(() {
+                props = res;
+                loading = false;
+              });
+            }).catchError((_) {
+              if (!ctx.mounted) return;
+              setModal(() => loading = false);
+            });
+          }
+
+          final q = searchCtrl.text.trim().toLowerCase();
+          final filtered = props.where((p) {
+            if (q.isEmpty) return true;
+            final hay =
+                '${p.title} ${p.propertyCode} ${p.areaName} ${p.propertyTypeName}'
+                    .toLowerCase();
+            return hay.contains(q);
+          }).toList();
+
+          return Dialog(
+            backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480, maxHeight: 540),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.home_work_outlined, size: 20, color: Color(0xFF059669)),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Attach Property (Select 1)',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: searchCtrl,
+                      onChanged: (_) => setModal(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Search property title, PR-ID, area…',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: loading
+                          ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                          : filtered.isEmpty
+                              ? const Center(child: Text('No properties found'))
+                              : ListView.separated(
+                                  itemCount: filtered.length,
+                                  separatorBuilder: (_, __) => const Divider(height: 1),
+                                  itemBuilder: (_, i) {
+                                    final p = filtered[i];
+                                    final title = p.title.isNotEmpty
+                                        ? p.title
+                                        : p.propertyCode;
+                                    final sub =
+                                        '${p.propertyCode} · ${p.areaName} · ${p.listingTypeName}';
+                                    return ListTile(
+                                      dense: true,
+                                      leading: Container(
+                                        width: 32,
+                                        height: 32,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFECFDF5),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: const Icon(
+                                          Icons.apartment_rounded,
+                                          size: 16,
+                                          color: Color(0xFF059669),
+                                        ),
+                                      ),
+                                      title: Text(
+                                        title,
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        sub,
+                                        style: const TextStyle(fontSize: 11.5),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onTap: () {
+                                        setState(() {
+                                          _pendingAttachment = _ChatAttachment(
+                                            type: 'prop',
+                                            id: p.id,
+                                            title: title,
+                                            subtitle: sub,
+                                          );
+                                        });
+                                        Navigator.pop(ctx);
+                                        _messageFocusNode.requestFocus();
+                                      },
+                                    );
+                                  },
+                                ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+}
+
+class _ChatAttachment {
+  final String type; // 'lead' | 'prop'
+  final String id;
+  final String title;
+  final String subtitle;
+
+  const _ChatAttachment({
+    required this.type,
+    required this.id,
+    required this.title,
+    required this.subtitle,
+  });
 }

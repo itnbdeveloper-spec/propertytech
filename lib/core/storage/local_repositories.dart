@@ -110,6 +110,8 @@ class PropertyLocalRepository {
       'areaName': item.areaName,
       'pincode': item.pincode,
       'address': item.address,
+      'addressStreet1': item.addressStreet1,
+      'addressStreet2': item.addressStreet2,
       'landmark': item.landmark,
       'latitude': item.latitude,
       'longitude': item.longitude,
@@ -119,6 +121,8 @@ class PropertyLocalRepository {
       'price': item.price,
       'deposit': item.deposit,
       'maintenance': item.maintenance,
+      'brokerage': item.brokerage,
+      'isNegotiable': item.isNegotiable,
       'furnishingTypeId': item.furnishingTypeId,
       'furnishingTypeName': item.furnishingTypeName,
       'facingTypeId': item.facingTypeId,
@@ -135,10 +139,13 @@ class PropertyLocalRepository {
       'possessionDate': item.possessionDate?.toIso8601String(),
       'ownerName': kIsWeb ? '' : item.ownerName,
       'ownerMobile': kIsWeb ? '' : item.ownerMobile,
+      'ownerEmail': kIsWeb ? null : item.ownerEmail,
       'brokerName': item.brokerName,
+      'keysWith': item.keysWith,
       'remarks': item.remarks,
       'blockWing': item.blockWing,
       'flatNo': item.flatNo,
+      'section': item.section,
       'googlePlaceId': item.googlePlaceId,
       'brokerageTypeId': item.brokerageTypeId,
       'brokerageTypeName': item.brokerageTypeName,
@@ -148,9 +155,11 @@ class PropertyLocalRepository {
       'createdAt': item.createdAt.toIso8601String(),
       'images': item.images,
       'amenities': item.amenities,
+      'videos': item.videos,
       'adminId': item.adminId,
       'organizationId': item.organizationId,
       'portalStatus': item.portalStatus,
+      'additionalDetailsJson': item.additionalDetailsJson,
     };
   }
 
@@ -176,6 +185,8 @@ class PropertyLocalRepository {
       ..areaName = map['areaName']?.toString() ?? ''
       ..pincode = map['pincode']?.toString() ?? ''
       ..address = map['address']?.toString() ?? ''
+      ..addressStreet1 = map['addressStreet1']?.toString()
+      ..addressStreet2 = map['addressStreet2']?.toString()
       ..landmark = map['landmark']?.toString()
       ..latitude = map['latitude'] != null ? double.tryParse(map['latitude'].toString()) : null
       ..longitude = map['longitude'] != null ? double.tryParse(map['longitude'].toString()) : null
@@ -185,6 +196,8 @@ class PropertyLocalRepository {
       ..price = double.tryParse(map['price']?.toString() ?? '') ?? 0.0
       ..deposit = double.tryParse(map['deposit']?.toString() ?? '') ?? 0.0
       ..maintenance = double.tryParse(map['maintenance']?.toString() ?? '') ?? 0.0
+      ..brokerage = map['brokerage'] != null ? double.tryParse(map['brokerage'].toString()) : null
+      ..isNegotiable = map['isNegotiable'] == true
       ..furnishingTypeId = map['furnishingTypeId']?.toString()
       ..furnishingTypeName = map['furnishingTypeName']?.toString()
       ..facingTypeId = map['facingTypeId']?.toString()
@@ -201,10 +214,13 @@ class PropertyLocalRepository {
       ..possessionDate = map['possessionDate'] != null ? DateTime.tryParse(map['possessionDate'].toString()) : null
       ..ownerName = map['ownerName']?.toString() ?? ''
       ..ownerMobile = map['ownerMobile']?.toString() ?? ''
+      ..ownerEmail = map['ownerEmail']?.toString()
       ..brokerName = map['brokerName']?.toString()
+      ..keysWith = map['keysWith']?.toString()
       ..remarks = map['remarks']?.toString()
       ..blockWing = map['blockWing']?.toString()
       ..flatNo = map['flatNo']?.toString()
+      ..section = map['section']?.toString()
       ..googlePlaceId = map['googlePlaceId']?.toString()
       ..brokerageTypeId = map['brokerageTypeId']?.toString()
       ..brokerageTypeName = map['brokerageTypeName']?.toString()
@@ -214,9 +230,11 @@ class PropertyLocalRepository {
       ..createdAt = DateTime.tryParse(map['createdAt']?.toString() ?? '') ?? DateTime.now()
       ..images = List<String>.from(map['images'] ?? [])
       ..amenities = List<String>.from(map['amenities'] ?? [])
+      ..videos = List<String>.from(map['videos'] ?? [])
       ..adminId = map['adminId']?.toString()
       ..organizationId = map['organizationId']?.toString()
-      ..portalStatus = map['portalStatus']?.toString() ?? 'None';
+      ..portalStatus = map['portalStatus']?.toString() ?? 'None'
+      ..additionalDetailsJson = map['additionalDetailsJson']?.toString();
   }
 
   Future<void> loadInMemoryCache() async {
