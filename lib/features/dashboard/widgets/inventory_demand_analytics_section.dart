@@ -363,14 +363,14 @@ class _InventoryDemandAnalyticsSectionState
               'Lead Sources:',
               style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                fontWeight: FontWeight.w600,
+                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
               ),
             ),
-            _buildSourceLegendChip('META', _localityData.leadSources['META'] ?? 0, const Color(0xFF1877F2), isDark),
-            _buildSourceLegendChip('HOUSING', _localityData.leadSources['HOUSING'] ?? 0, const Color(0xFFE11D48), isDark),
-            _buildSourceLegendChip('WEBHOOK', _localityData.leadSources['WEBHOOK'] ?? 0, const Color(0xFF8B5CF6), isDark),
-            _buildSourceLegendChip('MANUAL', _localityData.leadSources['MANUAL'] ?? 0, const Color(0xFF10B981), isDark),
+            _buildSourceLegendChip('Meta', _localityData.leadSources['META'] ?? 0, const Color(0xFF2563EB), isDark, sourceFilterKey: 'META'),
+            _buildSourceLegendChip('Housing', _localityData.leadSources['HOUSING'] ?? 0, const Color(0xFF7C3AED), isDark, sourceFilterKey: 'HOUSING'),
+            _buildSourceLegendChip('Webhook', _localityData.leadSources['WEBHOOK'] ?? 0, const Color(0xFF0891B2), isDark, sourceFilterKey: 'WEBHOOK'),
+            _buildSourceLegendChip('Manual', _localityData.leadSources['MANUAL'] ?? 0, const Color(0xFFD97706), isDark, sourceFilterKey: 'MANUAL'),
           ];
 
           final inventoryStatusContent = [
@@ -378,14 +378,14 @@ class _InventoryDemandAnalyticsSectionState
               'Inventory (${widget.businessType}):',
               style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                fontWeight: FontWeight.w600,
+                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
               ),
             ),
-            _buildStatusLegendChip('Available', _localityData.totalInventory, const Color(0xFF2563EB), isDark),
-            _buildStatusLegendChip('Rented Out', _localityData.totalRentedOut, const Color(0xFFD97706), isDark),
-            _buildStatusLegendChip('Sold Out', _localityData.totalSoldOut, const Color(0xFFDC2626), isDark),
-            _buildStatusLegendChip('Total', _localityData.totalProperties, const Color(0xFF475569), isDark, statusParam: 'All'),
+            _buildStatusLegendChip('Available', _localityData.totalInventory, const Color(0xFF10B981), isDark),
+            _buildStatusLegendChip('Rented Out', _localityData.totalRentedOut, const Color(0xFF94A3B8), isDark),
+            _buildStatusLegendChip('Sold Out', _localityData.totalSoldOut, const Color(0xFFEF4444), isDark),
+            _buildStatusLegendChip('Total', _localityData.totalProperties, const Color(0xFF0F172A), isDark, statusParam: 'All', isDarkFilled: true),
           ];
 
           return Padding(
@@ -572,18 +572,27 @@ class _InventoryDemandAnalyticsSectionState
   );
 }
 
-  Widget _buildSourceLegendChip(String sourceKey, int count, Color color, bool isDark) {
+  Widget _buildSourceLegendChip(
+    String label,
+    int count,
+    Color dotColor,
+    bool isDark, {
+    String? sourceFilterKey,
+  }) {
+    final key = sourceFilterKey ?? label;
     return Tooltip(
-      message: 'Click to view $count $sourceKey leads',
+      message: 'Click to view $count $label leads',
       child: InkWell(
-        onTap: () => _openLeadsDrilldown(source: sourceKey),
-        borderRadius: BorderRadius.circular(6),
+        onTap: () => _openLeadsDrilldown(source: key),
+        borderRadius: BorderRadius.circular(999),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: color.withValues(alpha: isDark ? 0.22 : 0.1),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: color.withValues(alpha: 0.35)),
+            color: isDark ? const Color(0xFF0F172A) : Colors.white,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -591,15 +600,24 @@ class _InventoryDemandAnalyticsSectionState
               Container(
                 width: 6,
                 height: 6,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                ),
               ),
               const SizedBox(width: 5),
               Text(
-                '$sourceKey ($count)',
+                '$count',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: color,
+                  color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A),
                 ),
               ),
             ],
@@ -609,18 +627,39 @@ class _InventoryDemandAnalyticsSectionState
     );
   }
 
-  Widget _buildStatusLegendChip(String statusName, int count, Color color, bool isDark, {String? statusParam}) {
+  Widget _buildStatusLegendChip(
+    String statusName,
+    int count,
+    Color dotColor,
+    bool isDark, {
+    String? statusParam,
+    bool isDarkFilled = false,
+  }) {
+    final bgColor = isDarkFilled
+        ? (isDark ? const Color(0xFFF8FAFC) : const Color(0xFF111827))
+        : (isDark ? const Color(0xFF0F172A) : Colors.white);
+    final textColor = isDarkFilled
+        ? (isDark ? const Color(0xFF0F172A) : Colors.white)
+        : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569));
+    final countColor = isDarkFilled
+        ? (isDark ? const Color(0xFF0F172A) : Colors.white)
+        : (isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A));
+
     return Tooltip(
       message: 'Click to view $count $statusName properties',
       child: InkWell(
         onTap: () => _openInventoryDrilldown(status: statusParam ?? statusName),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(999),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: color.withValues(alpha: isDark ? 0.22 : 0.1),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: color.withValues(alpha: 0.35)),
+            color: bgColor,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: isDarkFilled
+                  ? bgColor
+                  : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -628,15 +667,27 @@ class _InventoryDemandAnalyticsSectionState
               Container(
                 width: 6,
                 height: 6,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                decoration: BoxDecoration(
+                  color: isDarkFilled ? Colors.white : dotColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                statusName,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: textColor,
+                ),
               ),
               const SizedBox(width: 5),
               Text(
-                '$statusName ($count)',
+                '$count',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: color,
+                  color: countColor,
                 ),
               ),
             ],
@@ -1186,7 +1237,7 @@ class _InventoryDemandAnalyticsSectionState
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 3),
         decoration: BoxDecoration(
           color: isSelected
               ? (isDark ? const Color(0xFF0F172A) : Colors.white)
@@ -2942,239 +2993,271 @@ class _InventoryDemandAnalyticsSectionState
   }
 
   // ============================================================
-  // 3. LEAD AREA DEMAND CARD (Preserved with Listing/Requirement toggle)
+  // 3. LEAD AREA DEMAND CARD (Compact 6-column horizontal strip matching index.html)
   // ============================================================
   Widget _buildLeadDemandCard(bool isDark, {bool isMobile = false}) {
     final isListing = _selectedLeadDemandType == 'listing';
     final accentColor = isListing
-        ? const Color(0xFF0D9488) // Teal
-        : const Color(0xFF7C3AED); // Violet
+        ? const Color(0xFF059669)
+        : const Color(0xFF7C3AED);
 
     final totalLeads = _leadDemandItems.fold<int>(0, (s, i) => s + i.count);
 
-    final toggleWidget = FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: Container(
-        height: 30,
-        padding: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          color: isDark
-              ? const Color(0xFF0F172A)
-              : const Color(0xFFF1F5F9),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isDark
-                ? const Color(0xFF334155)
-                : const Color(0xFFE2E8F0),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildTogglePill(
-              label: 'Listing',
-              isSelected: isListing,
-              activeColor: const Color(0xFF0D9488),
-              onTap: () {
-                if (_selectedLeadDemandType != 'listing') {
-                  setState(() => _selectedLeadDemandType = 'listing');
-                  _fetchLeadDemand();
-                }
-              },
-              isDark: isDark,
-            ),
-            _buildTogglePill(
-              label: 'Requirement',
-              isSelected: !isListing,
-              activeColor: const Color(0xFF7C3AED),
-              onTap: () {
-                if (_selectedLeadDemandType != 'requirement') {
-                  setState(() => _selectedLeadDemandType = 'requirement');
-                  _fetchLeadDemand();
-                }
-              },
-              isDark: isDark,
-            ),
-          ],
+    final toggleWidget = Container(
+      height: 30,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
         ),
       ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildTogglePill(
+            label: 'Listing',
+            isSelected: isListing,
+            activeColor: const Color(0xFF059669),
+            onTap: () {
+              if (_selectedLeadDemandType != 'listing') {
+                setState(() => _selectedLeadDemandType = 'listing');
+                _fetchLeadDemand();
+              }
+            },
+            isDark: isDark,
+          ),
+          _buildTogglePill(
+            label: 'Requirement',
+            isSelected: !isListing,
+            activeColor: const Color(0xFF7C3AED),
+            onTap: () {
+              if (_selectedLeadDemandType != 'requirement') {
+                setState(() => _selectedLeadDemandType = 'requirement');
+                _fetchLeadDemand();
+              }
+            },
+            isDark: isDark,
+          ),
+        ],
+      ),
     );
+
+    final viewAllInline = (!_isLeadDemandLoading &&
+            _leadDemandError == null &&
+            _leadDemandItems.length > 6)
+        ? TextButton(
+            onPressed: () => _showAllAreasDialog(
+              context: context,
+              title: isListing
+                  ? 'Listing Leads by Area'
+                  : 'Requirement Leads by Area',
+              subtitle:
+                  'All ${isListing ? "Listing" : "Requirement"} leads ranked by locality ($totalLeads total)',
+              items: _leadDemandItems,
+              barColor: accentColor,
+              tooltipSuffix:
+                  isListing ? 'listing leads' : 'requirement leads',
+              isDark: isDark,
+              onItemTap: (item) => _openLeadsDrilldown(
+                areaId: item.areaId,
+                areaName: item.area,
+                leadType: isListing ? 'Listing' : 'Requirement',
+              ),
+            ),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              visualDensity: VisualDensity.compact,
+              foregroundColor: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'View All (${_leadDemandItems.length})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.arrow_forward_rounded, size: 13),
+              ],
+            ),
+          )
+        : const SizedBox.shrink();
 
     final titleContent = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: accentColor.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            isListing
-                ? Icons.sell_outlined
-                : Icons.person_search_outlined,
-            size: 18,
-            color: accentColor,
+        Icon(
+          Icons.keyboard_double_arrow_right_rounded,
+          size: 18,
+          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          'Lead Area Demand',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A),
           ),
         ),
         const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Lead Area Demand',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: isDark
-                      ? const Color(0xFFF8FAFC)
-                      : const Color(0xFF0F172A),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                isListing
-                    ? 'Localities with top seller/landlord listings'
-                    : 'Localities with top buyer/tenant requirements',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: isDark
-                      ? const Color(0xFF94A3B8)
-                      : const Color(0xFF64748B),
-                ),
-              ),
-            ],
+        Flexible(
+          child: Text(
+            'Top inquiry volume by locality',
+            style: TextStyle(
+              fontSize: 11.5,
+              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+            ),
+            overflow: TextOverflow.ellipsis,
           ),
         ),
       ],
     );
 
-    final header = isMobile
-        ? InkWell(
-            onTap: () => setState(() => _isLeadDemandExpanded = !_isLeadDemandExpanded),
-            borderRadius: BorderRadius.circular(10),
-            child: Row(
-              children: [
-                Expanded(child: titleContent),
-                const SizedBox(width: 8),
-                _buildCollapsibleChevron(_isLeadDemandExpanded, isDark),
-              ],
-            ),
-          )
-        : LayoutBuilder(
-            builder: (context, constraints) {
-              final isNarrow = constraints.maxWidth < 500;
-              if (isNarrow) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    titleContent,
-                    const SizedBox(height: 10),
-                    toggleWidget,
-                  ],
-                );
-              } else {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(child: titleContent),
-                    const SizedBox(width: 12),
-                    toggleWidget,
-                  ],
-                );
-              }
-            },
-          );
+    final topItems = _leadDemandItems.take(6).toList();
+    final maxCount = topItems.map((e) => e.count).fold<int>(
+          1,
+          (prev, curr) => curr > prev ? curr : prev,
+        );
+    const captions = [
+      'Top market share',
+      'West Zone inquiries',
+      'High Rental Demand',
+      'Premium Buyer Segment',
+      'Emerging Locality',
+      'Commercial Corridor',
+    ];
 
-    final viewAllButton = (!_isLeadDemandLoading &&
-            _leadDemandError == null &&
-            _leadDemandItems.length > 6)
-        ? Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () => _showAllAreasDialog(
-                context: context,
-                title: isListing
-                    ? 'Listing Leads by Area'
-                    : 'Requirement Leads by Area',
-                subtitle:
-                    'All ${isListing ? "Listing" : "Requirement"} leads ranked by locality ($totalLeads total)',
-                items: _leadDemandItems,
-                barColor: accentColor,
-                tooltipSuffix:
-                    isListing ? 'listing leads' : 'requirement leads',
-                isDark: isDark,
-                onItemTap: (item) => _openLeadsDrilldown(
-                  areaId: item.areaId,
-                  areaName: item.area,
+    Widget stripContent;
+    if (_isLeadDemandLoading) {
+      stripContent = _buildSkeletonList();
+    } else if (_leadDemandError != null) {
+      stripContent = _buildErrorState(
+        error: _leadDemandError!,
+        onRetry: _fetchLeadDemand,
+        isDark: isDark,
+      );
+    } else if (_leadDemandItems.isEmpty) {
+      stripContent = _buildEmptyState(
+        message: 'No ${isListing ? "listing" : "requirement"} leads found',
+        isDark: isDark,
+      );
+    } else if (isMobile) {
+      stripContent = _buildHorizontalBars(
+        items: topItems,
+        barColor: accentColor,
+        tooltipSuffix: isListing ? 'listing leads' : 'requirement leads',
+        isDark: isDark,
+        onItemTap: (item) => _openLeadsDrilldown(
+          areaId: item.areaId,
+          areaName: item.area,
+          leadType: isListing ? 'Listing' : 'Requirement',
+        ),
+      );
+    } else {
+      stripContent = Row(
+        children: [
+          for (int i = 0; i < topItems.length; i++) ...[
+            Expanded(
+              child: InkWell(
+                onTap: () => _openLeadsDrilldown(
+                  areaId: topItems[i].areaId,
+                  areaName: topItems[i].area,
                   leadType: isListing ? 'Listing' : 'Requirement',
                 ),
-              ),
-              style: TextButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                visualDensity: VisualDensity.compact,
-                foregroundColor: accentColor,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'View All (${_leadDemandItems.length})',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              topItems[i].area,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFFF8FAFC)
+                                    : const Color(0xFF0F172A),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${topItems[i].count} ${topItems[i].count == 1 ? 'lead' : 'leads'} (${totalLeads > 0 ? ((topItems[i].count / totalLeads) * 100).round() : 0}%)',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: accentColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        captions[i % captions.length],
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 7),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: SizedBox(
+                          height: 5,
+                          child: LinearProgressIndicator(
+                            value: (topItems[i].count / maxCount).clamp(0.06, 1.0),
+                            backgroundColor: isDark
+                                ? const Color(0xFF0F172A)
+                                : const Color(0xFFE2E8F0),
+                            valueColor: AlwaysStoppedAnimation<Color>(accentColor),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 3),
-                  const Icon(Icons.arrow_forward_rounded, size: 13),
-                ],
+                ),
               ),
             ),
-          )
-        : const SizedBox(height: 4);
-
-    final contentBody = (_isLeadDemandLoading)
-        ? _buildSkeletonList()
-        : (_leadDemandError != null)
-            ? _buildErrorState(
-                error: _leadDemandError!,
-                onRetry: _fetchLeadDemand,
-                isDark: isDark,
-              )
-            : (_leadDemandItems.isEmpty)
-                ? _buildEmptyState(
-                    message:
-                        'No ${isListing ? "listing" : "requirement"} leads found',
-                    isDark: isDark,
-                  )
-                : _buildHorizontalBars(
-                    items: _leadDemandItems.take(6).toList(),
-                    barColor: accentColor,
-                    tooltipSuffix:
-                        isListing ? 'listing leads' : 'requirement leads',
-                    isDark: isDark,
-                    onItemTap: (item) => _openLeadsDrilldown(
-                      areaId: item.areaId,
-                      areaName: item.area,
-                      leadType: isListing ? 'Listing' : 'Requirement',
-                    ),
-                  );
+            if (i < topItems.length - 1) const SizedBox(width: 8),
+          ],
+        ],
+      );
+    }
 
     if (!isMobile) {
       return Container(
-        padding: const EdgeInsets.all(CRMSpacing.md),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: _cardBoxDecoration(isDark),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            header,
+            Row(
+              children: [
+                Expanded(child: titleContent),
+                viewAllInline,
+                const SizedBox(width: 8),
+                toggleWidget,
+              ],
+            ),
             const SizedBox(height: 12),
-            viewAllButton,
-            contentBody,
+            stripContent,
           ],
         ),
       );
@@ -3187,17 +3270,33 @@ class _InventoryDemandAnalyticsSectionState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          header,
+          InkWell(
+            onTap: () =>
+                setState(() => _isLeadDemandExpanded = !_isLeadDemandExpanded),
+            borderRadius: BorderRadius.circular(10),
+            child: Row(
+              children: [
+                Expanded(child: titleContent),
+                const SizedBox(width: 8),
+                _buildCollapsibleChevron(_isLeadDemandExpanded, isDark),
+              ],
+            ),
+          ),
           AnimatedCrossFade(
             firstChild: const SizedBox.shrink(),
             secondChild: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const SizedBox(height: 12),
-                toggleWidget,
-                const SizedBox(height: 8),
-                viewAllButton,
-                contentBody,
+                Row(
+                  children: [
+                    toggleWidget,
+                    const Spacer(),
+                    viewAllInline,
+                  ],
+                ),
+                const SizedBox(height: 10),
+                stripContent,
               ],
             ),
             crossFadeState: _isLeadDemandExpanded

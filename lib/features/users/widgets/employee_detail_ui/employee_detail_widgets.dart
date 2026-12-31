@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../../core/design_system/widgets/crm_network_image.dart';
 import '../../models/user_model.dart';
+import '../employees_ui/employees_widgets.dart';
 import 'employee_detail_tokens.dart';
 
 // -----------------------------------------------------------------------------
@@ -64,13 +66,14 @@ class EvAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = EvTokens.tone(tone);
+    final dark = EmTokens.isDark(context);
+    final fg = EvTokens.tone(tone, dark: dark);
     final hasPhoto = photoUrl != null && photoUrl!.isNotEmpty;
     final initials = Container(
       width: size,
       height: size,
       alignment: Alignment.center,
-      color: EvTokens.toneBg(tone, alpha: 0.14),
+      color: EvTokens.toneBg(tone, alpha: 0.14, dark: dark),
       child: Text(
         evInitials(name),
         style: EvTokens.text(size: fontSize, weight: FontWeight.w700, color: fg),
@@ -105,10 +108,11 @@ class EvBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = EmTokens.isDark(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
-        color: EvTokens.toneBg(tone),
+        color: EvTokens.toneBg(tone, dark: dark),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -116,7 +120,7 @@ class EvBadge extends StatelessWidget {
         style: EvTokens.text(
           size: 10.5,
           weight: FontWeight.w700,
-          color: EvTokens.tone(tone),
+          color: EvTokens.tone(tone, dark: dark),
         ),
       ),
     );
@@ -144,6 +148,8 @@ class EvButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = EmTokens.isDark(context);
+    final dangerFg = dark ? EmTokens.redTextDark : EmTokens.redText;
     return Opacity(
       opacity: onTap == null ? 0.5 : 1,
       child: _EvHover(
@@ -158,25 +164,37 @@ class EvButton extends StatelessWidget {
             fg = Colors.white;
           } else if (danger) {
             bg = hovered
-                ? EmTokens.redText.withValues(alpha: 0.08)
+                ? dangerFg.withValues(alpha: 0.08)
                 : EmTokens.panelBg(context);
             border = hovered
-                ? EmTokens.redText.withValues(alpha: 0.5)
+                ? dangerFg.withValues(alpha: 0.5)
                 : EmTokens.line(context);
-            fg = EmTokens.redText;
+            fg = dangerFg;
           } else {
             bg = hovered ? EmTokens.soft(context) : EmTokens.panelBg(context);
-            border = EmTokens.line(context);
-            fg = EmTokens.ink2(context);
+            border = hovered
+                ? (dark ? const Color(0xFF475569) : const Color(0xFFD1D5DB))
+                : EmTokens.line(context);
+            fg = hovered ? EmTokens.ink(context) : EmTokens.ink2(context);
           }
           return AnimatedContainer(
             duration: EvTokens.hover,
-            height: small ? 30 : 34,
+            curve: Curves.easeOutCubic,
+            height: small ? 30 : 38,
             padding: EdgeInsets.symmetric(horizontal: small ? 11 : 14),
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(small ? 8 : 9),
               border: Border.all(color: border),
+              boxShadow: primary && hovered
+                  ? [
+                      BoxShadow(
+                        color: EmTokens.green.withValues(alpha: 0.22),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : const [],
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -213,28 +231,41 @@ class EvToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onChanged != null;
+    final dark = EmTokens.isDark(context);
+    final offColor =
+        dark ? AppShellTokens.darkToggleOff : const Color(0xFFD1D5DB);
+    final onColor = EmTokens.greenBright;
     return Opacity(
       opacity: enabled ? 1 : 0.5,
       child: _EvHover(
         onTap: enabled ? () => onChanged!(!value) : null,
         builder: (context, hovered) => AnimatedContainer(
-          duration: EvTokens.hover,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
           width: 38,
           height: 22,
           padding: const EdgeInsets.all(2),
           decoration: BoxDecoration(
-            color: value ? EmTokens.green : const Color(0xFFD1D5DB),
+            color: value ? onColor : offColor,
             borderRadius: BorderRadius.circular(999),
           ),
           child: AnimatedAlign(
-            duration: EvTokens.hover,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
             alignment: value ? Alignment.centerRight : Alignment.centerLeft,
             child: Container(
               width: 18,
               height: 18,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: Colors.white,
                 shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.2),
+                    blurRadius: 2,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
               ),
             ),
           ),
@@ -391,7 +422,7 @@ class EvHead extends StatelessWidget {
           );
         }
         return Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(child: titleBlock),
             const SizedBox(width: 16),
@@ -480,6 +511,7 @@ class _EvInfoCell extends StatelessWidget {
 class EvProfileCard extends StatelessWidget {
   final UserModel user;
   final String joinedLabel;
+  final String? lastLoginLabel;
   final String reportingLabel;
   final ValueChanged<bool>? onToggleLogin;
   final VoidCallback? onEmail;
@@ -492,6 +524,7 @@ class EvProfileCard extends StatelessWidget {
     super.key,
     required this.user,
     required this.joinedLabel,
+    this.lastLoginLabel,
     required this.reportingLabel,
     this.onToggleLogin,
     this.onEmail,
@@ -505,6 +538,9 @@ class EvProfileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final mobile = (user.mobile ?? '').trim();
     final tone = EvTokens.roleTone(user.roleName);
+    final metaLine = (lastLoginLabel ?? '').trim().isNotEmpty
+        ? 'Joined $joinedLabel  ·  Last login $lastLoginLabel'
+        : 'Joined $joinedLabel';
 
     final identity = Row(
       children: [
@@ -540,7 +576,7 @@ class EvProfileCard extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                'Joined $joinedLabel',
+                metaLine,
                 style: EvTokens.text(
                   size: 12.5,
                   color: EmTokens.muted(context),
@@ -693,45 +729,59 @@ class EvBizSeg extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final o in options)
-          _EvHover(
-            onTap: () => onChanged(o),
-            builder: (context, hovered) {
-              final on = o == selected;
-              return AnimatedContainer(
-                duration: EvTokens.hover,
-                height: 32,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: on
-                      ? EmTokens.green.withValues(alpha: 0.1)
-                      : (hovered
-                          ? EmTokens.soft(context)
-                          : EmTokens.panelBg(context)),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
+    final dark = EmTokens.isDark(context);
+    final activeBg =
+        dark ? AppShellTokens.emeraldBgDark : AppShellTokens.emeraldBg;
+    final activeBorder =
+        dark ? const Color(0xFF065F46) : const Color(0xFFA7F3D0);
+    final activeText =
+        dark ? AppShellTokens.emeraldLightText : EmTokens.green;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final o in options)
+            _EvHover(
+              onTap: () => onChanged(o),
+              builder: (context, hovered) {
+                final on = o == selected;
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
                     color: on
-                        ? EmTokens.green.withValues(alpha: 0.45)
-                        : EmTokens.line(context),
+                        ? activeBg
+                        : (hovered
+                            ? EmTokens.soft(context)
+                            : EmTokens.panelBg(context)),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: on ? activeBorder : EmTokens.line(context),
+                    ),
                   ),
-                ),
-                child: Text(
-                  labels[o] ?? o,
-                  style: EvTokens.text(
-                    size: 12.5,
-                    weight: FontWeight.w600,
-                    color: on ? EmTokens.green : EmTokens.ink2(context),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Text(
+                        labels[o] ?? o,
+                        style: EvTokens.text(
+                          size: 12.5,
+                          weight: FontWeight.w600,
+                          color: on ? activeText : EmTokens.ink2(context),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              );
-            },
-          ),
-      ],
+                );
+              },
+            ),
+        ],
+      ),
     );
   }
 }
@@ -781,6 +831,8 @@ class _EvKpiCard extends StatelessWidget {
         final hint = showAlt ? (item.hoverHint ?? item.hint) : item.hint;
         return AnimatedContainer(
           duration: EvTokens.hover,
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(0, hovered ? -1 : 0, 0),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             color: EmTokens.panelBg(context),
@@ -820,17 +872,21 @@ class _EvKpiCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      value,
-                      maxLines: 1,
-                      style: EvTokens.text(
-                        size: 24,
-                        weight: FontWeight.w700,
-                        color: EmTokens.ink(context),
-                        height: 1.2,
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 140),
+                    child: FittedBox(
+                      key: ValueKey(value),
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        value,
+                        maxLines: 1,
+                        style: EvTokens.text(
+                          size: 24,
+                          weight: FontWeight.w700,
+                          color: EmTokens.ink(context),
+                          height: 1.2,
+                        ),
                       ),
                     ),
                   ),
@@ -879,17 +935,35 @@ class EvKpiGrid extends StatelessWidget {
       builder: (context, c) {
         const gap = 10.0;
         final cols = c.maxWidth >= 1080 ? 7 : (c.maxWidth >= 640 ? 4 : 2);
-        final w = (c.maxWidth - gap * (cols - 1)) / cols;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (final item in items)
-              SizedBox(
-                width: w,
-                child: _EvKpiCard(item: item),
+        final rows = <Widget>[];
+        for (int start = 0; start < items.length; start += cols) {
+          final end = (start + cols).clamp(0, items.length);
+          final chunk = items.sublist(start, end);
+          final padCount = cols - chunk.length;
+          rows.add(
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (int i = 0; i < chunk.length; i++) ...[
+                    if (i > 0) const SizedBox(width: gap),
+                    Expanded(child: _EvKpiCard(item: chunk[i])),
+                  ],
+                  for (int k = 0; k < padCount; k++) ...[
+                    const SizedBox(width: gap),
+                    const Expanded(child: SizedBox.shrink()),
+                  ],
+                ],
               ),
-          ],
+            ),
+          );
+          if (end < items.length) {
+            rows.add(const SizedBox(height: gap));
+          }
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: rows,
         );
       },
     );
@@ -924,16 +998,19 @@ class _EvSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = EmTokens.isDark(context);
+    final toneColor = EvTokens.tone(data.tone, dark: dark);
     return _EvHover(
       onTap: data.onTap,
       builder: (context, hovered) => AnimatedContainer(
         duration: EvTokens.hover,
+        curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
         decoration: BoxDecoration(
           color: EmTokens.panelBg(context),
           borderRadius: BorderRadius.circular(EvTokens.radiusCard),
           border: Border.all(
-            color: hovered ? EvTokens.tone(data.tone) : EmTokens.line(context),
+            color: hovered ? toneColor : EmTokens.line(context),
           ),
         ),
         child: Row(
@@ -942,10 +1019,10 @@ class _EvSummary extends StatelessWidget {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: EvTokens.toneBg(data.tone),
+                color: EvTokens.toneBg(data.tone, dark: dark),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(data.icon, size: 19, color: EvTokens.tone(data.tone)),
+              child: Icon(data.icon, size: 19, color: toneColor),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -1010,13 +1087,15 @@ class EvSummaryPair extends StatelessWidget {
             ],
           );
         }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: _EvSummary(data: left)),
-            const SizedBox(width: 16),
-            Expanded(child: _EvSummary(data: right)),
-          ],
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _EvSummary(data: left)),
+              const SizedBox(width: 16),
+              Expanded(child: _EvSummary(data: right)),
+            ],
+          ),
         );
       },
     );
@@ -1123,6 +1202,13 @@ class EvFilterChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = EmTokens.isDark(context);
+    final activeBg =
+        dark ? AppShellTokens.emeraldBgDark : AppShellTokens.emeraldBg;
+    final activeBorder =
+        dark ? const Color(0xFF065F46) : const Color(0xFFA7F3D0);
+    final activeText =
+        dark ? AppShellTokens.emeraldLightText : EmTokens.green;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -1139,20 +1225,19 @@ class EvFilterChips extends StatelessWidget {
               builder: (context, hovered) {
                 final on = item.selected;
                 return AnimatedContainer(
-                  duration: EvTokens.hover,
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
                   height: 28,
                   padding: const EdgeInsets.symmetric(horizontal: 11),
                   decoration: BoxDecoration(
                     color: on
-                        ? EmTokens.green.withValues(alpha: 0.1)
+                        ? activeBg
                         : (hovered
                             ? EmTokens.soft(context)
                             : EmTokens.panelBg(context)),
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
-                      color: on
-                          ? EmTokens.green.withValues(alpha: 0.45)
-                          : EmTokens.line(context),
+                      color: on ? activeBorder : EmTokens.line(context),
                     ),
                   ),
                   child: Row(
@@ -1163,7 +1248,7 @@ class EvFilterChips extends StatelessWidget {
                         style: EvTokens.text(
                           size: 12,
                           weight: FontWeight.w600,
-                          color: on ? EmTokens.green : EmTokens.ink2(context),
+                          color: on ? activeText : EmTokens.ink2(context),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -1171,7 +1256,8 @@ class EvFilterChips extends StatelessWidget {
                         '${item.count}',
                         style: EvTokens.text(
                           size: 10.5,
-                          color: on ? EmTokens.green : EmTokens.muted(context),
+                          weight: FontWeight.w600,
+                          color: on ? activeText : EmTokens.muted(context),
                         ),
                       ),
                     ],
@@ -1434,83 +1520,164 @@ class EvPager extends StatelessWidget {
     final totalPages = total == 0 ? 1 : (total / pageSize).ceil();
     final start = total == 0 ? 0 : (page - 1) * pageSize + 1;
     final end = (page * pageSize).clamp(0, total);
-    final muted = EvTokens.text(size: 11.5, color: EmTokens.muted(context));
+    final muted = EvTokens.text(size: 12.5, color: EmTokens.muted(context));
+    final boldInk = EvTokens.text(
+      size: 12.5,
+      weight: FontWeight.w600,
+      color: EmTokens.ink(context),
+    );
+    final dark = EmTokens.isDark(context);
+    final availableSizes = <int>{10, 25, 50, pageSize}.toList()..sort();
 
-    Widget arrow(IconData icon, VoidCallback? onTap) => _EvHover(
-          onTap: onTap,
-          builder: (context, hovered) => Opacity(
-            opacity: onTap == null ? 0.35 : 1,
-            child: AnimatedContainer(
-              duration: EvTokens.hover,
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: hovered && onTap != null
-                    ? EmTokens.soft(context)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
+    List<int> pageNumbers() {
+      if (totalPages <= 7) {
+        return [for (int i = 1; i <= totalPages; i++) i];
+      }
+      final list = <int>[1];
+      if (page > 3) list.add(0);
+      for (int j = (page - 1).clamp(2, totalPages - 1);
+          j <= (page + 1).clamp(2, totalPages - 1);
+          j++) {
+        list.add(j);
+      }
+      if (page < totalPages - 2) list.add(0);
+      list.add(totalPages);
+      return list;
+    }
+
+    Widget navBtn({
+      required Widget child,
+      required VoidCallback? onTap,
+      bool active = false,
+    }) {
+      return _EvHover(
+        onTap: onTap,
+        builder: (context, hovered) => Opacity(
+          opacity: onTap == null && !active ? 0.4 : 1,
+          child: AnimatedContainer(
+            duration: EvTokens.hover,
+            curve: Curves.easeOutCubic,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: active
+                  ? EmTokens.ink(context)
+                  : (hovered && onTap != null
+                      ? EmTokens.soft(context)
+                      : EmTokens.panelBg(context)),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: active ? EmTokens.ink(context) : EmTokens.line(context),
               ),
-              child: Icon(icon, size: 18, color: EmTokens.ink2(context)),
+            ),
+            child: DefaultTextStyle(
+              style: EvTokens.text(
+                size: 12.5,
+                weight: FontWeight.w600,
+                color: active
+                    ? (dark ? const Color(0xFF111827) : Colors.white)
+                    : EmTokens.ink2(context),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [child],
+              ),
             ),
           ),
-        );
+        ),
+      );
+    }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        runSpacing: 6,
-        spacing: 12,
-        children: [
-          Text('Showing $start–$end of $total', style: muted),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+    final leftGroup = Wrap(
+      spacing: 16,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        RichText(
+          text: TextSpan(
+            style: muted,
             children: [
-              Text('Rows ', style: muted),
-              DropdownButtonHideUnderline(
-                child: DropdownButton<int>(
-                  value: pageSize,
-                  isDense: true,
-                  dropdownColor: EmTokens.panelBg(context),
-                  icon: const Icon(Icons.arrow_drop_down_rounded, size: 18),
-                  style: EvTokens.text(
-                    size: 11.5,
-                    weight: FontWeight.w600,
-                    color: EmTokens.ink(context),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 10, child: Text('10')),
-                    DropdownMenuItem(value: 15, child: Text('15')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) onPageSizeChanged(v);
-                  },
-                ),
-              ),
-              const SizedBox(width: 6),
-              arrow(
-                Icons.chevron_left_rounded,
-                page > 1 ? () => onPageChanged(page - 1) : null,
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  '$page / $totalPages',
-                  style: EvTokens.text(
-                    size: 11.5,
-                    weight: FontWeight.w600,
-                    color: EmTokens.ink(context),
-                  ),
-                ),
-              ),
-              arrow(
-                Icons.chevron_right_rounded,
-                page < totalPages ? () => onPageChanged(page + 1) : null,
-              ),
+              const TextSpan(text: 'Showing '),
+              TextSpan(text: '$start–$end', style: boldInk),
+              const TextSpan(text: ' of '),
+              TextSpan(text: '$total', style: boldInk),
             ],
           ),
-        ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Rows per page ', style: muted),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: 72,
+              child: EmSelectDropdown<int>(
+                key: ValueKey('ev-pg-size-$pageSize'),
+                value: pageSize,
+                options: availableSizes
+                    .map((n) => EmSelectOption<int>(value: n, label: '$n'))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) onPageSizeChanged(v);
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final navGroup = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        navBtn(
+          onTap: page > 1 ? () => onPageChanged(page - 1) : null,
+          child: const Text('‹ Prev'),
+        ),
+        for (final p in pageNumbers())
+          if (p == 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text('…', style: muted),
+            )
+          else
+            navBtn(
+              active: p == page,
+              onTap: () => onPageChanged(p),
+              child: Text('$p'),
+            ),
+        navBtn(
+          onTap: page < totalPages ? () => onPageChanged(page + 1) : null,
+          child: const Text('Next ›'),
+        ),
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          if (c.maxWidth < 540) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                leftGroup,
+                const SizedBox(height: 10),
+                Align(alignment: Alignment.centerRight, child: navGroup),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: leftGroup),
+              const SizedBox(width: 12),
+              navGroup,
+            ],
+          );
+        },
       ),
     );
   }

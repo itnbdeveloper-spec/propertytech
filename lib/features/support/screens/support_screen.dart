@@ -445,20 +445,22 @@ class _SupportScreenState extends State<SupportScreen> {
             _loadData();
           },
         ),
-        const SizedBox(height: 16),
-        Builder(
-          builder: (context) {
-            final contacts = SupportContactsManager().contacts;
-            return SuContactWays(
-              whatsappSubtitle: contacts.whatsappSubtitle,
-              phoneSubtitle: contacts.phoneDisplay,
-              emailSubtitle: contacts.email,
-              onWhatsApp: () => _launchExternal(contacts.whatsappUri),
-              onCall: () => _launchExternal(contacts.phoneUri),
-              onEmail: () => _launchExternal(contacts.emailUri),
-            );
-          },
-        ),
+        if (RoleGuard.isAdmin(RoleGuard.currentUser?.role)) ...[
+          const SizedBox(height: 16),
+          Builder(
+            builder: (context) {
+              final contacts = SupportContactsManager().contacts;
+              return SuContactWays(
+                whatsappSubtitle: contacts.whatsappSubtitle,
+                phoneSubtitle: contacts.phoneDisplay,
+                emailSubtitle: contacts.email,
+                onWhatsApp: () => _launchExternal(contacts.whatsappUri),
+                onCall: () => _launchExternal(contacts.phoneUri),
+                onEmail: () => _launchExternal(contacts.emailUri),
+              );
+            },
+          ),
+        ],
         const SizedBox(height: 16),
         if (wide)
           Row(
@@ -731,38 +733,24 @@ class _SupportScreenState extends State<SupportScreen> {
     required String Function(T) labelOf,
     required ValueChanged<T?> onChanged,
   }) {
-    final safeValue = value != null && items.contains(value) ? value : (items.isNotEmpty ? items.first : null);
+    final safeValue =
+        value != null && items.contains(value) ? value : (items.isNotEmpty ? items.first : null);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: CRMTypography.captionBold.copyWith(color: SuTokens.ink2(context))),
         const SizedBox(height: 6),
-        Container(
-          width: double.infinity,
+        SuDropdown<T>(
+          value: safeValue,
+          height: 40,
+          borderRadius: 9,
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: SuTokens.panel(context),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: SuTokens.line(context)),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<T>(
-              value: safeValue,
-              isExpanded: true,
-              isDense: true,
-              borderRadius: BorderRadius.circular(10),
-              hint: Text('Select', style: CRMTypography.caption.copyWith(color: SuTokens.muted(context))),
-              items: items
-                  .map(
-                    (item) => DropdownMenuItem<T>(
-                      value: item,
-                      child: Text(labelOf(item), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                  )
-                  .toList(),
-              onChanged: items.isEmpty ? null : onChanged,
-            ),
-          ),
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          options: items
+              .map((item) => SuDropdownOption<T>(value: item, label: labelOf(item)))
+              .toList(),
+          onChanged: items.isEmpty ? null : (v) => onChanged(v),
         ),
       ],
     );
@@ -823,33 +811,29 @@ class _SupportScreenState extends State<SupportScreen> {
                     _searchDebounce = Timer(const Duration(milliseconds: 250), _loadData);
                   },
                 );
-                final status = Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: SuTokens.line(context)),
-                    color: SuTokens.panel(context),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _statusFilter,
-                      isDense: true,
-                      items: const [
-                        DropdownMenuItem(value: 'All', child: Text('Status: All')),
-                        DropdownMenuItem(value: 'Open', child: Text('Open')),
-                        DropdownMenuItem(value: 'In Progress', child: Text('In progress')),
-                        DropdownMenuItem(value: 'Complete', child: Text('Complete')),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _statusFilter = v;
-                          _kpiFilter = v == 'All' ? 'all' : v;
-                        });
-                        _loadData();
-                      },
-                    ),
-                  ),
+                final status = SuDropdown<String>(
+                  value: _statusFilter,
+                  height: 36,
+                  borderRadius: 10,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  solo: true,
+                  expandTrigger: false,
+                  minMenuWidth: 160,
+                  options: const [
+                    SuDropdownOption(value: 'All', label: 'Status: All'),
+                    SuDropdownOption(value: 'Open', label: 'Open'),
+                    SuDropdownOption(value: 'In Progress', label: 'In progress'),
+                    SuDropdownOption(value: 'Complete', label: 'Complete'),
+                  ],
+                  onChanged: (v) {
+                    setState(() {
+                      _statusFilter = v;
+                      _kpiFilter = v == 'All' ? 'all' : v;
+                    });
+                    _loadData();
+                  },
                 );
 
                 if (stack) {

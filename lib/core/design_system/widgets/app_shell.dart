@@ -1,6 +1,7 @@
 import '../../../core/services/notification_center.dart';
 import '../../../core/services/app_notifier_service.dart';
 import '../../../core/services/platform_notifier/platform_notifier.dart';
+import '../../../features/notifications/widgets/notifications_scope.dart';
 import '../../../features/dashboard/repository/dashboard_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -13,6 +14,7 @@ import '../../security/crm_control_guard.dart';
 import '../../../../features/auth/bloc/auth_bloc.dart';
 import '../../theme/theme_manager.dart';
 import '../tokens/app_colors.dart';
+import '../tokens/app_shell_tokens.dart';
 import '../tokens/app_spacing.dart';
 import '../tokens/app_typography.dart';
 import '../tokens/app_motion.dart';
@@ -59,10 +61,12 @@ class CRMAppShell extends StatefulWidget {
 class _CRMAppShellState extends State<CRMAppShell>
     with WidgetsBindingObserver {
   bool _isSidebarExpanded = true;
-  double _sidebarWidth = 245.0;
+  bool _isSidebarHidden = false;
+  double _sidebarWidth = AppShellTokens.sidebarExpandedWidth;
   bool _isDraggingSidebar = false;
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  final Object _searchTapGroupId = Object();
   bool _isMobileSearchActive = false;
   String? _mobileSearchLocation;
   bool _notificationsPanelOpen = false;
@@ -1367,29 +1371,34 @@ class _CRMAppShellState extends State<CRMAppShell>
 
         return Stack(
           children: [
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: _closeSearch,
-              ),
-            ),
             if (isMobile)
               Positioned(
                 left: 16,
                 right: 16,
                 top: 70 + topPadding + 8,
-                child: cardContent,
+                child: TapRegion(
+                  groupId: _searchTapGroupId,
+                  onTapOutside: (_) => _closeSearch(),
+                  child: cardContent,
+                ),
               )
             else
               Positioned(
-                width: CRMBreakpoints.adaptiveWidth(context, 520),
+                width: CRMBreakpoints.adaptiveWidth(
+                  context,
+                  _searchLayerLink.leaderSize?.width ?? 760,
+                ),
                 child: CompositedTransformFollower(
                   link: _searchLayerLink,
                   showWhenUnlinked: false,
                   targetAnchor: Alignment.bottomLeft,
                   followerAnchor: Alignment.topLeft,
                   offset: const Offset(0, 8),
-                  child: cardContent,
+                  child: TapRegion(
+                    groupId: _searchTapGroupId,
+                    onTapOutside: (_) => _closeSearch(),
+                    child: cardContent,
+                  ),
                 ),
               ),
           ],
@@ -1450,10 +1459,22 @@ class _CRMAppShellState extends State<CRMAppShell>
       }
     }
 
-    final Widget contentChild = PageUnderDevelopmentGate(
-      location: location,
-      userRole: currentUserRole,
-      child: widget.child,
+    final Widget contentChild = NotificationsScope(
+      notifications: _notifications,
+      unreadCount: _unreadNotificationsCount,
+      isLoading: _isLoadingNotifications,
+      hasMore: _notificationsPage < _totalNotificationPages,
+      onRefresh: () => _fetchNotifications(),
+      onLoadMore: () => _fetchNotifications(loadMore: true),
+      onMarkRead: _markNotificationRead,
+      onMarkAllRead: _markAllNotificationsRead,
+      onDelete: _deleteNotification,
+      onTapNotification: (n) => AppNotifierService.handleNotificationTap(n),
+      child: PageUnderDevelopmentGate(
+        location: location,
+        userRole: currentUserRole,
+        child: widget.child,
+      ),
     );
 
     if (isMobile) {
@@ -1491,46 +1512,58 @@ class _CRMAppShellState extends State<CRMAppShell>
                   child: Row(
                   children: [
                     if (showSidebar) ...[
-                      SizedBox(
-                        width: _sidebarWidth,
-                        child: ModernSidebar(
-                          currentPath: location,
-                          userName: currentUserName,
-                          userEmail: currentUserEmail,
-                          userRole: currentUserRole,
-                          isCollapsed: _sidebarWidth < 150.0,
-                          customWidth: _sidebarWidth,
+                      AnimatedContainer(
+                        duration: _isDraggingSidebar
+                            ? Duration.zero
+                            : const Duration(milliseconds: 250),
+                        curve: Curves.ease,
+                        width: _isSidebarHidden ? 0.0 : _sidebarWidth,
+                        clipBehavior: Clip.hardEdge,
+                        decoration: const BoxDecoration(),
+                        child: OverflowBox(
+                          alignment: Alignment.topLeft,
+                          minWidth: _sidebarWidth,
+                          maxWidth: _sidebarWidth,
+                          child: ModernSidebar(
+                            currentPath: location,
+                            userName: currentUserName,
+                            userEmail: currentUserEmail,
+                            userRole: currentUserRole,
+                            isCollapsed: false,
+                            customWidth: _sidebarWidth,
+                          ),
                         ),
                       ),
-                      MouseRegion(
-                        cursor: SystemMouseCursors.resizeColumn,
-                        child: GestureDetector(
-                          onDoubleTap: () {
-                            setState(() {
-                              if (_sidebarWidth > 150.0) {
-                                _sidebarWidth = 70.0;
-                                _isSidebarExpanded = false;
-                              } else {
-                                _sidebarWidth = 245.0;
-                                _isSidebarExpanded = true;
-                              }
-                            });
-                          },
-                          onPanStart: (_) {
-                            setState(() => _isDraggingSidebar = true);
-                          },
-                          onPanUpdate: (details) {
-                            setState(() {
-                              _sidebarWidth = (_sidebarWidth + details.delta.dx).clamp(70.0, 360.0);
-                              _isSidebarExpanded = _sidebarWidth > 150.0;
-                            });
-                          },
-                          onPanEnd: (_) {
-                            setState(() => _isDraggingSidebar = false);
-                          },
-                          child: SidebarResizerDivider(isDragging: _isDraggingSidebar),
+                      if (!_isSidebarHidden)
+                        MouseRegion(
+                          cursor: SystemMouseCursors.resizeColumn,
+                          child: GestureDetector(
+                            onDoubleTap: () {
+                              setState(() {
+                                _sidebarWidth =
+                                    AppShellTokens.sidebarExpandedWidth;
+                              });
+                            },
+                            onPanStart: (_) {
+                              setState(() => _isDraggingSidebar = true);
+                            },
+                            onPanUpdate: (details) {
+                              setState(() {
+                                _sidebarWidth = (_sidebarWidth + details.delta.dx)
+                                    .clamp(
+                                  AppShellTokens.sidebarMinWidth,
+                                  AppShellTokens.sidebarMaxWidth,
+                                );
+                              });
+                            },
+                            onPanEnd: (_) {
+                              setState(() => _isDraggingSidebar = false);
+                            },
+                            child: SidebarResizerDivider(
+                              isDragging: _isDraggingSidebar,
+                            ),
+                          ),
                         ),
-                      ),
                     ],
                     Expanded(
                       child: Column(
@@ -1539,18 +1572,18 @@ class _CRMAppShellState extends State<CRMAppShell>
                             builder: (scaffoldContext) => ModernTopBar(
                               onToggleSidebar: () {
                                 setState(() {
-                                  if (_sidebarWidth > 150.0) {
-                                    _sidebarWidth = 70.0;
-                                    _isSidebarExpanded = false;
-                                  } else {
-                                    _sidebarWidth = 245.0;
-                                    _isSidebarExpanded = true;
-                                  }
+                                  _isSidebarHidden = !_isSidebarHidden;
+                                  _isSidebarExpanded = !_isSidebarHidden;
                                 });
                               },
                               onLogout: _handleLogout,
                               userName: currentUserName,
                               userRole: currentUserRole,
+                              userEmail: currentUserEmail,
+                              isSidebarCollapsed: _isSidebarHidden,
+                              isMessagesActive: location.startsWith('/messages'),
+                              currentRoute: location,
+                              searchTapGroupId: _searchTapGroupId,
                               searchController: _searchController,
                               searchFocusNode: _searchFocusNode,
                               searchLayerLink: _searchLayerLink,
@@ -1560,6 +1593,21 @@ class _CRMAppShellState extends State<CRMAppShell>
                               onSearchSubmitted: _submitSearch,
                               unreadNotifications: _unreadNotificationsCount,
                               unreadMessages: _unreadTeamMessagesCount,
+                              notifications: _notifications,
+                              isLoadingNotifications: _isLoadingNotifications,
+                              hasMoreNotifications:
+                                  _notificationsPage < _totalNotificationPages,
+                              onNotificationsOpened: () => _fetchNotifications(),
+                              onLoadMoreNotifications: () =>
+                                  _fetchNotifications(loadMore: true),
+                              onViewAllNotifications: () =>
+                                  context.go('/notifications'),
+                              onMarkNotificationRead: _markNotificationRead,
+                              onMarkAllNotificationsRead:
+                                  _markAllNotificationsRead,
+                              onDeleteNotification: _deleteNotification,
+                              onNotificationTap: (n) =>
+                                  AppNotifierService.handleNotificationTap(n),
                               onNotificationsTap: () {
                                 setState(() {
                                   _notificationsPanelOpen = true;
@@ -2604,6 +2652,31 @@ class _CRMAppShellState extends State<CRMAppShell>
                                       ),
                                   ],
                                 ),
+                        ),
+                        Divider(height: 1, color: CRMColors.borderOf(context)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: InkWell(
+                            onTap: () {
+                              setState(() => _notificationsPanelOpen = false);
+                              context.go('/notifications');
+                            },
+                            borderRadius: BorderRadius.circular(8),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Text(
+                                'View all notifications',
+                                textAlign: TextAlign.center,
+                                style: CRMTypography.captionBold.copyWith(
+                                  fontSize: 13,
+                                  color: CRMColors.primaryOf(context),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -3921,8 +3994,6 @@ class _SidebarResizerDividerState extends State<SidebarResizerDivider> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = ThemeManager().isDarkMode;
-    final primaryColor = ThemeManager().primaryColor;
     final isActive = widget.isDragging || _isHovered;
 
     return MouseRegion(
@@ -3930,34 +4001,16 @@ class _SidebarResizerDividerState extends State<SidebarResizerDivider> {
       onExit: (_) => setState(() => _isHovered = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        width: isActive ? 6.0 : 4.0,
+        width: isActive ? 5.0 : 3.0,
         height: double.infinity,
-        decoration: BoxDecoration(
-          color: isActive
-              ? primaryColor
-              : (isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2)),
-          boxShadow: isActive
-              ? [
-                  BoxShadow(
-                    color: primaryColor.withValues(alpha: 0.35),
-                    blurRadius: 4,
-                    spreadRadius: 1,
-                  )
-                ]
-              : null,
-        ),
-        child: Center(
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 150),
-            opacity: isActive ? 1.0 : 0.0,
-            child: Container(
-              width: 2,
-              height: 24,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(1),
-              ),
-            ),
+        color: Colors.transparent,
+        alignment: Alignment.center,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: isActive ? 2.0 : 0.0,
+          height: double.infinity,
+          decoration: BoxDecoration(
+            color: isActive ? AppShellTokens.emerald2 : Colors.transparent,
           ),
         ),
       ),

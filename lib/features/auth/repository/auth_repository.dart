@@ -139,6 +139,32 @@ class AuthRepository {
     await SessionCleanup.clearLocalSession(clearToken: true);
   }
 
+  /// Revoke every other active session for the current user while keeping
+  /// this device/session signed in. Saves upgraded tokens if returned.
+  Future<Map<String, dynamic>> logoutOthers() async {
+    final storedRefresh = await _secureStorage.getRefreshToken();
+    final responseData = await _authService.logoutOthers(
+      refreshToken: kIsWeb ? null : storedRefresh,
+    );
+    final payload = responseData['data'] is Map<String, dynamic>
+        ? responseData['data'] as Map<String, dynamic>
+        : responseData;
+
+    final nextAccess =
+        payload['token']?.toString() ?? payload['accessToken']?.toString();
+    final nextRefresh = payload['refreshToken']?.toString() ??
+        payload['refresh_token']?.toString();
+    final hadPersisted = storedRefresh != null && storedRefresh.isNotEmpty;
+
+    if (nextAccess != null && nextAccess.isNotEmpty) {
+      await _secureStorage.saveToken(nextAccess, persist: hadPersisted);
+    }
+    if (nextRefresh != null && nextRefresh.isNotEmpty) {
+      await _secureStorage.saveRefreshToken(nextRefresh, persist: hadPersisted);
+    }
+    return payload;
+  }
+
   Future<String?> getSavedToken() async {
     return await _secureStorage.getToken();
   }

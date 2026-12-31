@@ -111,6 +111,7 @@ class RoleGuard {
     '/builders',
     '/profile',
     '/messages',
+    '/notifications',
     '/support',
     '/admin/support',
     '/admin/permissions',

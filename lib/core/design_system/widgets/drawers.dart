@@ -1,15 +1,22 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
 import '../tokens/app_colors.dart';
+import '../tokens/app_shell_tokens.dart';
 import '../tokens/app_spacing.dart';
 import '../tokens/app_typography.dart';
 import '../tokens/app_shadows.dart';
 import '../tokens/app_motion.dart';
 import '../../../../features/properties/models/property_model.dart';
+import '../../../../features/properties/screens/add_edit_property_screen.dart';
+import '../../../../features/properties/widgets/properties_ui/properties_tokens.dart';
+import '../../../../features/properties/widgets/properties_ui/properties_share_dialog.dart';
+import '../../../../features/properties/widgets/properties_ui/property_detail_view.dart';
+import '../../../../features/properties/widgets/properties_ui/property_match_leads_modal.dart';
 import '../../utils/budget_formatter.dart';
 import 'cards.dart';
 import 'buttons.dart';
@@ -76,9 +83,9 @@ class BuildPropertyDetailWidget extends StatefulWidget {
 }
 
 class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
+  late PropertyModel _property;
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _overviewKey = GlobalKey();
-  final GlobalKey _detailsKey = GlobalKey();
   final GlobalKey _specsKey = GlobalKey();
   final GlobalKey _locationKey = GlobalKey();
   final GlobalKey _amenitiesKey = GlobalKey();
@@ -87,6 +94,9 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
   final GlobalKey _similarKey = GlobalKey();
   final GlobalKey _leftColumnKey = GlobalKey();
   final GlobalKey _rightCardKey = GlobalKey();
+  final GlobalKey _gridRowKey = GlobalKey();
+  final GlobalKey _scrollRootKey = GlobalKey();
+  final GlobalKey _tabsAnchorKey = GlobalKey();
 
   bool _isAgreedToContact = true;
   bool _hasClickedContact = false;
@@ -98,12 +108,37 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
   String? _creatorName;
   bool _isLoadingSalesPersonMobile = true;
   bool _isDownloadingImages = false;
+  String _activeTabId = 'ov';
+  bool _isTabsPinned = false;
 
   @override
   void initState() {
     super.initState();
+    _property = widget.property;
+    _scrollController.addListener(_onScrollSpy);
     _fetchSalesPersonMobile();
     _loadShortlistState();
+    _refreshPropertyDetails();
+  }
+
+  @override
+  void didUpdateWidget(covariant BuildPropertyDetailWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.property.id != widget.property.id || oldWidget.property != widget.property) {
+      _property = widget.property;
+    }
+  }
+
+  Future<void> _refreshPropertyDetails() async {
+    if (AppShellTokens.isTestEnvironment) return;
+    final id = _property.id;
+    if (id.isEmpty || id.startsWith('temp_')) return;
+    try {
+      final fresh = await PropertiesRepository().getPropertyById(id, refreshFromServer: true);
+      if (fresh != null && mounted) {
+        setState(() => _property = fresh);
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadShortlistState() async {
@@ -113,7 +148,7 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
       if (mounted) {
         setState(() {
           _shortlistedPropertyIds = list.toSet();
-          _isShortlisted = list.contains(widget.property.id);
+          _isShortlisted = list.contains(_property.id);
         });
       }
     } catch (_) {}
@@ -123,18 +158,18 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
     setState(() {
       _isShortlisted = !_isShortlisted;
       if (_isShortlisted) {
-        _shortlistedPropertyIds.add(widget.property.id);
+        _shortlistedPropertyIds.add(_property.id);
       } else {
-        _shortlistedPropertyIds.remove(widget.property.id);
+        _shortlistedPropertyIds.remove(_property.id);
       }
     });
     try {
       final prefs = await SharedPreferences.getInstance();
       final list = (prefs.getStringList('shortlisted_properties') ?? []).toSet();
       if (_isShortlisted) {
-        list.add(widget.property.id);
+        list.add(_property.id);
       } else {
-        list.remove(widget.property.id);
+        list.remove(_property.id);
       }
       await prefs.setStringList('shortlisted_properties', list.toList());
       if (mounted) {
@@ -154,7 +189,7 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
   }
 
   Widget _buildDownloadImagesHeaderButton(BuildContext context) {
-    final imagesCount = widget.property.images.length;
+    final imagesCount = _property.images.length;
     return Tooltip(
       message: imagesCount > 0 ? 'Download all ${imagesCount} property images' : 'No images available to download',
       child: InkWell(
@@ -207,7 +242,7 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
   Future<void> _downloadAllPropertyImages(BuildContext context) async {
     if (_isDownloadingImages) return;
 
-    final images = widget.property.images.where((s) => s.trim().isNotEmpty).toList();
+    final images = _property.images.where((s) => s.trim().isNotEmpty).toList();
     if (images.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -257,7 +292,7 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
       ),
     );
 
-    final code = widget.property.propertyCode.isNotEmpty ? widget.property.propertyCode : 'property';
+    final code = _property.propertyCode.isNotEmpty ? _property.propertyCode : 'property';
     final List<Map<String, dynamic>> downloadedImages = [];
     final archive = Archive();
 
@@ -484,7 +519,7 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
 
   /// Actual creator (Admin / Sales / Telecaller) of the property from the server; false when unavailable.
   Future<bool> _fetchPropertyCreator() async {
-    final id = widget.property.id;
+    final id = _property.id;
     if (id.isEmpty || id.startsWith('temp_')) return false;
     try {
       final response = await DioClient.dio.get('/properties/$id/creator');
@@ -511,8 +546,8 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
     if (await _fetchPropertyCreator()) return;
     try {
       final users = await UsersRepository().getUsers();
-      final targetId = widget.property.adminId ?? widget.property.createdBy;
-      final targetName = widget.property.createdByName.toLowerCase().trim();
+      final targetId = _property.adminId ?? _property.createdBy;
+      final targetName = _property.createdByName.toLowerCase().trim();
 
       final matchedUser = users.firstWhere(
         (u) =>
@@ -556,8 +591,64 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScrollSpy);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onScrollSpy() {
+    if (!mounted) return;
+    bool nextPinned = _isTabsPinned;
+    final rootBox = _scrollRootKey.currentContext?.findRenderObject() as RenderBox?;
+    final tabsBox = _tabsAnchorKey.currentContext?.findRenderObject() as RenderBox?;
+    if (rootBox != null && rootBox.hasSize && tabsBox != null && tabsBox.hasSize) {
+      final dy = tabsBox.localToGlobal(Offset.zero, ancestor: rootBox).dy;
+      nextPinned = dy <= 0;
+    }
+
+    final sections = <({String id, GlobalKey key})>[
+      (id: 'ov', key: _overviewKey),
+      (id: 'spec', key: _specsKey),
+      (id: 'loc', key: _locationKey),
+      (id: 'amen', key: _amenitiesKey),
+      (id: 'keys', key: _contactsKey),
+      (id: 'exp', key: _investKey),
+      (id: 'sim', key: _similarKey),
+    ];
+    String nextId = _activeTabId;
+    for (final sec in sections) {
+      final ctx = sec.key.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top <= 240) {
+        nextId = sec.id;
+      }
+    }
+    if (nextId != _activeTabId || nextPinned != _isTabsPinned) {
+      setState(() {
+        _activeTabId = nextId;
+        _isTabsPinned = nextPinned;
+      });
+    }
+  }
+
+  void _scrollToSectionById(String id) {
+    final map = {
+      'ov': _overviewKey,
+      'spec': _specsKey,
+      'loc': _locationKey,
+      'amen': _amenitiesKey,
+      'keys': _contactsKey,
+      'exp': _investKey,
+      'sim': _similarKey,
+    };
+    final key = map[id];
+    if (key != null) {
+      setState(() => _activeTabId = id);
+      _scrollToSection(key);
+    }
   }
 
   void _scrollToSection(GlobalKey key) {
@@ -565,61 +656,177 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
     if (context != null) {
       Scrollable.ensureVisible(
         context,
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeInOut,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeInOutCubic,
       );
     }
   }
 
-  Widget _buildSectionNavBar(BuildContext context) {
-    final navItems = [
-      {'label': 'OVERVIEW', 'key': _overviewKey},
-      {'label': 'DETAILS', 'key': _detailsKey},
-      {'label': 'SPECIFICATIONS & FLOOR DETAILS', 'key': _specsKey},
-      {'label': 'LOCATION & ADDRESS', 'key': _locationKey},
-      {'label': 'AMENITIES', 'key': _amenitiesKey},
-      {'label': 'CONTACTS & KEY MANAGEMENT', 'key': _contactsKey},
-      {'label': 'INVESTMENT OPTIONS', 'key': _investKey},
-      {'label': 'SIMILAR PROPERTIES', 'key': _similarKey},
-    ];
-
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: CRMColors.cardBgOf(context),
-        border: Border(bottom: BorderSide(color: CRMColors.borderOf(context).withOpacity(0.5))),
+  void _openImageViewer(int initialIndex) {
+    if (_property.images.isEmpty) return;
+    showDialog(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.92),
+      builder: (_) => CRMImageZoomViewer(
+        images: _property.images,
+        initialIndex: initialIndex,
+        downloadFileNamePrefix:
+            _property.propertyCode.isNotEmpty ? _property.propertyCode : 'property',
       ),
-      padding: const EdgeInsets.symmetric(horizontal: CRMSpacing.m, vertical: 6),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        child: Row(
-          children: navItems.map((item) {
-            final label = item['label'] as String;
-            final key = item['key'] as GlobalKey;
-            return Padding(
-              padding: const EdgeInsets.only(right: 20),
-              child: InkWell(
-                onTap: () => _scrollToSection(key),
-                borderRadius: BorderRadius.circular(4),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  child: Text(
-                    label,
-                    style: CRMTypography.captionBold.copyWith(
-                      color: CRMColors.primaryOf(context),
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.8,
-                      fontSize: 12,
-                    ),
-                  ),
+    );
+  }
+
+  void _openVideoModal() {
+    if (_property.videos.isEmpty) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(24),
+        child: SizedBox(
+          width: 760,
+          height: 440,
+          child: Stack(
+            children: [
+              CRMVideoSlider(videos: _property.videos),
+              Positioned(
+                top: 8,
+                right: 8,
+                child: IconButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  icon: const Icon(Icons.close_rounded, color: Colors.white),
                 ),
               ),
-            );
-          }).toList(),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  Future<void> _handleEditProperty(
+    BuildContext context, {
+    int initialStep = 0,
+    String? highlightFieldKey,
+  }) async {
+    PropertiesBloc? bloc;
+    PropertyMetadataModel? metadata;
+    try {
+      bloc = context.read<PropertiesBloc>();
+      final st = bloc.state;
+      if (st is PropertiesLoaded && st.metadata != null) {
+        metadata = st.metadata;
+      }
+    } catch (_) {}
+
+    if (metadata == null) {
+      try {
+        final repo = PropertiesRepository();
+        var loaded = await repo.getPropertyMetadata();
+        if (loaded.categories.isEmpty && loaded.cities.isEmpty) {
+          loaded = await repo.getPropertyMetadata(forceRefresh: true);
+        }
+        metadata = loaded;
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Unable to load property form metadata: $e')),
+          );
+        }
+        return;
+      }
+    }
+
+    if (!context.mounted) return;
+    final resolvedMeta = metadata;
+    final listingTab = _property.listingTypeName.toLowerCase() == 'rent'
+        ? 'Rent'
+        : 'Re-sale';
+
+    await Navigator.of(context).push(
+      PageRouteBuilder(
+        transitionDuration: CRMMotion.fast,
+        reverseTransitionDuration: CRMMotion.press,
+        pageBuilder: (_, _, _) {
+          final screen = AddEditPropertyScreen(
+            metadata: resolvedMeta,
+            property: _property,
+            activeTab: 'All Listings',
+            activeListingTab: listingTab,
+            initialStep: initialStep,
+            highlightFieldKey: highlightFieldKey,
+          );
+          if (bloc != null) {
+            return BlocProvider.value(value: bloc, child: screen);
+          }
+          return BlocProvider(
+            create: (_) => PropertiesBloc(),
+            child: screen,
+          );
+        },
+      ),
+    );
+    if (mounted) {
+      _refreshPropertyDetails();
+    }
+  }
+
+  Future<void> _copyText(String value, String toast) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(toast), duration: const Duration(seconds: 2)),
+      );
+    }
+  }
+
+  Future<void> _launchPhone(String mobile) async {
+    final clean = mobile.replaceAll(RegExp(r'\D'), '');
+    if (clean.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No mobile number available.')),
+        );
+      }
+      return;
+    }
+    final uri = Uri.parse('tel:+91$clean');
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _launchWhatsApp(String mobile, String message) async {
+    final clean = mobile.replaceAll(RegExp(r'\D'), '');
+    if (clean.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No mobile number available.')),
+        );
+      }
+      return;
+    }
+    final targetNum = clean.length == 10
+        ? '91$clean'
+        : (clean.startsWith('91') ? clean : '91$clean');
+    final encoded = Uri.encodeComponent(message);
+    final uri = Uri.parse('https://wa.me/$targetNum?text=$encoded');
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
+  Future<void> _openGoogleMaps() async {
+    final query = (_property.latitude != null && _property.longitude != null)
+        ? '${_property.latitude},${_property.longitude}'
+        : '${_property.title} ${_property.areaName} ${_property.cityName}';
+    final uri = Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(query)}');
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
   }
 
   Widget _buildRightContactSellerCard(BuildContext context, PropertyModel property, auth_model.UserModel? currentUser) {
@@ -628,63 +835,101 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
         : property.createdByName.isNotEmpty
             ? property.createdByName
             : (property.ownerName.isNotEmpty ? property.ownerName : 'NB PROPERTYTECH');
-    final initials = sellerName.isNotEmpty ? sellerName.substring(0, 2).toUpperCase() : 'NP';
+    final parts = sellerName.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
+    final initials = parts.length >= 2
+        ? '${parts[0][0]}${parts[1][0]}'.toUpperCase()
+        : (sellerName.length >= 2 ? sellerName.substring(0, 2).toUpperCase() : 'NP');
 
     final displayMobile = _salesPersonMobile;
+    final dark = PvTokens.isDark(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Top Banner Badge (matching Image 5 top banner)
+        // Amber Tip Banner (.pd-tip)
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            color: const Color(0xFFFFF9E6),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFFFFD56B)),
+            color: dark ? PvTokens.amberBgDark : PvTokens.amberBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: dark
+                  ? PvTokens.amber.withValues(alpha: 0.35)
+                  : PvTokens.amberBorder,
+            ),
           ),
           child: Row(
             children: [
-              const Icon(Icons.bolt_rounded, color: Color(0xFFD97706), size: 18),
+              Icon(Icons.bolt_rounded,
+                  color: dark ? const Color(0xFFFBBF24) : PvTokens.amberInk,
+                  size: 18),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Great choice! Nice neighborhood around',
-                  style: CRMTypography.captionBold.copyWith(color: const Color(0xFF92400E), fontSize: 12),
+                  'Great choice! Nice neighbourhood around',
+                  style: TextStyle(
+                    color: dark ? const Color(0xFFFCD34D) : PvTokens.amberInk,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: CRMSpacing.m),
+        const SizedBox(height: 14),
 
-        // Main Contact Sales Person Card
-        CRMCard(
-          padding: const EdgeInsets.all(CRMSpacing.m),
+        // Contact Sales Person Card (.pd-card.pd-sales)
+        PdSectionCard(
+          title: 'Contact Sales Person',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Contact Sales Person',
-                style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context), fontWeight: FontWeight.bold, fontSize: 16),
-              ),
-              const SizedBox(height: CRMSpacing.m),
               Row(
                 children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFC107),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Center(
-                      child: Text(
-                        initials,
-                        style: CRMTypography.bodyMedium.copyWith(color: Colors.black87, fontWeight: FontWeight.bold, fontSize: 16),
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: dark
+                              ? const Color(0xFF4C1D35)
+                              : const Color(0xFFFCE7F3),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: Text(
+                            initials,
+                            style: TextStyle(
+                              color: dark
+                                  ? const Color(0xFFF9A8D4)
+                                  : const Color(0xFFBE185D),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF22C55E),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: PvTokens.panelBg(context),
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -693,43 +938,41 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
                       children: [
                         Text(
                           sellerName,
-                          style: CRMTypography.bodyMedium.copyWith(fontWeight: FontWeight.bold, color: CRMColors.textOf(context)),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: PvTokens.ink(context),
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          'Propkart Expert Pro',
-                          style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context), fontSize: 11),
+                          'PropKart Expert Pro',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: PvTokens.muted(context),
+                          ),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 4),
                         AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 300),
+                          duration: const Duration(milliseconds: 250),
                           child: _isMobileRevealed
                               ? InkWell(
                                   key: const ValueKey('revealed_mobile'),
-                                  onTap: () async {
-                                    if (displayMobile != null && displayMobile.isNotEmpty) {
-                                      final cleanMobile = displayMobile.replaceAll(RegExp(r'\D'), '');
-                                      if (cleanMobile.isNotEmpty) {
-                                        final telUri = Uri.parse('tel:$cleanMobile');
-                                        try {
-                                          if (await canLaunchUrl(telUri)) {
-                                            await launchUrl(telUri);
-                                          }
-                                        } catch (_) {}
-                                      }
-                                    }
-                                  },
+                                  onTap: () => _launchPhone(displayMobile ?? ''),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(Icons.phone_rounded, size: 12, color: CRMColors.primaryOf(context)),
+                                      Icon(Icons.phone_rounded,
+                                          size: 12,
+                                          color: PvTokens.emeraldPillText(context)),
                                       const SizedBox(width: 4),
                                       Text(
                                         displayMobile ?? 'No Mobile Added',
-                                        style: CRMTypography.captionBold.copyWith(
-                                          color: CRMColors.primaryOf(context),
+                                        style: TextStyle(
+                                          color: PvTokens.emeraldPillText(context),
                                           fontSize: 12,
+                                          fontWeight: FontWeight.w600,
                                         ),
                                       ),
                                     ],
@@ -737,35 +980,15 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
                                 )
                               : InkWell(
                                   key: const ValueKey('unrevealed_mobile'),
-                                  onTap: () => setState(() => _isMobileRevealed = true),
+                                  onTap: () =>
+                                      setState(() => _isMobileRevealed = true),
                                   borderRadius: BorderRadius.circular(4),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: CRMColors.primaryOf(context).withOpacity(0.08),
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(
-                                        color: CRMColors.primaryOf(context).withOpacity(0.3),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.visibility_outlined,
-                                          size: 12,
-                                          color: CRMColors.primaryOf(context),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          'View Mobile Number',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: CRMColors.primaryOf(context),
-                                          ),
-                                        ),
-                                      ],
+                                  child: Text(
+                                    'View Mobile Number',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: PvTokens.emeraldPillText(context),
                                     ),
                                   ),
                                 ),
@@ -775,175 +998,352 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
                   ),
                 ],
               ),
-              const SizedBox(height: CRMSpacing.m),
-              Text(
-                'Hi ${currentUser?.fullName ?? "NB PROPERTYTECH PRIVATE LIMITED"}!',
-                style: CRMTypography.bodyMedium.copyWith(fontWeight: FontWeight.bold, color: CRMColors.textOf(context)),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        setState(() => _isMobileRevealed = true);
+                        _launchPhone(displayMobile ?? '');
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        side: BorderSide(color: PvTokens.line(context)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        foregroundColor: PvTokens.ink(context),
+                      ),
+                      icon: const Icon(Icons.phone_outlined, size: 15),
+                      label: const Text('Call',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _launchWhatsApp(
+                        displayMobile ?? '',
+                        'Hi $sellerName, I am interested in ${property.propertyCode} - ${property.title}',
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        backgroundColor: dark
+                            ? const Color(0xFF064E3B).withValues(alpha: 0.3)
+                            : const Color(0xFFF0FDF4),
+                        side: BorderSide(
+                          color: dark
+                              ? const Color(0xFF10B981).withValues(alpha: 0.4)
+                              : const Color(0xFFBBF7D0),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        foregroundColor: dark
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF15803D),
+                      ),
+                      icon: const Icon(Icons.chat_outlined, size: 15),
+                      label: const Text('WhatsApp',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ],
               ),
-              GestureDetector(
-                onTap: () {
-                  setState(() => _isAgreedToContact = !_isAgreedToContact);
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 42,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _hasClickedContact
+                        ? PvTokens.softBg(context)
+                        : PvTokens.green,
+                    foregroundColor:
+                        _hasClickedContact ? PvTokens.ink(context) : Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: () async {
+                    setState(() {
+                      _hasClickedContact = true;
+                      _isMobileRevealed = true;
+                    });
+                    final targetMobile = displayMobile ?? '';
+                    final cleanMobile = targetMobile.replaceAll(RegExp(r'\D'), '');
+                    if (cleanMobile.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('No mobile number registered for this sales person.'),
+                        ),
+                      );
+                      return;
+                    }
+                    final targetNum = cleanMobile.length == 10
+                        ? '91$cleanMobile'
+                        : (cleanMobile.startsWith('91') ? cleanMobile : '91$cleanMobile');
+                    final msgText = Uri.encodeComponent(
+                      'Hi $sellerName, I am interested in property ${property.propertyCode} - ${property.title}',
+                    );
+                    final uri = Uri.parse('https://wa.me/$targetNum?text=$msgText');
+                    final apiUri = Uri.parse('https://api.whatsapp.com/send?phone=$targetNum&text=$msgText');
+                    try {
+                      if (await canLaunchUrl(uri)) {
+                        await launchUrl(uri, mode: LaunchMode.externalApplication);
+                      } else if (await canLaunchUrl(apiUri)) {
+                        await launchUrl(apiUri, mode: LaunchMode.externalApplication);
+                      } else {
+                        await launchUrl(uri, mode: LaunchMode.platformDefault);
+                      }
+                    } catch (_) {}
+
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Row(
+                            children: [
+                              const Icon(Icons.chat_bubble_outline_rounded, color: Colors.white),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Contacting Sales Person $sellerName ($targetMobile)...',
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                          backgroundColor: const Color(0xFF25D366),
+                          duration: const Duration(seconds: 4),
+                        ),
+                      );
+                    }
+                  },
                   child: Text(
-                    'Edit details',
-                    style: CRMTypography.captionBold.copyWith(color: CRMColors.primaryOf(context), fontSize: 12),
+                    _hasClickedContact ? 'Contacted' : 'Contact Sales Person',
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
-              const SizedBox(height: CRMSpacing.m),
+              const SizedBox(height: 10),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                     child: Checkbox(
                       value: _isAgreedToContact,
-                      onChanged: (val) => setState(() => _isAgreedToContact = val ?? false),
-                      activeColor: CRMColors.primaryOf(context),
+                      onChanged: (val) =>
+                          setState(() => _isAgreedToContact = val ?? false),
+                      activeColor: PvTokens.green,
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'I agree to be contacted by Propkart and agents via WhatsApp, SMS, phone, email etc',
-                      style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context), fontSize: 11),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: CRMSpacing.m),
-              CRMButton(
-                label: _hasClickedContact ? 'Contacted' : 'Contact Sales Person',
-                width: double.infinity,
-                height: 44,
-                variant: _hasClickedContact ? CRMButtonVariant.secondary : CRMButtonVariant.primary,
-                onPressed: () async {
-                  setState(() {
-                    _hasClickedContact = true;
-                    _isMobileRevealed = true;
-                  });
-                  final targetMobile = displayMobile ?? '';
-                  final cleanMobile = targetMobile.replaceAll(RegExp(r'\D'), '');
-                  if (cleanMobile.isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('No mobile number registered for this sales person.'),
+                      'I agree to be contacted via WhatsApp, SMS, phone and email.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: PvTokens.muted(context),
                       ),
-                    );
-                    return;
-                  }
-                  final targetNum = cleanMobile.length == 10
-                      ? '91$cleanMobile'
-                      : (cleanMobile.startsWith('91') ? cleanMobile : '91$cleanMobile');
-                  final msgText = Uri.encodeComponent(
-                    'Hi $sellerName, I am interested in property ${property.propertyCode} - ${property.title}',
-                  );
-                  final waUrlStr = 'https://wa.me/$targetNum?text=$msgText';
-                  final waApiUrlStr = 'https://api.whatsapp.com/send?phone=$targetNum&text=$msgText';
-
-                  final uri = Uri.parse(waUrlStr);
-                  final apiUri = Uri.parse(waApiUrlStr);
-
-                  try {
-                    if (await canLaunchUrl(uri)) {
-                      await launchUrl(uri, mode: LaunchMode.externalApplication);
-                    } else if (await canLaunchUrl(apiUri)) {
-                      await launchUrl(apiUri, mode: LaunchMode.externalApplication);
-                    } else {
-                      await launchUrl(uri, mode: LaunchMode.platformDefault);
-                    }
-                  } catch (e) {
-                    try {
-                      await launchUrl(apiUri, mode: LaunchMode.externalApplication);
-                    } catch (_) {}
-                  }
-
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Row(
-                          children: [
-                            const Icon(Icons.chat_bubble_outline_rounded, color: Colors.white),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Contacting Sales Person $sellerName ($targetMobile)...',
-                                style: const TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ),
-                        backgroundColor: const Color(0xFF25D366),
-                        duration: const Duration(seconds: 4),
-                      ),
-                    );
-                  }
-                },
-              ),
-              const SizedBox(height: CRMSpacing.l),
-              Divider(color: CRMColors.borderOf(context).withOpacity(0.5)),
-              const SizedBox(height: CRMSpacing.s),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Still deciding?',
-                          style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context)),
-                        ),
-                        Text(
-                          'Shortlist this property for now & easily come back to it later.',
-                          style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context), fontSize: 11),
-                        ),
-                      ],
                     ),
-                  ),
-                  IconButton(
-                    icon: Icon(
-                      _isShortlisted ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                      color: _isShortlisted ? CRMColors.danger : CRMColors.textSecondaryOf(context),
-                    ),
-                    onPressed: _toggleShortlist,
                   ),
                 ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: CRMSpacing.m),
+        const SizedBox(height: 14),
 
-        // Bottom Feedback Button
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            icon: Icon(Icons.outlined_flag_rounded, size: 16, color: CRMColors.textSecondaryOf(context)),
-            label: Text('Feedback', style: CRMTypography.captionBold.copyWith(color: CRMColors.textSecondaryOf(context))),
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Feedback submitted!')),
-              );
-            },
+        // Quick Actions Card (.pd-qa + #pdShortL)
+        PdSectionCard(
+          title: 'Quick Actions',
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildQuickActionTile(
+                      context,
+                      icon: Icons.people_outline_rounded,
+                      label: 'Match leads',
+                      onTap: () => PropertyMatchLeadsDialog.show(
+                        context,
+                        property: property,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _buildQuickActionTile(
+                      context,
+                      icon: _isShortlisted
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      label: _isShortlisted ? 'Shortlisted' : 'Shortlist',
+                      isActive: _isShortlisted,
+                      onTap: _toggleShortlist,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              InkWell(
+                onTap: () {
+                  if (widget.showHeaderClose && Navigator.canPop(context)) {
+                    Navigator.pop(context);
+                  }
+                  context.go('/search?categoryTab=Shortlisted');
+                },
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: dark
+                        ? const Color(0xFF3A1E2A)
+                        : const Color(0xFFFDF2F8),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: dark
+                          ? const Color(0xFFBE185D).withValues(alpha: 0.4)
+                          : const Color(0xFFFBCFE8),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Text(
+                        '♥',
+                        style: TextStyle(color: Color(0xFFBE185D), fontSize: 14),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Shortlisted Properties',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: dark
+                                ? const Color(0xFFF9A8D4)
+                                : const Color(0xFFBE185D),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: PvTokens.rose,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${_shortlistedPropertyIds.length}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '→',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: dark
+                              ? const Color(0xFFF9A8D4)
+                              : const Color(0xFFBE185D),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
+        ),
+        const SizedBox(height: 14),
+
+        // Explore Options in Area (moved into sidebar on desktop like property.html!)
+        KeyedSubtree(
+          key: _investKey,
+          child: _buildInvestmentOptionsCard(context, property),
         ),
       ],
     );
   }
 
+  Widget _buildQuickActionTile(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool isActive = false,
+  }) {
+    final dark = PvTokens.isDark(context);
+    return Material(
+      color: isActive
+          ? (dark ? const Color(0xFF3A1E2A) : const Color(0xFFFDF2F8))
+          : PvTokens.pageBg(context),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isActive
+                  ? (dark
+                      ? const Color(0xFFBE185D).withValues(alpha: 0.5)
+                      : const Color(0xFFF9A8D4))
+                  : PvTokens.line(context),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 15,
+                color: isActive
+                    ? PvTokens.rose
+                    : PvTokens.emeraldPillText(context),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: isActive
+                        ? (dark
+                            ? const Color(0xFFF9A8D4)
+                            : const Color(0xFFBE185D))
+                        : PvTokens.ink2(context),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final property = widget.property;
+    final property = _property;
     final showHeaderClose = widget.showHeaderClose;
     final mediaQuery = MediaQuery.of(context);
     final screenWidth = mediaQuery.size.width;
-    final isDesktop = screenWidth >= 900;
     final isMobile = screenWidth < 768;
 
     final authState = context.read<AuthBloc>().state;
@@ -955,67 +1355,151 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
       isUserAdminOrSuperAdmin = role == 'Admin' || role == 'Super Admin';
     }
 
-    final List<PropertyDetailItem> basicItems = [];
+    final List<PdKvData> pricingItems = [];
     if (_isValidValue(property.listingTypeName)) {
-      basicItems.add(PropertyDetailItem('Listing Type', property.listingTypeName, Icons.sell_outlined));
+      pricingItems.add(PdKvData(label: 'Listing Type', value: property.listingTypeName, icon: Icons.sell_outlined));
     }
     if (_isValidValue(property.categoryName)) {
-      basicItems.add(PropertyDetailItem('Category', property.categoryName, Icons.category_outlined));
+      pricingItems.add(PdKvData(label: 'Category', value: property.categoryName, icon: Icons.category_outlined));
     }
     if (_isValidValue(property.propertyTypeName)) {
-      basicItems.add(PropertyDetailItem('Property Type', property.propertyTypeName, Icons.home_work_outlined));
+      pricingItems.add(PdKvData(label: 'Property Type', value: property.propertyTypeName, icon: Icons.home_work_outlined));
     }
     if (_isValidValue(property.configurationName)) {
-      basicItems.add(PropertyDetailItem('Configuration', property.configurationName!, Icons.grid_view_rounded));
+      pricingItems.add(PdKvData(label: 'Configuration', value: property.configurationName!, icon: Icons.grid_view_rounded));
     }
     if (_isValidValue(property.statusDisplayName)) {
-      basicItems.add(PropertyDetailItem('Status', property.statusDisplayName, Icons.info_outline_rounded));
+      pricingItems.add(PdKvData(label: 'Status', value: property.statusDisplayName, icon: Icons.check_circle_outline_rounded));
     }
-    basicItems.add(PropertyDetailItem('Price', '₹${BudgetFormatter.format(property.price)}', Icons.payments_outlined));
     final isRent = property.listingTypeName.toLowerCase() == 'rent';
+    pricingItems.add(PdKvData(
+      label: isRent ? 'Monthly Rent' : 'Price',
+      value: '₹${BudgetFormatter.format(property.price)}',
+      icon: Icons.currency_rupee_rounded,
+    ));
+    pricingItems.add(PdKvData(
+      label: 'Price Negotiable',
+      value: property.isNegotiable ? 'Yes' : 'No',
+      icon: Icons.handshake_outlined,
+    ));
     if (isRent && property.deposit > 0) {
-      basicItems.add(PropertyDetailItem('Deposit', '₹${BudgetFormatter.format(property.deposit)}', Icons.account_balance_wallet_outlined));
+      pricingItems.add(PdKvData(
+        label: 'Security Deposit',
+        value: '₹${BudgetFormatter.format(property.deposit)}',
+        icon: Icons.account_balance_wallet_outlined,
+      ));
     }
     if (property.maintenance > 0) {
-      basicItems.add(PropertyDetailItem('Maintenance', '₹${BudgetFormatter.format(property.maintenance)}/mo', Icons.build_circle_outlined));
+      pricingItems.add(PdKvData(
+        label: 'Maintenance',
+        value: '₹${BudgetFormatter.format(property.maintenance)}/mo',
+        icon: Icons.build_circle_outlined,
+      ));
+    } else {
+      pricingItems.add(PdKvData(
+        label: 'Maintenance',
+        value: 'Not added',
+        icon: Icons.build_circle_outlined,
+        isMutedPlaceholder: true,
+        onAddTap: () => _handleEditProperty(
+          context,
+          initialStep: 2,
+          highlightFieldKey: 'maintenance',
+        ),
+      ));
     }
     if (property.brokerage != null && property.brokerage! > 0) {
-      basicItems.add(PropertyDetailItem('Brokerage', '₹${BudgetFormatter.format(property.brokerage!)}', Icons.handshake_outlined));
+      pricingItems.add(PdKvData(
+        label: 'Brokerage Amount',
+        value: '₹${BudgetFormatter.format(property.brokerage!)}',
+        icon: Icons.handshake_outlined,
+      ));
+    } else {
+      pricingItems.add(PdKvData(
+        label: 'Brokerage Amount',
+        value: 'Not added',
+        icon: Icons.handshake_outlined,
+        isMutedPlaceholder: true,
+        onAddTap: () => _handleEditProperty(
+          context,
+          initialStep: 2,
+          highlightFieldKey: 'brokerage',
+        ),
+      ));
     }
 
-    if (isUserAdminOrSuperAdmin && _isValidValue(property.createdByName)) {
-      final showCreator = currentUser?.role == 'Super Admin' ||
-          (currentUser?.role == 'Admin' && (property.createdBy == currentUser?.id || property.adminId == currentUser?.id));
-      if (showCreator) {
-        basicItems.add(PropertyDetailItem('Created By', property.createdByName, Icons.person_outline_rounded));
-      }
-    }
-    basicItems.add(PropertyDetailItem('Created At', DateFormat('dd-MM-yyyy').format(property.createdAt), Icons.calendar_today_outlined));
-    final remarksVal = _isValidValue(property.remarks) ? property.remarks! : '--';
-    basicItems.add(PropertyDetailItem('Internal Remark', remarksVal, Icons.note_alt_outlined));
-
-    final List<PropertyDetailItem> specsItems = [];
+    final List<PdKvData> specsItems = [];
     if (property.bedrooms > 0) {
-      specsItems.add(PropertyDetailItem('Bedrooms', '${property.bedrooms}', Icons.king_bed_outlined));
+      specsItems.add(PdKvData(label: 'Bedrooms', value: '${property.bedrooms}', icon: Icons.king_bed_outlined));
     }
     if (property.bathrooms > 0) {
-      specsItems.add(PropertyDetailItem('Bathrooms', '${property.bathrooms}', Icons.bathtub_outlined));
+      specsItems.add(PdKvData(label: 'Bathrooms', value: '${property.bathrooms}', icon: Icons.bathtub_outlined));
     }
     if (property.balconies > 0) {
-      specsItems.add(PropertyDetailItem('Balconies', '${property.balconies}', Icons.balcony_outlined));
+      specsItems.add(PdKvData(label: 'Balconies', value: '${property.balconies}', icon: Icons.balcony_outlined));
     }
     if (property.floorNo != null || property.totalFloor != null) {
       String floorStr = '';
       if (property.floorNo != null && property.totalFloor != null) {
-        floorStr = '${property.floorNo} / ${property.totalFloor}';
+        floorStr = '${property.floorNo} of ${property.totalFloor}';
       } else if (property.floorNo != null) {
         floorStr = '${property.floorNo}';
       } else {
         floorStr = 'Total Floors: ${property.totalFloor}';
       }
-      specsItems.add(PropertyDetailItem('Floor', floorStr, Icons.layers_outlined));
+      specsItems.add(PdKvData(label: 'Floor', value: floorStr, icon: Icons.layers_outlined));
     }
-    if (property.ageOfProperty != null && property.ageOfProperty! > 0) {
+    if (property.superBuiltupArea != null && property.superBuiltupArea! > 0) {
+      specsItems.add(PdKvData(
+        label: 'Super Built-up Area',
+        value: '${property.superBuiltupArea!.toStringAsFixed(0)} sq.ft',
+        icon: Icons.square_foot_outlined,
+      ));
+    }
+    final hasCarpet = property.carpetArea != null && property.carpetArea! > 0;
+    specsItems.add(PdKvData(
+      label: 'Carpet Area Size',
+      value: hasCarpet ? '${property.carpetArea!.toStringAsFixed(0)} sq.ft' : 'Not added',
+      icon: Icons.aspect_ratio_rounded,
+      isMutedPlaceholder: !hasCarpet,
+      onAddTap: !hasCarpet
+          ? () => _handleEditProperty(
+                context,
+                initialStep: 2,
+                highlightFieldKey: 'carpet_area',
+              )
+          : null,
+    ));
+    final hasPlot = property.plotArea != null && property.plotArea! > 0;
+    specsItems.add(PdKvData(
+      label: 'Plot Area Size',
+      value: hasPlot ? '${property.plotArea!.toStringAsFixed(0)} sq.yds' : 'Not added',
+      icon: Icons.terrain_outlined,
+      isMutedPlaceholder: !hasPlot,
+      onAddTap: !hasPlot
+          ? () => _handleEditProperty(
+                context,
+                initialStep: 2,
+                highlightFieldKey: 'plot_area',
+              )
+          : null,
+    ));
+    final hasFacing = _isValidValue(property.facingTypeName);
+    specsItems.add(PdKvData(
+      label: 'Facing',
+      value: hasFacing ? property.facingTypeName! : 'Not added',
+      icon: Icons.compass_calibration_outlined,
+      isMutedPlaceholder: !hasFacing,
+      onAddTap: !hasFacing
+          ? () => _handleEditProperty(
+                context,
+                initialStep: 2,
+                highlightFieldKey: 'facing',
+              )
+          : null,
+    ));
+    final hasAge = property.ageOfProperty != null && property.ageOfProperty! > 0;
+    if (hasAge) {
       final ageVal = property.ageOfProperty!;
       String ageDisplay;
       if (ageVal <= 1) {
@@ -1031,303 +1515,864 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
       } else {
         ageDisplay = '20+ years';
       }
-      specsItems.add(PropertyDetailItem('Property Age', ageDisplay, Icons.hourglass_empty_rounded));
-    }
-    if (property.superBuiltupArea != null && property.superBuiltupArea! > 0) {
-      specsItems.add(PropertyDetailItem('Super Built-up Area', '${property.superBuiltupArea!.toStringAsFixed(0)} Sq. Ft.', Icons.square_foot_outlined));
-    }
-    final carpetVal = (property.carpetArea != null && property.carpetArea! > 0)
-        ? '${property.carpetArea!.toStringAsFixed(0)} Sq. Ft.'
-        : '--';
-    specsItems.add(PropertyDetailItem('Carpet Area Size', carpetVal, Icons.aspect_ratio_rounded));
-
-    final plotVal = (property.plotArea != null && property.plotArea! > 0)
-        ? '${property.plotArea!.toStringAsFixed(0)} Sq. Yds.'
-        : '--';
-    specsItems.add(PropertyDetailItem('Plot Area Size', plotVal, Icons.terrain_outlined));
-
-    if (_isValidValue(property.furnishingTypeName)) {
-      specsItems.add(PropertyDetailItem('Furnishing', property.furnishingTypeName!, Icons.chair_outlined));
-    }
-
-    final facingVal = _isValidValue(property.facingTypeName) ? property.facingTypeName! : '--';
-    specsItems.add(PropertyDetailItem('Facing', facingVal, Icons.compass_calibration_outlined));
-
-    final availFrom = property.availableFromFormatted;
-    if (availFrom != null) {
-      specsItems.add(PropertyDetailItem('Available From', availFrom, Icons.event_available_rounded));
+      specsItems.add(PdKvData(label: 'Property Age', value: ageDisplay, icon: Icons.hourglass_empty_rounded));
     } else {
-      specsItems.add(PropertyDetailItem('Available From', 'Not Available', Icons.event_busy_rounded));
+      specsItems.add(PdKvData(
+        label: 'Property Age',
+        value: 'Not added',
+        icon: Icons.hourglass_empty_rounded,
+        isMutedPlaceholder: true,
+        onAddTap: () => _handleEditProperty(
+          context,
+          initialStep: 2,
+          highlightFieldKey: 'property_age',
+        ),
+      ));
     }
+    if (_isValidValue(property.furnishingTypeName)) {
+      specsItems.add(PdKvData(label: 'Furnishing', value: property.furnishingTypeName!, icon: Icons.chair_outlined));
+    }
+    final availFrom = property.availableFromFormatted;
+    specsItems.add(PdKvData(
+      label: 'Available From',
+      value: availFrom ?? 'Immediately',
+      icon: Icons.event_available_rounded,
+    ));
     if (property.parking > 0) {
-      specsItems.add(PropertyDetailItem('Parking', _getParkingDisplay(property.parking), Icons.local_parking_rounded));
+      specsItems.add(PdKvData(label: 'Parking', value: _getParkingDisplay(property.parking), icon: Icons.local_parking_rounded));
     }
 
-    final List<PropertyDetailItem> locationItems = [];
+    final int missingSpecsCount = (hasCarpet ? 0 : 1) + (hasPlot ? 0 : 1) + (hasFacing ? 0 : 1) + (hasAge ? 0 : 1);
+    final int completenessPct = (100 - missingSpecsCount * 7).clamp(50, 100);
+
+    final List<PdKvData> locationItems = [];
     if (_isValidValue(property.cityName)) {
-      locationItems.add(PropertyDetailItem('City', property.cityName, Icons.location_city_outlined));
+      locationItems.add(PdKvData(label: 'City', value: property.cityName, icon: Icons.location_city_outlined));
     }
     if (_isValidValue(property.areaName)) {
-      locationItems.add(PropertyDetailItem('Area', property.areaName, Icons.map_outlined));
-    }
-    if (_isValidValue(property.pincode)) {
-      locationItems.add(PropertyDetailItem('Pincode', property.pincode, Icons.pin_drop_outlined));
+      locationItems.add(PdKvData(label: 'Area / Locality', value: property.areaName, icon: Icons.map_outlined));
     }
     if (_isValidValue(property.landmark)) {
-      locationItems.add(PropertyDetailItem('Landmark', property.landmark!, Icons.landscape_outlined));
+      locationItems.add(PdKvData(label: 'Landmark', value: property.landmark!, icon: Icons.landscape_outlined));
     }
-    final blockWingVal = _isValidValue(property.blockWing) ? property.blockWing! : '--';
-    locationItems.add(PropertyDetailItem('Block / Wing', blockWingVal, Icons.domain_outlined));
-
-    final flatNoVal = _isValidValue(property.flatNo) ? property.flatNo! : '--';
-    locationItems.add(PropertyDetailItem('Flat Number', flatNoVal, Icons.tag_rounded));
-
+    if (_isValidValue(property.pincode)) {
+      locationItems.add(PdKvData(label: 'Pincode', value: property.pincode, icon: Icons.pin_drop_outlined));
+    }
+    final hasBlockWing = _isValidValue(property.blockWing);
+    locationItems.add(PdKvData(
+      label: 'Block / Wing',
+      value: hasBlockWing ? property.blockWing! : 'Not added',
+      icon: Icons.domain_outlined,
+      isMutedPlaceholder: !hasBlockWing,
+      onAddTap: !hasBlockWing
+          ? () => _handleEditProperty(
+                context,
+                initialStep: 1,
+                highlightFieldKey: 'block_wing',
+              )
+          : null,
+    ));
+    final hasFlatNo = _isValidValue(property.flatNo);
+    locationItems.add(PdKvData(
+      label: 'Flat Number',
+      value: hasFlatNo ? property.flatNo! : 'Not added',
+      icon: Icons.tag_rounded,
+      isMutedPlaceholder: !hasFlatNo,
+      onAddTap: !hasFlatNo
+          ? () => _handleEditProperty(
+                context,
+                initialStep: 1,
+                highlightFieldKey: 'flat_no',
+              )
+          : null,
+    ));
     if (_isValidValue(property.section)) {
-      locationItems.add(PropertyDetailItem('વિભાગ (Section)', property.section!, Icons.grid_view_rounded));
+      locationItems.add(PdKvData(label: 'વિભાગ (Section)', value: property.section!, icon: Icons.grid_view_rounded));
     }
-
     final st1 = (_isValidValue(property.addressStreet1)) ? property.addressStreet1! : property.address;
     if (_isValidValue(st1)) {
-      locationItems.add(PropertyDetailItem('Address Street 1', st1, Icons.home_outlined));
+      locationItems.add(PdKvData(label: 'Address Street 1', value: st1, icon: Icons.home_outlined));
     }
     if (_isValidValue(property.addressStreet2)) {
-      locationItems.add(PropertyDetailItem('Address Street 2', property.addressStreet2!, Icons.add_road_outlined));
+      locationItems.add(PdKvData(label: 'Address Street 2', value: property.addressStreet2!, icon: Icons.add_road_outlined));
     }
     if (property.latitude != null && property.longitude != null) {
-      locationItems.add(PropertyDetailItem('Coordinates', '${property.latitude!.toStringAsFixed(5)}, ${property.longitude!.toStringAsFixed(5)}', Icons.my_location_outlined));
+      locationItems.add(PdKvData(
+        label: 'Coordinates',
+        value: '${property.latitude!.toStringAsFixed(5)}, ${property.longitude!.toStringAsFixed(5)}',
+        icon: Icons.my_location_outlined,
+      ));
     }
 
-    final List<PropertyDetailItem> contactsItems = [];
-    if (_isValidValue(property.ownershipTypeName)) {
-      contactsItems.add(PropertyDetailItem('Ownership', property.ownershipTypeName!, Icons.badge_outlined));
-    }
-    if (_isValidValue(property.ownerName)) {
-      contactsItems.add(PropertyDetailItem('Owner Name', property.ownerName, Icons.assignment_ind_outlined));
-    }
-    if (_isValidValue(property.ownerMobile)) {
-      contactsItems.add(PropertyDetailItem('Owner Mobile', property.ownerMobile, Icons.phone_outlined));
-    }
-    final referVal = _isValidValue(property.brokerName) ? property.brokerName! : '--';
-    contactsItems.add(PropertyDetailItem('Refer Name / Key Collect', referVal, Icons.vpn_key_outlined));
-
+    final hasOwnerEmail = _isValidValue(property.ownerEmail);
+    final hasRefer = _isValidValue(property.brokerName);
+    final hasKeysWith = _isValidValue(property.keysWith);
     String brokerageVal = _isValidValue(property.brokerageTypeName) ? property.brokerageTypeName! : '--';
     if (brokerageVal == '--' && _isValidValue(property.brokerageTypeId)) {
       try {
         final blocState = context.read<PropertiesBloc>().state;
         if (blocState is PropertiesLoaded && blocState.metadata != null) {
-          final found = blocState.metadata!.brokerages.where((b) => b.id == property.brokerageTypeId || b.name == property.brokerageTypeId);
+          final found = blocState.metadata!.brokerages.where(
+            (b) => b.id == property.brokerageTypeId || b.name == property.brokerageTypeId,
+          );
           if (found.isNotEmpty) {
             brokerageVal = found.first.name;
           }
         }
       } catch (_) {}
     }
-    contactsItems.add(PropertyDetailItem('Brokerage Confirmation', brokerageVal, Icons.percent_rounded));
+    final hasBrokerageConf = brokerageVal != '--';
 
-    return Container(
-      width: screenWidth,
-      height: double.infinity,
-      decoration: BoxDecoration(
-        color: CRMColors.backgroundOf(context),
+    final List<PdKvData> contactsKvItems = [
+      PdKvData(
+        label: 'Email',
+        value: hasOwnerEmail ? property.ownerEmail! : 'Not added',
+        icon: Icons.email_outlined,
+        isMutedPlaceholder: !hasOwnerEmail,
+        onAddTap: !hasOwnerEmail
+            ? () => _handleEditProperty(
+                  context,
+                  initialStep: 3,
+                  highlightFieldKey: 'owner_email',
+                )
+            : null,
       ),
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Dynamic Property Header (PR Code, Title & Close Button)
-            Container(
-              color: CRMColors.cardBgOf(context),
-              width: double.infinity,
-              child: Padding(
-                padding: const EdgeInsets.all(CRMSpacing.m),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      PdKvData(
+        label: 'Refer Name / Key Collect',
+        value: hasRefer ? property.brokerName! : 'Not added',
+        icon: Icons.vpn_key_outlined,
+        isMutedPlaceholder: !hasRefer,
+        onAddTap: !hasRefer
+            ? () => _handleEditProperty(
+                  context,
+                  initialStep: 3,
+                  highlightFieldKey: 'broker_name',
+                )
+            : null,
+      ),
+      PdKvData(
+        label: 'Keys With',
+        value: hasKeysWith ? property.keysWith! : 'Not added',
+        icon: Icons.key_outlined,
+        isMutedPlaceholder: !hasKeysWith,
+        onAddTap: !hasKeysWith
+            ? () => _handleEditProperty(
+                  context,
+                  initialStep: 3,
+                  highlightFieldKey: 'keys_with',
+                )
+            : null,
+      ),
+      PdKvData(
+        label: 'Brokerage Confirmation',
+        value: hasBrokerageConf ? brokerageVal : 'Not added',
+        icon: Icons.percent_rounded,
+        isMutedPlaceholder: !hasBrokerageConf,
+        onAddTap: !hasBrokerageConf
+            ? () => _handleEditProperty(
+                  context,
+                  initialStep: 2,
+                  highlightFieldKey: 'brokerage_type',
+                )
+            : null,
+      ),
+    ];
+
+    final areaStripStr = property.superBuiltupArea != null && property.superBuiltupArea! > 0
+        ? '${property.superBuiltupArea!.toStringAsFixed(0)} sq.ft'
+        : (property.carpetArea != null && property.carpetArea! > 0
+            ? '${property.carpetArea!.toStringAsFixed(0)} sq.ft'
+            : '--');
+    final floorStripStr = property.floorNo != null
+        ? '${property.floorNo} of ${property.totalFloor ?? '-'}'
+        : (property.totalFloor != null ? 'Total ${property.totalFloor}' : '--');
+
+    final quickSpecs = <PdKvData>[
+      PdKvData(
+        label: 'Configuration',
+        value: _isValidValue(property.configurationName)
+            ? '${property.configurationName!} ${property.propertyTypeName}'.trim()
+            : (property.propertyTypeName.isNotEmpty ? property.propertyTypeName : '--'),
+        icon: Icons.home_outlined,
+      ),
+      PdKvData(label: 'Super built-up', value: areaStripStr, icon: Icons.grid_view_outlined),
+      PdKvData(label: 'Floor', value: floorStripStr, icon: Icons.layers_outlined),
+      PdKvData(
+        label: 'Furnishing',
+        value: _isValidValue(property.furnishingTypeName) ? property.furnishingTypeName! : 'Unfurnished',
+        icon: Icons.chair_outlined,
+      ),
+      PdKvData(
+        label: 'Bath · Balcony',
+        value: '${property.bathrooms} Bath · ${property.balconies} Balc',
+        icon: Icons.bathtub_outlined,
+      ),
+      PdKvData(
+        label: 'Available from',
+        value: property.availableFromFormatted ?? 'Immediately',
+        icon: Icons.calendar_today_outlined,
+      ),
+    ];
+
+    final areaLabel = property.areaName.isNotEmpty
+        ? property.areaName
+        : (property.cityName.isNotEmpty ? property.cityName : 'Area');
+    final listedDateStr = DateFormat('dd MMM yyyy').format(property.createdAt);
+    final showCreator = isUserAdminOrSuperAdmin &&
+        _isValidValue(property.createdByName) &&
+        (currentUser?.role == 'Super Admin' ||
+            (currentUser?.role == 'Admin' &&
+                (property.createdBy == currentUser?.id ||
+                    property.adminId == currentUser?.id)));
+    final remarksVal = _isValidValue(property.remarks) ? property.remarks! : 'None';
+    final dark = PvTokens.isDark(context);
+    final hasDesktopSide = screenWidth >= 1050;
+    final ownerNameDisplay = _isValidValue(property.ownerName) ? property.ownerName : 'Owner';
+    final ownerParts = ownerNameDisplay.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
+    final ownerInitials = ownerParts.length >= 2
+        ? '${ownerParts[0][0]}${ownerParts[1][0]}'.toUpperCase()
+        : (ownerNameDisplay.length >= 2 ? ownerNameDisplay.substring(0, 2).toUpperCase() : 'OW');
+
+    final tabsList = <({String id, String label})>[
+      (id: 'ov', label: 'Overview'),
+      (id: 'spec', label: 'Specifications'),
+      (id: 'loc', label: 'Location'),
+      (id: 'amen', label: 'Amenities'),
+      (id: 'keys', label: 'Contacts & Keys'),
+      (id: 'exp', label: 'Explore $areaLabel'),
+      (id: 'sim', label: 'Similar Properties'),
+    ];
+
+    final mainCards = Column(
+      key: _leftColumnKey,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 1. Pricing & Listing (#pd-ov)
+        KeyedSubtree(
+          key: _overviewKey,
+          child: PdSectionCard(
+            title: 'Pricing & Listing',
+            subtitle: '${isRent ? 'Rent' : 'Sale'} terms and listing classification',
+            child: PdKvGrid(items: pricingItems),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // 2. Specifications & Floor Details (#pd-spec)
+        KeyedSubtree(
+          key: _specsKey,
+          child: PdSectionCard(
+            title: 'Specifications & Floor Details',
+            subtitle: 'Size, layout and physical details',
+            trailing: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: missingSpecsCount == 0
+                    ? PvTokens.emeraldPillBg(context)
+                    : (dark ? PvTokens.amberBgDark : PvTokens.amberBg),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: missingSpecsCount == 0
+                      ? PvTokens.emeraldPillBorder(context)
+                      : (dark
+                          ? PvTokens.amber.withValues(alpha: 0.4)
+                          : PvTokens.amberBorder),
+                ),
+              ),
+              child: Text(
+                missingSpecsCount == 0
+                    ? '100% complete'
+                    : '$completenessPct% complete · $missingSpecsCount fields missing',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: missingSpecsCount == 0
+                      ? PvTokens.emeraldPillText(context)
+                      : (dark ? const Color(0xFFFCD34D) : PvTokens.amberInk),
+                ),
+              ),
+            ),
+            child: PdKvGrid(items: specsItems),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // 3. Location & Address (#pd-loc)
+        KeyedSubtree(
+          key: _locationKey,
+          child: PdSectionCard(
+            title: 'Location & Address',
+            trailing: OutlinedButton.icon(
+              onPressed: _openGoogleMaps,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                side: BorderSide(color: PvTokens.line(context)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
+                foregroundColor: PvTokens.ink(context),
+              ),
+              icon: const Icon(Icons.open_in_new_rounded, size: 14),
+              label: const Text('Open in Maps',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wideLoc = constraints.maxWidth >= 560;
+                final miniMap = PdLocationMiniMap(
+                  latitude: property.latitude,
+                  longitude: property.longitude,
+                  areaName: property.areaName,
+                );
+                final kv = PdKvGrid(items: locationItems, desktopColumns: 2);
+                if (!wideLoc) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      miniMap,
+                      const SizedBox(height: 16),
+                      kv,
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            property.propertyCode,
-                            style: CRMTypography.sectionTitle.copyWith(color: CRMColors.primaryOf(context), fontWeight: FontWeight.bold),
+                    SizedBox(width: 240, child: miniMap),
+                    const SizedBox(width: 18),
+                    Expanded(child: kv),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+        if (_isValidValue(property.description) || _isValidValue(property.remarks)) ...[
+          const SizedBox(height: 16),
+          PdSectionCard(
+            title: 'Description & Remarks',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_isValidValue(property.description)) ...[
+                  Text(
+                    'Description',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: PvTokens.muted(context),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  PdExpandableText(
+                    text: property.description!,
+                    maxLinesCollapsed: 3,
+                    collapsedCharThreshold: 140,
+                  ),
+                ],
+                if (_isValidValue(property.description) && _isValidValue(property.remarks))
+                  const SizedBox(height: 12),
+                if (_isValidValue(property.remarks)) ...[
+                  Text(
+                    'Operational CRM Remarks',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: PvTokens.muted(context),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  PdExpandableText(
+                    text: property.remarks!,
+                    maxLinesCollapsed: 3,
+                    collapsedCharThreshold: 140,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+
+        // 4. Amenities (#pd-amen)
+        KeyedSubtree(
+          key: _amenitiesKey,
+          child: PdSectionCard(
+            title: 'Amenities (${property.amenities.length})',
+            trailing: InkWell(
+              onTap: () => _handleEditProperty(
+                context,
+                initialStep: 2,
+                highlightFieldKey: 'amenities',
+              ),
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: Text(
+                  '+ Add amenities',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: PvTokens.isDark(context)
+                        ? AppShellTokens.emeraldLightText
+                        : const Color(0xFF16A34A),
+                  ),
+                ),
+              ),
+            ),
+            child: property.amenities.isEmpty
+                ? Text(
+                    'No amenities added yet.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: PvTokens.muted(context),
+                      fontStyle: FontStyle.italic,
+                    ),
+                  )
+                : Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: property.amenities.map((am) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 9),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: PvTokens.line(context)),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _getAmenityIcon(am),
+                              size: 15,
+                              color: PvTokens.emeraldPillText(context),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              am,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: PvTokens.ink(context),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // 5. Contacts & Key Management (#pd-keys)
+        KeyedSubtree(
+          key: _contactsKey,
+          child: PdSectionCard(
+            title: 'Contacts & Key Management',
+            subtitle: 'Visible to your team only',
+            trailing: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: dark ? PvTokens.amberBgDark : PvTokens.amberBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: dark
+                      ? PvTokens.amber.withValues(alpha: 0.4)
+                      : PvTokens.amberBorder,
+                ),
+              ),
+              child: Text(
+                '🔒 Internal only',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: dark ? const Color(0xFFFCD34D) : PvTokens.amberInk,
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Owner strip (.pd-own)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: PvTokens.line(context)),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: dark
+                              ? const Color(0xFF312E81)
+                              : const Color(0xFFEEF2FF),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: Text(
+                            ownerInitials,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: dark
+                                  ? const Color(0xFFA5B4FC)
+                                  : const Color(0xFF4338CA),
+                            ),
                           ),
-                          Text(
-                            property.title,
-                            style: CRMTypography.bodyMedium.copyWith(color: CRMColors.textSecondaryOf(context)),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              ownerNameDisplay,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: PvTokens.ink(context),
+                              ),
+                            ),
+                            Text(
+                              '${_isValidValue(property.ownershipTypeName) ? property.ownershipTypeName! : 'Owner'} · ${_isValidValue(property.ownerMobile) ? property.ownerMobile : 'No mobile'}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: PvTokens.muted(context),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_isValidValue(property.ownerMobile)) ...[
+                        IconButton(
+                          tooltip: 'Copy number',
+                          onPressed: () => _copyText(
+                              property.ownerMobile, 'Copied ${property.ownerMobile}'),
+                          icon: Icon(Icons.copy_rounded,
+                              size: 16, color: PvTokens.ink2(context)),
+                        ),
+                        IconButton(
+                          tooltip: 'WhatsApp owner',
+                          onPressed: () => _launchWhatsApp(
+                            property.ownerMobile,
+                            'Hi $ownerNameDisplay, regarding ${property.propertyCode} - ${property.title}',
+                          ),
+                          icon: Icon(Icons.chat_outlined,
+                              size: 16, color: PvTokens.emeraldPillText(context)),
+                        ),
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: PvTokens.green,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: IconButton(
+                            padding: EdgeInsets.zero,
+                            tooltip: 'Call owner',
+                            onPressed: () => _launchPhone(property.ownerMobile),
+                            icon: const Icon(Icons.phone_outlined,
+                                size: 16, color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                PdKvGrid(items: contactsKvItems, desktopColumns: 2),
+                const SizedBox(height: 14),
+                Divider(color: PvTokens.line(context), height: 1),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 22,
+                  runSpacing: 8,
+                  children: [
+                    if (showCreator)
+                      Text.rich(
+                        TextSpan(
+                          style: TextStyle(
+                              fontSize: 12, color: PvTokens.muted(context)),
+                          children: [
+                            const TextSpan(text: 'Created by '),
+                            TextSpan(
+                              text: property.createdByName,
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: PvTokens.ink(context)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Text.rich(
+                      TextSpan(
+                        style: TextStyle(
+                            fontSize: 12, color: PvTokens.muted(context)),
+                        children: [
+                          const TextSpan(text: 'Created on '),
+                          TextSpan(
+                            text: DateFormat('dd-MM-yyyy')
+                                .format(property.createdAt),
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: PvTokens.ink(context)),
                           ),
                         ],
                       ),
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        _buildShortlistedHeaderIconButton(context),
-                        if (showHeaderClose || widget.onClose != null) ...[
-                          const SizedBox(width: 8),
-                          IconButton(
-                            tooltip: 'Back',
-                            onPressed: widget.onClose ?? () => Navigator.pop(context),
-                            icon: Icon(
-                              Icons.arrow_back_rounded,
-                              color: CRMColors.textOf(context),
+                        Text(
+                          'Internal remark: ',
+                          style: TextStyle(
+                              fontSize: 12, color: PvTokens.muted(context)),
+                        ),
+                        PdExpandableText(
+                          text: remarksVal,
+                          maxLinesCollapsed: 1,
+                          collapsedCharThreshold: 60,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: PvTokens.ink(context),
+                          ),
+                        ),
+                        if (remarksVal == 'None')
+                          InkWell(
+                            onTap: () => _handleEditProperty(
+                              context,
+                              initialStep: 3,
+                              highlightFieldKey: 'remarks',
+                            ),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Text(
+                              '+ Add remark',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: PvTokens.isDark(context)
+                                    ? AppShellTokens.emeraldLightText
+                                    : const Color(0xFF16A34A),
+                              ),
                             ),
                           ),
-                        ],
                       ],
                     ),
                   ],
                 ),
-              ),
+              ],
             ),
-            Divider(color: CRMColors.borderOf(context).withOpacity(0.6), height: 1, thickness: 0.5),
+          ),
+        ),
+      ],
+    );
 
-            _buildSectionNavBar(context),
+    final hPad = isMobile ? 14.0 : 24.0;
 
-            Expanded(
-              child: SingleChildScrollView(
-                controller: _scrollController,
-                child: Padding(
-                  padding: const EdgeInsets.all(CRMSpacing.m),
+    return Container(
+      width: screenWidth,
+      height: double.infinity,
+      color: PvTokens.pageBg(context),
+      child: SafeArea(
+        child: Stack(
+          key: _scrollRootKey,
+          children: [
+            SingleChildScrollView(
+              controller: _scrollController,
+              padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 18),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1260),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // FULL-WIDTH Property Images Slider at Top (Matching Image 3)
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Text(
-                                'Property Images',
-                                style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context)),
-                              ),
-                              const SizedBox(width: 10),
-                              Flexible(
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: _buildDownloadImagesHeaderButton(context),
+                      // 1. Top Breadcrumb & Actions (.pd-top)
+                      PdTopBar(
+                        property: property,
+                        showBack: showHeaderClose || widget.onClose != null,
+                        onBack: widget.onClose ?? () => Navigator.pop(context),
+                        onPropertiesTap: () {
+                          if (showHeaderClose && Navigator.canPop(context)) {
+                            Navigator.pop(context);
+                          } else {
+                            context.go('/properties');
+                          }
+                        },
+                        onSupportTap: () {
+                          if (showHeaderClose && Navigator.canPop(context)) {
+                            Navigator.pop(context);
+                          }
+                          context.go('/support');
+                        },
+                        onShareTap: () {
+                          PvSharePropertiesDialog.show(
+                            context,
+                            properties: [property],
+                            headlineBuilder: (prop) {
+                              final label = _drawerShareHeadline(prop);
+                              return prop.areaName.trim().isNotEmpty
+                                  ? '$label in ${prop.areaName.trim()}'
+                                  : label;
+                            },
+                          );
+                        },
+                        onShortlistTap: _toggleShortlist,
+                        onEditTap: () => _handleEditProperty(context),
+                        isShortlisted: _isShortlisted,
+                      ),
+                      const SizedBox(height: 18),
+
+                      // 2. Hero Header (.pd-hd)
+                      PdHeroHeader(
+                        property: property,
+                        listedDateLabel: listedDateStr,
+                        listedByLabel: showCreator ? property.createdByName : '',
+                      ),
+                      const SizedBox(height: 18),
+
+                      // 3. 5-Photo Bento Gallery (.pd-gal)
+                      PdBentoGallery(
+                        images: property.images,
+                        videos: property.videos,
+                        isDownloading: _isDownloadingImages,
+                        onDownloadAll: () => _downloadAllPropertyImages(context),
+                        onImageTap: _openImageViewer,
+                        onVideoTap:
+                            property.videos.isNotEmpty ? _openVideoModal : null,
+                      ),
+                      const SizedBox(height: 18),
+
+                      // 4. 6-Column Quick Specs Strip (.pd-specs)
+                      PdSpecsStrip(specs: quickSpecs),
+                      const SizedBox(height: 14),
+
+                      // 5. Inline Section Tabs Anchor (.pd-tabs)
+                      KeyedSubtree(
+                        key: _tabsAnchorKey,
+                        child: PdSectionTabs(
+                          tabs: tabsList,
+                          activeId: _activeTabId,
+                          onSelect: _scrollToSectionById,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+
+                      // 6. Main 2-Column Layout (.pd-grid)
+                      if (hasDesktopSide)
+                        Row(
+                          key: _gridRowKey,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: mainCards),
+                            const SizedBox(width: 20),
+                            SizedBox(
+                              width: 380,
+                              child: AnimatedBuilder(
+                                animation: _scrollController,
+                                builder: (context, child) {
+                                  final gridBox = _gridRowKey.currentContext
+                                      ?.findRenderObject() as RenderBox?;
+                                  final leftBox = _leftColumnKey.currentContext
+                                      ?.findRenderObject() as RenderBox?;
+                                  final rightBox = _rightCardKey.currentContext
+                                      ?.findRenderObject() as RenderBox?;
+                                  double stickyOffset = 0.0;
+                                  if (gridBox != null &&
+                                      gridBox.hasSize &&
+                                      leftBox != null &&
+                                      leftBox.hasSize &&
+                                      rightBox != null &&
+                                      rightBox.hasSize) {
+                                    final double maxSticky = (leftBox.size.height -
+                                            rightBox.size.height)
+                                        .clamp(0.0, double.infinity);
+                                    final double gridTopInViewport =
+                                        gridBox.localToGlobal(Offset.zero).dy;
+                                    stickyOffset = (120.0 - gridTopInViewport)
+                                        .clamp(0.0, maxSticky);
+                                  }
+                                  return Padding(
+                                    padding: EdgeInsets.only(top: stickyOffset),
+                                    child: child,
+                                  );
+                                },
+                                child: KeyedSubtree(
+                                  key: _rightCardKey,
+                                  child: _buildRightContactSellerCard(
+                                    context,
+                                    property,
+                                    currentUser,
                                   ),
                                 ),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: CRMSpacing.s),
-                          CRMImageSlider(
-                            images: property.images,
-                            videos: property.videos,
-                            downloadFileNamePrefix:
-                                property.propertyCode.isNotEmpty ? property.propertyCode : 'property',
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: CRMSpacing.l),
-
-                          Align(
-                            alignment: Alignment.topCenter,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 1240),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  isDesktop
-                                      ? Row(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Expanded(
-                                              flex: 68,
-                                              child: Column(
-                                                key: _leftColumnKey,
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  KeyedSubtree(key: _overviewKey, child: _buildOverviewCard(context, property)),
-                                                  const SizedBox(height: CRMSpacing.m),
-                                                  KeyedSubtree(key: _detailsKey, child: _buildResponsiveDetailCard(context, 'Basic Details', basicItems)),
-                                                  const SizedBox(height: CRMSpacing.m),
-                                                  KeyedSubtree(key: _specsKey, child: _buildResponsiveDetailCard(context, 'Specifications & Floor Details', specsItems)),
-                                                  const SizedBox(height: CRMSpacing.m),
-                                                  KeyedSubtree(key: _locationKey, child: _buildResponsiveDetailCard(context, 'Location & Address', locationItems)),
-                                                  const SizedBox(height: CRMSpacing.m),
-                                                  _buildDescriptionRemarksCard(context, property),
-                                                  const SizedBox(height: CRMSpacing.m),
-                                                  KeyedSubtree(key: _amenitiesKey, child: _buildAmenitiesCard(context, property.amenities)),
-                                                  const SizedBox(height: CRMSpacing.m),
-                                                  KeyedSubtree(key: _contactsKey, child: _buildResponsiveDetailCard(context, 'Contacts & Key Management', contactsItems)),
-                                                  const SizedBox(height: CRMSpacing.m),
-                                                  KeyedSubtree(key: _investKey, child: _buildInvestmentOptionsCard(context, property)),
-                                                ],
-                                              ),
-                                            ),
-                                            const SizedBox(width: CRMSpacing.l),
-
-                                            Expanded(
-                                              flex: 32,
-                                              child: AnimatedBuilder(
-                                                animation: _scrollController,
-                                                builder: (context, child) {
-                                                  final double scrollOffset = _scrollController.hasClients ? _scrollController.offset : 0.0;
-                                                  final leftBox = _leftColumnKey.currentContext?.findRenderObject() as RenderBox?;
-                                                  final rightBox = _rightCardKey.currentContext?.findRenderObject() as RenderBox?;
-                                                  double maxSticky = 950.0;
-                                                  if (leftBox != null && leftBox.hasSize && rightBox != null && rightBox.hasSize) {
-                                                    final diff = leftBox.size.height - rightBox.size.height;
-                                                    if (diff > 0) {
-                                                      maxSticky = diff;
-                                                    }
-                                                  }
-                                                  final double stickyOffset = (scrollOffset - 430.0).clamp(0.0, maxSticky);
-                                                  return Transform.translate(
-                                                    offset: Offset(0, stickyOffset),
-                                                    child: child,
-                                                  );
-                                                },
-                                                child: KeyedSubtree(
-                                                  key: _rightCardKey,
-                                                  child: _buildRightContactSellerCard(context, property, currentUser),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        )
-                                      : Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            KeyedSubtree(key: _overviewKey, child: _buildOverviewCard(context, property)),
-                                            const SizedBox(height: CRMSpacing.m),
-                                            KeyedSubtree(key: _detailsKey, child: _buildResponsiveDetailCard(context, 'Basic Details', basicItems)),
-                                            const SizedBox(height: CRMSpacing.m),
-                                            KeyedSubtree(key: _specsKey, child: _buildResponsiveDetailCard(context, 'Specifications & Floor Details', specsItems)),
-                                            const SizedBox(height: CRMSpacing.m),
-                                            KeyedSubtree(key: _locationKey, child: _buildResponsiveDetailCard(context, 'Location & Address', locationItems)),
-                                            const SizedBox(height: CRMSpacing.m),
-                                            _buildDescriptionRemarksCard(context, property),
-                                            const SizedBox(height: CRMSpacing.m),
-                                            KeyedSubtree(key: _amenitiesKey, child: _buildAmenitiesCard(context, property.amenities)),
-                                            const SizedBox(height: CRMSpacing.m),
-                                            KeyedSubtree(key: _contactsKey, child: _buildResponsiveDetailCard(context, 'Contacts & Key Management', contactsItems)),
-                                            const SizedBox(height: CRMSpacing.m),
-                                            KeyedSubtree(key: _investKey, child: _buildInvestmentOptionsCard(context, property)),
-                                            const SizedBox(height: CRMSpacing.l),
-                                            _buildRightContactSellerCard(context, property, currentUser),
-                                          ],
-                                        ),
-                                  const SizedBox(height: CRMSpacing.l),
-                                  // FULL-WIDTH SIMILAR PROPERTIES AT THE BOTTOM
-                                  KeyedSubtree(key: _similarKey, child: _buildSimilarPropertiesSection(context, property)),
-                                ],
+                            ),
+                          ],
+                        )
+                      else
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            mainCards,
+                            const SizedBox(height: 18),
+                            KeyedSubtree(
+                              key: _rightCardKey,
+                              child: _buildRightContactSellerCard(
+                                context,
+                                property,
+                                currentUser,
                               ),
                             ),
-                          ),
+                          ],
+                        ),
+                      const SizedBox(height: 22),
+
+                      // 7. Full-width Similar Properties (#pd-sim)
+                      KeyedSubtree(
+                        key: _similarKey,
+                        child: _buildSimilarPropertiesSection(
+                          context,
+                          property,
+                          onShortlistChanged: _loadShortlistState,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
                     ],
                   ),
                 ),
               ),
             ),
+
+            // Pinned Section Tabs painted ABOVE all scrollable content (including FlutterMap)
+            if (_isTabsPinned)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: Container(
+                  color: PvTokens.pageBg(context),
+                  padding: EdgeInsets.symmetric(horizontal: hPad),
+                  alignment: Alignment.center,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1260),
+                    child: PdSectionTabs(
+                      tabs: tabsList,
+                      activeId: _activeTabId,
+                      onSelect: _scrollToSectionById,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -2570,7 +3615,7 @@ class _InvestmentOptionsSectionWidgetState extends State<_InvestmentOptionsSecti
     } else if (catName.contains('industrial') || catName.contains('factory') || catName.contains('warehouse')) {
       _selectedTab = 'Industrial';
     } else if (catName.contains('land') || catName.contains('plot')) {
-      _selectedTab = 'Land & Plot';
+      _selectedTab = 'Land';
     } else {
       _selectedTab = 'Commercial';
     }
@@ -2580,89 +3625,93 @@ class _InvestmentOptionsSectionWidgetState extends State<_InvestmentOptionsSecti
   Widget build(BuildContext context) {
     final p = widget.property;
     final loc = p.areaName.isNotEmpty ? p.areaName : (p.cityName.isNotEmpty ? p.cityName : 'this Area');
-    final listing = p.listingTypeName.isNotEmpty ? p.listingTypeName : 'Rent';
+    final listing = p.listingTypeName.isNotEmpty
+        ? (p.listingTypeName[0].toUpperCase() + p.listingTypeName.substring(1).toLowerCase())
+        : 'Rent';
 
     final Map<String, List<Map<String, dynamic>>> categoryOptions = {
       'Residential': [
-        {'title': '2 BHK Flat for $listing', 'subtitle': 'In $loc', 'icon': Icons.apartment_rounded, 'keyword': '2 BHK'},
-        {'title': '3 BHK Flat for $listing', 'subtitle': 'In $loc', 'icon': Icons.home_work_rounded, 'keyword': '3 BHK'},
-        {'title': 'Villas for $listing', 'subtitle': 'In $loc', 'icon': Icons.house_rounded, 'keyword': 'Villa'},
-        {'title': 'Penthouses for $listing', 'subtitle': 'In $loc', 'icon': Icons.other_houses_rounded, 'keyword': 'Penthouse'},
+        {'title': '2 BHK Flats for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.apartment_rounded, 'keyword': '2 BHK'},
+        {'title': '3 BHK Flats for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.home_work_rounded, 'keyword': '3 BHK'},
+        {'title': 'Villas for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.house_rounded, 'keyword': 'Villa'},
+        {'title': 'Penthouses for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.other_houses_rounded, 'keyword': 'Penthouse'},
       ],
       'Commercial': [
-        {'title': 'Commercial for $listing', 'subtitle': 'In $loc', 'icon': Icons.storefront_rounded, 'keyword': 'Commercial'},
-        {'title': 'Offices for $listing', 'subtitle': 'In $loc', 'icon': Icons.business_center_rounded, 'keyword': 'Office'},
-        {'title': 'Shops for $listing', 'subtitle': 'In $loc', 'icon': Icons.shopping_bag_rounded, 'keyword': 'Shop'},
-        {'title': 'Showrooms for $listing', 'subtitle': 'In $loc', 'icon': Icons.domain_rounded, 'keyword': 'Showroom'},
+        {'title': 'Commercial for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.storefront_rounded, 'keyword': 'Commercial'},
+        {'title': 'Offices for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.business_center_rounded, 'keyword': 'Office'},
+        {'title': 'Shops for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.shopping_bag_rounded, 'keyword': 'Shop'},
+        {'title': 'Showrooms for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.domain_rounded, 'keyword': 'Showroom'},
       ],
       'Industrial': [
-        {'title': 'Industrial Shed for $listing', 'subtitle': 'In $loc', 'icon': Icons.precision_manufacturing_rounded, 'keyword': 'Industrial'},
-        {'title': 'Warehouses for $listing', 'subtitle': 'In $loc', 'icon': Icons.warehouse_rounded, 'keyword': 'Warehouse'},
-        {'title': 'Factories for $listing', 'subtitle': 'In $loc', 'icon': Icons.factory_rounded, 'keyword': 'Factory'},
+        {'title': 'Industrial Shed for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.precision_manufacturing_rounded, 'keyword': 'Industrial'},
+        {'title': 'Warehouses for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.warehouse_rounded, 'keyword': 'Warehouse'},
+        {'title': 'Factories for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.factory_rounded, 'keyword': 'Factory'},
       ],
-      'Land & Plot': [
-        {'title': 'Residential Plots for $listing', 'subtitle': 'In $loc', 'icon': Icons.landscape_rounded, 'keyword': 'Plot'},
-        {'title': 'Commercial Land for $listing', 'subtitle': 'In $loc', 'icon': Icons.terrain_rounded, 'keyword': 'Land'},
-        {'title': 'Agricultural Land for $listing', 'subtitle': 'In $loc', 'icon': Icons.grass_rounded, 'keyword': 'Agricultural'},
+      'Land': [
+        {'title': 'Residential Plots for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.landscape_rounded, 'keyword': 'Plot'},
+        {'title': 'Commercial Land for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.terrain_rounded, 'keyword': 'Land'},
+        {'title': 'Agricultural Land for $listing', 'subtitle': 'Available in $loc', 'icon': Icons.grass_rounded, 'keyword': 'Agricultural'},
       ],
     };
 
-    final currentOptions = categoryOptions[_selectedTab] ?? categoryOptions['Commercial']!;
+    final currentOptions = categoryOptions[_selectedTab] ?? categoryOptions['Residential']!;
 
-    return CRMCard(
-      padding: const EdgeInsets.all(CRMSpacing.m),
+    return PdSectionCard(
+      title: 'Explore Options in $loc',
+      subtitle: 'Other inventory in this locality',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Text(
-                  'Looking for Options to Invest in $loc',
-                  style: CRMTypography.bodyMedium.copyWith(color: CRMColors.textOf(context), fontWeight: FontWeight.bold, fontSize: 16),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: CRMSpacing.m),
-
-          // Category Selector Tabs
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          // Segmented Category Tabs (.pp-seg)
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: PvTokens.softBg(context),
+              borderRadius: BorderRadius.circular(10),
+            ),
             child: Row(
-              children: ['Residential', 'Commercial', 'Industrial', 'Land & Plot'].map((cat) {
+              children: ['Residential', 'Commercial', 'Industrial', 'Land'].map((cat) {
                 final isSelected = _selectedTab == cat;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8.0),
-                  child: InkWell(
-                    onTap: () {
-                      setState(() {
-                        _selectedTab = cat;
-                      });
-                    },
-                    borderRadius: BorderRadius.circular(20),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? CRMColors.primaryOf(context)
-                            : CRMColors.primaryOf(context).withOpacity(0.06),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: isSelected
-                              ? CRMColors.primaryOf(context)
-                              : CRMColors.primaryOf(context).withOpacity(0.2),
-                        ),
-                      ),
-                      child: Text(
-                        cat,
-                        style: TextStyle(
-                          color: isSelected ? Colors.white : CRMColors.textOf(context),
-                          fontSize: 12.5,
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                return Expanded(
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () => setState(() => _selectedTab = cat),
+                        borderRadius: BorderRadius.circular(8),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? PvTokens.panelBg(context)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                            boxShadow: isSelected
+                                ? [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.06),
+                                      blurRadius: 4,
+                                      offset: const Offset(0, 1),
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Text(
+                            cat,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  isSelected ? FontWeight.w600 : FontWeight.w500,
+                              color: isSelected
+                                  ? PvTokens.emeraldPillText(context)
+                                  : PvTokens.muted(context),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                     ),
@@ -2671,91 +3720,96 @@ class _InvestmentOptionsSectionWidgetState extends State<_InvestmentOptionsSecti
               }).toList(),
             ),
           ),
-          const SizedBox(height: CRMSpacing.m),
+          const SizedBox(height: 10),
 
-          // Option Cards Horizontal List
-          _ArrowedHScroll(
-            key: ValueKey(_selectedTab),
-            scrollStep: 211,
-            builder: (controller) => SingleChildScrollView(
-              controller: controller,
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Row(
-                children: currentOptions.map((opt) {
-                final keyword = opt['keyword'] as String;
-                return MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () {
-                        final String searchTerm = '$keyword $loc';
-                        String bhkParam = '';
-                        if (keyword.contains('2 BHK')) {
-                          bhkParam = '&bhk=2';
-                        } else if (keyword.contains('3 BHK')) {
-                          bhkParam = '&bhk=3';
-                        } else if (keyword.contains('4 BHK')) {
-                          bhkParam = '&bhk=4';
-                        }
-
-                        final String path = '/search?search=${Uri.encodeComponent(searchTerm)}&listingType=${Uri.encodeComponent(listing)}&categoryTab=${Uri.encodeComponent(_selectedTab)}$bhkParam';
-                        if (Navigator.of(context).canPop()) {
-                          Navigator.of(context).pop();
-                        }
-                        if (kIsWeb) {
-                          final currentOrigin = Uri.base.origin;
-                          final fullUrl = '$currentOrigin/#$path';
-                          launchUrl(Uri.parse(fullUrl), webOnlyWindowName: '_blank');
-                        } else {
-                          context.go(path);
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-                      child: Container(
-                        width: 195,
-                        margin: const EdgeInsets.only(right: CRMSpacing.m),
-                        padding: const EdgeInsets.all(CRMSpacing.m),
+          // Vertical Explore List (.pd-ex)
+          Column(
+            children: List.generate(currentOptions.length, (idx) {
+              final opt = currentOptions[idx];
+              final keyword = opt['keyword'] as String;
+              final catParam = _selectedTab == 'Land' ? 'Land & Plot' : _selectedTab;
+              return Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () {
+                    final String searchTerm = '$keyword $loc';
+                    String bhkParam = '';
+                    if (keyword.contains('2 BHK')) {
+                      bhkParam = '&bhk=2';
+                    } else if (keyword.contains('3 BHK')) {
+                      bhkParam = '&bhk=3';
+                    } else if (keyword.contains('4 BHK')) {
+                      bhkParam = '&bhk=4';
+                    }
+                    final String path =
+                        '/search?search=${Uri.encodeComponent(searchTerm)}&listingType=${Uri.encodeComponent(listing)}&categoryTab=${Uri.encodeComponent(catParam)}$bhkParam';
+                    if (ModalRoute.of(context) is DialogRoute &&
+                        Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    }
+                    context.go(path);
+                  },
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                  decoration: BoxDecoration(
+                    border: idx > 0
+                        ? Border(top: BorderSide(color: PvTokens.softBg(context)))
+                        : null,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 30,
+                        height: 30,
                         decoration: BoxDecoration(
-                          color: CRMColors.primaryOf(context).withOpacity(0.04),
-                          borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-                          border: Border.all(color: CRMColors.primaryOf(context).withOpacity(0.15)),
+                          color: PvTokens.emeraldPillBg(context),
+                          borderRadius: BorderRadius.circular(9),
                         ),
+                        child: Icon(
+                          opt['icon'] as IconData,
+                          size: 14,
+                          color: PvTokens.emeraldPillText(context),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: CRMColors.primaryOf(context).withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Icon(opt['icon'] as IconData, size: 20, color: CRMColors.primaryOf(context)),
-                            ),
-                            const SizedBox(height: CRMSpacing.s),
                             Text(
                               opt['title'] as String,
-                              style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context)),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: PvTokens.ink(context),
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            const SizedBox(height: 2),
                             Text(
                               opt['subtitle'] as String,
-                              style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context), fontSize: 11),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: PvTokens.muted(context),
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
                       ),
-                    ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: PvTokens.muted(context),
+                      ),
+                    ],
                   ),
-                );
-              }).toList(),
+                ),
               ),
-            ),
+              );
+            }),
           ),
         ],
       ),
@@ -2763,287 +3817,530 @@ class _InvestmentOptionsSectionWidgetState extends State<_InvestmentOptionsSecti
   }
 }
 
-Widget _buildSimilarPropertiesSection(BuildContext context, PropertyModel currentProp) {
-  final currentCatLower = currentProp.categoryName.toLowerCase();
-  final currentPropTypeLower = currentProp.propertyTypeName.toLowerCase();
-  final isCommercialOrLand = currentCatLower.contains('commercial') ||
-      currentCatLower.contains('industrial') ||
-      currentCatLower.contains('land') ||
-      currentCatLower.contains('plot') ||
-      currentPropTypeLower.contains('office') ||
-      currentPropTypeLower.contains('showroom') ||
-      currentPropTypeLower.contains('shop') ||
-      currentPropTypeLower.contains('warehouse') ||
-      currentPropTypeLower.contains('factory');
+Widget _buildSimilarPropertiesSection(
+  BuildContext context,
+  PropertyModel currentProp, {
+  VoidCallback? onShortlistChanged,
+}) {
+  return _PdSimilarPropertiesSection(
+    currentProp: currentProp,
+    onShortlistChanged: onShortlistChanged,
+  );
+}
 
-  final bhkStr = (!isCommercialOrLand && currentProp.bedrooms > 0)
-      ? '${currentProp.bedrooms} BHK '
-      : ((currentProp.propertyTypeName.isNotEmpty && currentProp.propertyTypeName != 'N/A')
-          ? '${currentProp.propertyTypeName} '
-          : '');
-  final locationStr = currentProp.areaName.isNotEmpty
-      ? currentProp.areaName
-      : (currentProp.cityName.isNotEmpty ? currentProp.cityName : 'this Area');
+class _PdSimilarPropertiesSection extends StatefulWidget {
+  final PropertyModel currentProp;
+  final VoidCallback? onShortlistChanged;
 
-  return CRMCard(
-    padding: const EdgeInsets.all(CRMSpacing.m),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Similar ${bhkStr}Properties in $locationStr',
-                    style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context), fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Suggested properties based on location, configuration & price',
-                    style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-                  ),
-                ],
-              ),
-            ),
-          ],
+  const _PdSimilarPropertiesSection({
+    required this.currentProp,
+    this.onShortlistChanged,
+  });
+
+  @override
+  State<_PdSimilarPropertiesSection> createState() =>
+      _PdSimilarPropertiesSectionState();
+}
+
+class _PdSimilarPropertiesSectionState
+    extends State<_PdSimilarPropertiesSection> {
+  final ScrollController _simScrollController = ScrollController();
+  Set<String> _likedIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadShortlist();
+  }
+
+  Future<void> _loadShortlist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList('shortlisted_properties') ?? [];
+      if (mounted) {
+        setState(() => _likedIds = list.toSet());
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleSimilarShortlist(PropertyModel p) async {
+    final willAdd = !_likedIds.contains(p.id);
+    setState(() {
+      if (willAdd) {
+        _likedIds.add(p.id);
+      } else {
+        _likedIds.remove(p.id);
+      }
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = (prefs.getStringList('shortlisted_properties') ?? []).toSet();
+      if (willAdd) {
+        list.add(p.id);
+      } else {
+        list.remove(p.id);
+      }
+      await prefs.setStringList('shortlisted_properties', list.toList());
+      if (mounted) {
+        setState(() => _likedIds = list);
+      }
+      widget.onShortlistChanged?.call();
+    } catch (_) {}
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            willAdd ? 'Property added to Shortlist!' : 'Removed from Shortlist.',
+          ),
+          duration: const Duration(seconds: 2),
         ),
-        const SizedBox(height: CRMSpacing.m),
-        FutureBuilder<List<PropertyModel>>(
-          future: PropertiesRepository().getProperties(),
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Padding(
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _simScrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollBy(double delta) {
+    if (!_simScrollController.hasClients) return;
+    final target = (_simScrollController.offset + delta)
+        .clamp(0.0, _simScrollController.position.maxScrollExtent);
+    _simScrollController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentProp = widget.currentProp;
+    final currentCatLower = currentProp.categoryName.toLowerCase();
+    final currentPropTypeLower = currentProp.propertyTypeName.toLowerCase();
+    final isCommercialOrLand = currentCatLower.contains('commercial') ||
+        currentCatLower.contains('industrial') ||
+        currentCatLower.contains('land') ||
+        currentCatLower.contains('plot') ||
+        currentPropTypeLower.contains('office') ||
+        currentPropTypeLower.contains('showroom') ||
+        currentPropTypeLower.contains('shop') ||
+        currentPropTypeLower.contains('warehouse') ||
+        currentPropTypeLower.contains('factory');
+
+    final bhkStr = (!isCommercialOrLand && currentProp.bedrooms > 0)
+        ? '${currentProp.bedrooms} BHK '
+        : ((currentProp.propertyTypeName.isNotEmpty &&
+                currentProp.propertyTypeName != 'N/A')
+            ? '${currentProp.propertyTypeName} '
+            : '');
+    final locationStr = currentProp.areaName.isNotEmpty
+        ? currentProp.areaName
+        : (currentProp.cityName.isNotEmpty ? currentProp.cityName : 'this Area');
+
+    return FutureBuilder<List<PropertyModel>>(
+      future: PropertiesRepository().getProperties(),
+      builder: (context, snapshot) {
+        final allProps = snapshot.data ?? [];
+        final similar = allProps.where((p) {
+          if (p.id == currentProp.id) return false;
+          if (isCommercialOrLand) {
+            final pCatLower = p.categoryName.toLowerCase();
+            final pTypeLower = p.propertyTypeName.toLowerCase();
+            final pIsCommercialOrLand = pCatLower.contains('commercial') ||
+                pCatLower.contains('industrial') ||
+                pCatLower.contains('land') ||
+                pCatLower.contains('plot') ||
+                pTypeLower.contains('office') ||
+                pTypeLower.contains('showroom') ||
+                pTypeLower.contains('shop') ||
+                pTypeLower.contains('warehouse') ||
+                pTypeLower.contains('factory');
+            if (!pIsCommercialOrLand) return false;
+          } else {
+            if (currentProp.bedrooms > 0) {
+              if (p.bedrooms != currentProp.bedrooms) return false;
+            } else {
+              if (currentProp.propertyTypeId.isNotEmpty &&
+                  p.propertyTypeId.isNotEmpty) {
+                if (p.propertyTypeId != currentProp.propertyTypeId) return false;
+              } else if (currentProp.categoryId.isNotEmpty &&
+                  p.categoryId.isNotEmpty) {
+                if (p.categoryId != currentProp.categoryId) return false;
+              }
+            }
+          }
+          if (currentProp.listingTypeName.isNotEmpty &&
+              p.listingTypeName.isNotEmpty) {
+            if (p.listingTypeName.toLowerCase() !=
+                currentProp.listingTypeName.toLowerCase()) {
+              return false;
+            }
+          }
+          final bool matchesArea =
+              currentProp.areaId.isNotEmpty && p.areaId == currentProp.areaId;
+          final bool matchesCity =
+              currentProp.cityId.isNotEmpty && p.cityId == currentProp.cityId;
+          return matchesArea || matchesCity;
+        }).take(10).toList();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header row matching .pd-ch in property.html
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Similar ${bhkStr}Properties in $locationStr',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: PvTokens.ink(context),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Suggested by location, configuration and price',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: PvTokens.muted(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: () => context.go('/properties'),
+                      child: Text(
+                        'View all ${allProps.length}',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: PvTokens.emeraldPillText(context),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      onTap: () => _scrollBy(-260),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: PvTokens.panelBg(context),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: PvTokens.line(context)),
+                        ),
+                        child: Icon(
+                          Icons.chevron_left_rounded,
+                          size: 18,
+                          color: PvTokens.ink2(context),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      onTap: () => _scrollBy(260),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: PvTokens.green,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (snapshot.connectionState == ConnectionState.waiting)
+              const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: Center(child: CircularProgressIndicator()),
-              );
-            }
-
-            final allProps = snapshot.data ?? [];
-            final similar = allProps.where((p) {
-              if (p.id == currentProp.id) return false;
-              if (isCommercialOrLand) {
-                final pCatLower = p.categoryName.toLowerCase();
-                final pTypeLower = p.propertyTypeName.toLowerCase();
-                final pIsCommercialOrLand = pCatLower.contains('commercial') ||
-                    pCatLower.contains('industrial') ||
-                    pCatLower.contains('land') ||
-                    pCatLower.contains('plot') ||
-                    pTypeLower.contains('office') ||
-                    pTypeLower.contains('showroom') ||
-                    pTypeLower.contains('shop') ||
-                    pTypeLower.contains('warehouse') ||
-                    pTypeLower.contains('factory');
-                if (!pIsCommercialOrLand) return false;
-              } else {
-                // Strict BHK match: if current property is a 2 BHK, strictly require p.bedrooms == 2
-                if (currentProp.bedrooms > 0) {
-                  if (p.bedrooms != currentProp.bedrooms) return false;
-                } else {
-                  if (currentProp.propertyTypeId.isNotEmpty && p.propertyTypeId.isNotEmpty) {
-                    if (p.propertyTypeId != currentProp.propertyTypeId) return false;
-                  } else if (currentProp.categoryId.isNotEmpty && p.categoryId.isNotEmpty) {
-                    if (p.categoryId != currentProp.categoryId) return false;
-                  }
-                }
-              }
-
-              if (currentProp.listingTypeName.isNotEmpty && p.listingTypeName.isNotEmpty) {
-                if (p.listingTypeName.toLowerCase() != currentProp.listingTypeName.toLowerCase()) {
-                  return false;
-                }
-              }
-
-              final bool matchesArea = currentProp.areaId.isNotEmpty && p.areaId == currentProp.areaId;
-              final bool matchesCity = currentProp.cityId.isNotEmpty && p.cityId == currentProp.cityId;
-              return matchesArea || matchesCity;
-            }).take(8).toList();
-
-            if (similar.isEmpty) {
-              return Container(
+              )
+            else if (similar.isEmpty)
+              Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(CRMSpacing.l),
+                padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
-                  color: CRMColors.backgroundOf(context),
-                  borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-                  border: Border.all(color: CRMColors.borderOf(context).withOpacity(0.5)),
+                  color: PvTokens.panelBg(context),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: PvTokens.line(context)),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.location_off_rounded, color: CRMColors.textMutedOf(context), size: 36),
-                    const SizedBox(height: CRMSpacing.s),
+                    Icon(Icons.location_off_rounded,
+                        color: PvTokens.muted(context), size: 34),
+                    const SizedBox(height: 8),
                     Text(
                       'No similar property suggestions available for this location.',
-                      style: CRMTypography.bodyMedium.copyWith(color: CRMColors.textSecondaryOf(context)),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: PvTokens.muted(context),
+                      ),
                       textAlign: TextAlign.center,
                     ),
                   ],
                 ),
-              );
-            }
-
-            return _ArrowedHScroll(
-              scrollStep: 246,
-              builder: (controller) => SingleChildScrollView(
-                controller: controller,
+              )
+            else
+              SingleChildScrollView(
+                controller: _simScrollController,
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 28),
+                padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
                   children: similar.map((p) {
-                  final String imgUrl = p.images.isNotEmpty ? p.images.first : '';
-                  final pCatLower = p.categoryName.toLowerCase();
-                  final pTypeLower = p.propertyTypeName.toLowerCase();
-                  final pIsCommercialOrLand = pCatLower.contains('commercial') ||
-                      pCatLower.contains('industrial') ||
-                      pCatLower.contains('land') ||
-                      pCatLower.contains('plot') ||
-                      pTypeLower.contains('office') ||
-                      pTypeLower.contains('showroom') ||
-                      pTypeLower.contains('shop') ||
-                      pTypeLower.contains('warehouse') ||
-                      pTypeLower.contains('factory');
+                    final String imgUrl = p.images.isNotEmpty ? p.images.first : '';
+                    final pCatLower = p.categoryName.toLowerCase();
+                    final pTypeLower = p.propertyTypeName.toLowerCase();
+                    final pIsCommercialOrLand = pCatLower.contains('commercial') ||
+                        pCatLower.contains('industrial') ||
+                        pCatLower.contains('land') ||
+                        pCatLower.contains('plot') ||
+                        pTypeLower.contains('office') ||
+                        pTypeLower.contains('showroom') ||
+                        pTypeLower.contains('shop') ||
+                        pTypeLower.contains('warehouse') ||
+                        pTypeLower.contains('factory');
 
-                  final String titleBhk = pIsCommercialOrLand
-                      ? (p.propertyTypeName.isNotEmpty && p.propertyTypeName != 'N/A'
-                          ? p.propertyTypeName
-                          : p.categoryName)
-                      : (p.bedrooms > 0 ? '${p.bedrooms} BHK ${p.propertyTypeName}' : p.propertyTypeName);
-                  final String areaText = '${p.superBuiltupArea?.toStringAsFixed(0) ?? p.carpetArea?.toStringAsFixed(0) ?? "-"} sq.ft';
-                  final String furnishedText = p.furnishingTypeName ?? 'Unfurnished';
+                    final String titleBhk = pIsCommercialOrLand
+                        ? (p.propertyTypeName.isNotEmpty && p.propertyTypeName != 'N/A'
+                            ? p.propertyTypeName
+                            : p.categoryName)
+                        : (p.bedrooms > 0
+                            ? '${p.bedrooms} BHK ${p.propertyTypeName}'
+                            : p.propertyTypeName);
+                    final String areaText =
+                        '${p.superBuiltupArea?.toStringAsFixed(0) ?? p.carpetArea?.toStringAsFixed(0) ?? "-"} sq.ft';
+                    final String furnishedText =
+                        p.furnishingTypeName ?? 'Unfurnished';
+                    final bool isRent = p.listingTypeName.toLowerCase() == 'rent';
+                    final bool isLiked = _likedIds.contains(p.id);
 
-                  return Container(
-                    width: 230,
-                    margin: const EdgeInsets.only(right: CRMSpacing.m),
-                    decoration: BoxDecoration(
-                      color: CRMColors.cardBgOf(context),
-                      borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-                      border: Border.all(color: CRMColors.borderOf(context).withOpacity(0.7)),
-                      boxShadow: CRMShadows.small,
-                    ),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-                      onTap: () {
+                    void openTarget() {
+                      if (GoRouter.maybeOf(context) != null) {
+                        context.push('/properties/${Uri.encodeComponent(p.id)}',
+                            extra: p);
+                      } else {
                         showCRMPropertyDrawer(context, p);
-                      },
+                      }
+                    }
+
+                    return Container(
+                      width: 240,
+                      margin: const EdgeInsets.only(right: 14),
+                      decoration: BoxDecoration(
+                        color: PvTokens.panelBg(context),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: PvTokens.line(context)),
+                      ),
+                      clipBehavior: Clip.antiAlias,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          ClipRRect(
-                            borderRadius: const BorderRadius.vertical(top: Radius.circular(CRMBorderRadius.card)),
-                            child: Stack(
-                              children: [
-                                Container(
-                                  height: 125,
-                                  width: double.infinity,
-                                  color: Colors.grey.shade200,
-                                  child: imgUrl.isNotEmpty
-                                      ? CrmNetworkImage(
-                                          url: imgUrl,
-                                          fit: BoxFit.cover,
-                                          height: 125,
-                                          width: double.infinity,
-                                          cacheLogicalWidth: 230,
-                                          error: (_) => Center(
-                                            child: Icon(Icons.home_work_outlined, size: 36, color: Colors.grey.shade400),
+                          Stack(
+                            children: [
+                              Container(
+                                height: 130,
+                                width: double.infinity,
+                                color: PvTokens.softBg(context),
+                                child: imgUrl.isNotEmpty
+                                    ? CrmNetworkImage(
+                                        url: imgUrl,
+                                        fit: BoxFit.cover,
+                                        height: 130,
+                                        width: 240,
+                                        cacheLogicalWidth: 240,
+                                        error: (_) => Center(
+                                          child: Text(
+                                            'No photos yet',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: PvTokens.muted(context),
+                                            ),
                                           ),
-                                        )
-                                      : Center(
-                                          child: Icon(Icons.home_work_outlined, size: 36, color: Colors.grey.shade400),
                                         ),
-                                ),
-                                Positioned(
-                                  top: 8,
-                                  left: 8,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: CRMColors.success,
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.check_circle_rounded, size: 10, color: Colors.white),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          'Verified',
-                                          style: CRMTypography.captionBold.copyWith(color: Colors.white, fontSize: 10),
+                                      )
+                                    : Center(
+                                        child: Text(
+                                          'No photos yet',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: PvTokens.muted(context),
+                                          ),
                                         ),
-                                      ],
+                                      ),
+                              ),
+                              Positioned(
+                                top: 8,
+                                left: 8,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF16A34A),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Text(
+                                    '✓ Verified',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              Positioned(
+                                top: 8,
+                                right: 8,
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    onTap: () => _toggleSimilarShortlist(p),
+                                    child: Container(
+                                      width: 28,
+                                      height: 28,
+                                      decoration: BoxDecoration(
+                                        color: PvTokens.panelBg(context),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Center(
+                                        child: Icon(
+                                          Icons.favorite_rounded,
+                                          size: 14,
+                                          color: isLiked
+                                              ? PvTokens.rose
+                                              : const Color(0xFF94A3B8),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           Padding(
-                            padding: const EdgeInsets.all(CRMSpacing.s),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  '₹${BudgetFormatter.format(p.price)}',
-                                  style: CRMTypography.sectionTitle.copyWith(
-                                    color: CRMColors.textOf(context),
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
+                                Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '₹${BudgetFormatter.format(p.price)}',
+                                        style: TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w700,
+                                          color: PvTokens.isDark(context)
+                                              ? AppShellTokens.emeraldLightText
+                                              : const Color(0xFF16A34A),
+                                        ),
+                                      ),
+                                      if (isRent)
+                                        TextSpan(
+                                          text: ' /mo',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: PvTokens.muted(context),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
                                   titleBhk,
-                                  style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context)),
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: PvTokens.ink(context),
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 Text(
-                                  '${p.areaName}, ${p.cityName}',
-                                  style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context), fontSize: 11),
+                                  '⌖ ${p.areaName}, ${p.cityName}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: PvTokens.muted(context),
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                const SizedBox(height: CRMSpacing.xs),
-                                Row(
-                                  children: [
-                                    Text(
-                                      furnishedText,
-                                      style: TextStyle(color: CRMColors.textSecondaryOf(context), fontSize: 10, fontWeight: FontWeight.w600),
-                                    ),
-                                    const Text(' • ', style: TextStyle(fontSize: 10)),
-                                    Text(
-                                      areaText,
-                                      style: TextStyle(color: CRMColors.textSecondaryOf(context), fontSize: 10, fontWeight: FontWeight.w600),
-                                    ),
-                                  ],
+                                Text(
+                                  '$furnishedText · $areaText',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: PvTokens.muted(context),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
-                                const SizedBox(height: CRMSpacing.s),
-                                CRMButton(
-                                  label: 'Contact',
-                                  height: 32,
-                                  onPressed: () {
-                                    showCRMPropertyDrawer(context, p);
-                                  },
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton(
+                                    onPressed: openTarget,
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(0, 32),
+                                      padding: EdgeInsets.zero,
+                                      side: BorderSide(
+                                          color: PvTokens.line(context)),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(8)),
+                                      foregroundColor: PvTokens.ink(context),
+                                    ),
+                                    child: const Text(
+                                      'Details',
+                                      style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  );
-                }).toList(),
+                    );
+                  }).toList(),
                 ),
               ),
-            );
-          },
-        ),
-      ],
-    ),
-  );
+          ],
+        );
+      },
+    );
+  }
 }
 
 class _ArrowedHScroll extends StatefulWidget {
@@ -3307,4 +4604,22 @@ class _CRMVideoSliderState extends State<CRMVideoSlider> {
       },
     );
   }
+}
+
+String _drawerShareHeadline(PropertyModel p) {
+  final cat = '${p.categoryName} ${p.propertyTypeName}'.toLowerCase();
+  final type = p.propertyTypeName.trim();
+  final typeOk = type.isNotEmpty &&
+      type.toUpperCase() != 'N/A' &&
+      !type.toLowerCase().contains('bhk') &&
+      !type.toLowerCase().contains('bedroom');
+  if (cat.contains('industrial')) return typeOk ? type : 'Industrial';
+  if (cat.contains('land') || cat.contains('plot')) {
+    return typeOk ? type : 'Plot';
+  }
+  if (cat.contains('commercial')) return typeOk ? type : 'Commercial';
+  final config = p.configurationName?.trim();
+  if (config != null && config.isNotEmpty) return config;
+  if (p.bedrooms > 0) return '${p.bedrooms} BHK';
+  return typeOk ? type : 'Property';
 }

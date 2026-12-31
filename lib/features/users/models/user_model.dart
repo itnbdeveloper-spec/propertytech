@@ -28,6 +28,7 @@ class UserModel {
   final bool isActive;
   final String? profilePhoto;
   final String? createdAt;
+  final String? lastLoginAt;
   final String? adminId;
   final String? organizationId;
   final String? organizationName;
@@ -44,6 +45,7 @@ class UserModel {
     required this.isActive,
     this.profilePhoto,
     this.createdAt,
+    this.lastLoginAt,
     this.adminId,
     this.organizationId,
     this.organizationName,
@@ -80,6 +82,11 @@ class UserModel {
       isActive: json['is_active'] ?? true,
       profilePhoto: json['profile_photo'],
       createdAt: json['created_at'],
+      lastLoginAt: (json['last_login_at'] ??
+              json['last_login'] ??
+              json['lastLoginAt'] ??
+              json['lastLogin'])
+          ?.toString(),
       adminId: adminId,
       organizationId: json['organization_id'] as String?,
       organizationName: json['organization_name']?.toString() ?? org?['name']?.toString(),

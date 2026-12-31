@@ -1,14 +1,26 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:go_router/go_router.dart';
-import '../../../core/theme/theme_manager.dart';
-import '../../../core/theme/theme_presets.dart';
-import '../../../core/security/role_guard.dart';
-import '../../auth/bloc/auth_bloc.dart';
-import '../../telecaller/widgets/telecaller_availability_toggle.dart';
-import 'package:propkart/core/design_system/tokens/app_breakpoints.dart';
-import 'package:propkart/features/search/widgets/ai_search_field.dart';
+import 'dart:ui';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
+import '../../../core/security/role_guard.dart';
+import '../../../core/theme/theme_manager.dart';
+import '../../search/widgets/ai_search_field.dart';
+import '../../telecaller/widgets/telecaller_availability_toggle.dart';
+import 'header/account_menu_button.dart';
+import 'header/create_action_menu.dart';
+import 'header/header_icon_badge_button.dart';
+import 'header/header_icons.dart';
+import 'header/header_popover_anchor.dart';
+import 'header/keyboard_shortcuts_dialog.dart';
+import 'header/notifications_popover.dart';
+import 'header/sidebar_toggle_button.dart';
+
+/// PropKart top application header (`.topbar`), composed from modular header
+/// widgets (`SidebarToggleButton`, `AiSearchField`, `CreateActionMenu`,
+/// `NotificationsActionMenu`, `HeaderIconBadgeButton`, and `AccountMenuButton`).
 class ModernTopBar extends StatefulWidget {
   final VoidCallback onToggleSidebar;
   final VoidCallback? onQuickAdd;
@@ -19,6 +31,22 @@ class ModernTopBar extends StatefulWidget {
   final int unreadMessages;
   final String userName;
   final String userRole;
+  final String userEmail;
+  final bool isSidebarCollapsed;
+  final bool isMessagesActive;
+  final bool Function(String action)? canAction;
+  final List<dynamic>? notifications;
+  final bool isLoadingNotifications;
+  final bool hasMoreNotifications;
+  final VoidCallback? onNotificationsOpened;
+  final VoidCallback? onLoadMoreNotifications;
+  final VoidCallback? onViewAllNotifications;
+  final ValueChanged<String>? onMarkNotificationRead;
+  final VoidCallback? onMarkAllNotificationsRead;
+  final ValueChanged<String>? onDeleteNotification;
+  final ValueChanged<dynamic>? onNotificationTap;
+  final bool? browserNotificationPermissionGranted;
+  final Future<void> Function()? onRequestBrowserNotificationPermission;
   final TextEditingController? searchController;
   final FocusNode? searchFocusNode;
   final LayerLink? searchLayerLink;
@@ -26,6 +54,8 @@ class ModernTopBar extends StatefulWidget {
   final ValueChanged<String>? onSearchSubmitted;
   final VoidCallback? onSearchOpened;
   final VoidCallback? onSearchCleared;
+  final String? currentRoute;
+  final Object? searchTapGroupId;
 
   const ModernTopBar({
     super.key,
@@ -38,6 +68,22 @@ class ModernTopBar extends StatefulWidget {
     this.unreadMessages = 0,
     this.userName = 'Super Administrator',
     this.userRole = 'Super Admin',
+    this.userEmail = '',
+    this.isSidebarCollapsed = false,
+    this.isMessagesActive = false,
+    this.canAction,
+    this.notifications,
+    this.isLoadingNotifications = false,
+    this.hasMoreNotifications = false,
+    this.onNotificationsOpened,
+    this.onLoadMoreNotifications,
+    this.onViewAllNotifications,
+    this.onMarkNotificationRead,
+    this.onMarkAllNotificationsRead,
+    this.onDeleteNotification,
+    this.onNotificationTap,
+    this.browserNotificationPermissionGranted,
+    this.onRequestBrowserNotificationPermission,
     this.searchController,
     this.searchFocusNode,
     this.searchLayerLink,
@@ -45,6 +91,8 @@ class ModernTopBar extends StatefulWidget {
     this.onSearchSubmitted,
     this.onSearchOpened,
     this.onSearchCleared,
+    this.currentRoute,
+    this.searchTapGroupId,
   });
 
   @override
@@ -52,465 +100,66 @@ class ModernTopBar extends StatefulWidget {
 }
 
 class _ModernTopBarState extends State<ModernTopBar> {
+  final HeaderMenuCoordinator _menuCoordinator = HeaderMenuCoordinator();
   bool _isSearchExpanded = false;
 
-  void _showSetDefaultThemeDialog(BuildContext context) {
-    final themeManager = ThemeManager();
-    final isDark = themeManager.isDarkMode;
-    final primaryColor = themeManager.primaryColor;
-    String selectedThemeId = themeManager.systemDefaultThemeId;
-
-    showDialog<void>(
-      context: context,
-      builder: (dialogCtx) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(
-                  color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
-                ),
-              ),
-              titlePadding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-              actionsPadding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
-              title: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: primaryColor.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      Icons.palette_outlined,
-                      color: primaryColor,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Set System Default Theme',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Select the default theme for all visitors & users',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: CRMBreakpoints.adaptiveWidth(context, 440),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final theme in themeManager.availableThemes) ...[
-                      InkWell(
-                        onTap: () {
-                          setDialogState(() {
-                            selectedThemeId = theme.id;
-                          });
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          decoration: BoxDecoration(
-                            color: selectedThemeId == theme.id
-                                ? primaryColor.withValues(alpha: isDark ? 0.15 : 0.08)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: selectedThemeId == theme.id
-                                  ? primaryColor
-                                  : (isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2)),
-                              width: selectedThemeId == theme.id ? 1.5 : 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Radio<String>(
-                                value: theme.id,
-                                groupValue: selectedThemeId,
-                                activeColor: primaryColor,
-                                onChanged: (val) {
-                                  if (val != null) {
-                                    setDialogState(() => selectedThemeId = val);
-                                  }
-                                },
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Text(
-                                          theme.name,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13.5,
-                                            color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                                          ),
-                                        ),
-                                        if (themeManager.isSystemDefault(theme.id)) ...[
-                                          const SizedBox(width: 8),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFF159B73).withValues(alpha: 0.15),
-                                              borderRadius: BorderRadius.circular(4),
-                                            ),
-                                            child: const Text(
-                                              'CURRENT DEFAULT',
-                                              style: TextStyle(
-                                                fontSize: 9,
-                                                fontWeight: FontWeight.bold,
-                                                color: Color(0xFF159B73),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      theme.description,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Row(
-                                children: [
-                                  for (int i = 0; i < theme.previewColors.length.clamp(0, 4); i++)
-                                    Container(
-                                      width: 14,
-                                      height: 14,
-                                      margin: const EdgeInsets.only(left: 3),
-                                      decoration: BoxDecoration(
-                                        color: theme.previewColors[i],
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogCtx).pop(),
-                  child: Text(
-                    'Cancel',
-                    style: TextStyle(
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                    ),
-                  ),
-                ),
-                ElevatedButton.icon(
-                  onPressed: () async {
-                    await themeManager.setSystemDefaultTheme(selectedThemeId);
-                    if (dialogCtx.mounted) {
-                      Navigator.of(dialogCtx).pop();
-                    }
-                    if (context.mounted) {
-                      final selectedPreset = AppThemePresets.getById(selectedThemeId);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Theme "${selectedPreset.name}" is now set as the system default!'),
-                          backgroundColor: const Color(0xFF159B73),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.star_rounded, size: 16),
-                  label: const Text(
-                    'Make it as Default',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryColor,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleGlobalKey);
   }
 
-  void _showUserDropdown(BuildContext buttonContext) {
-    final themeManager = ThemeManager();
-    final isDark = themeManager.isDarkMode;
-    final primaryColor = themeManager.primaryColor;
-    final renderBox = buttonContext.findRenderObject() as RenderBox?;
-    final offset = renderBox?.localToGlobal(Offset.zero) ?? Offset.zero;
-    final size = renderBox?.size ?? Size.zero;
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
+    _menuCoordinator.dispose();
+    super.dispose();
+  }
 
-    final router = GoRouter.of(buttonContext);
-    final authBloc = buttonContext.read<AuthBloc>();
-    final isSuperAdmin = widget.userRole.toLowerCase().contains('admin');
+  bool _isEditingText() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return false;
+    return focusContext.widget is EditableText ||
+        focusContext.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
 
-    showMenu<void>(
-      context: buttonContext,
-      position: RelativeRect.fromLTRB(
-        offset.dx,
-        offset.dy + size.height + 8,
-        offset.dx + size.width,
-        0,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
-          width: 1,
-        ),
-      ),
-      color: isDark ? const Color(0xFF1E293B) : Colors.white,
-      elevation: 8,
-      items: <PopupMenuEntry<void>>[
-        // 1. User Header Details
-        PopupMenuItem<void>(
-          enabled: false,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: primaryColor.withValues(alpha: 0.15),
-                child: Text(
-                  widget.userName.isNotEmpty
-                      ? widget.userName
-                          .trim()
-                          .split(' ')
-                          .map((e) => e.isNotEmpty ? e[0] : '')
-                          .take(2)
-                          .join()
-                          .toUpperCase()
-                      : 'SA',
-                  style: TextStyle(
-                    color: primaryColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    widget.userName.isNotEmpty ? widget.userName : 'Super Administrator',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: primaryColor.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      widget.userRole.isNotEmpty ? widget.userRole : 'Super Admin',
-                      style: TextStyle(
-                        color: primaryColor,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              ),
-            ],
-          ),
-        ),
-        const PopupMenuDivider(height: 1),
+  bool _handleGlobalKey(KeyEvent event) {
+    if (!mounted || event is! KeyDownEvent) return false;
+    final key = event.logicalKey;
+    final pressed = HardwareKeyboard.instance.logicalKeysPressed;
+    final hasCtrlOrMeta = pressed.contains(LogicalKeyboardKey.controlLeft) ||
+        pressed.contains(LogicalKeyboardKey.controlRight) ||
+        pressed.contains(LogicalKeyboardKey.metaLeft) ||
+        pressed.contains(LogicalKeyboardKey.metaRight);
 
-        // 2. Default Theme Selector (Super Admin Provision)
-        if (isSuperAdmin) ...[
-          PopupMenuItem<void>(
-            onTap: () {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                _showSetDefaultThemeDialog(buttonContext);
-              });
-            },
-            child: Row(
-              children: [
-                Icon(Icons.palette_outlined, size: 18, color: primaryColor),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Set Default Theme',
-                        style: TextStyle(
-                          color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        themeManager.defaultTheme.name,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: primaryColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    'DEFAULT',
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.bold,
-                      color: primaryColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const PopupMenuDivider(height: 1),
-        ],
+    if (hasCtrlOrMeta && key == LogicalKeyboardKey.keyK) {
+      _menuCoordinator.close();
+      widget.searchFocusNode?.requestFocus();
+      widget.onSearchOpened?.call();
+      return true;
+    }
 
-        // 3. Quick Dark Mode Switch
-        PopupMenuItem<void>(
-          enabled: RoleGuard.canAction(
-            isDark ? 'page.settings.appearance.light' : 'page.settings.appearance.dark',
-          ),
-          onTap: () {
-            ThemeManager().toggleTheme();
-          },
-          child: Row(
-            children: [
-              Icon(
-                isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                size: 18,
-                color: isDark ? const Color(0xFFF59E0B) : const Color(0xFF68738A),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-                style: TextStyle(
-                  color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ),
-        ),
+    if (key == LogicalKeyboardKey.escape && _menuCoordinator.value != null) {
+      _menuCoordinator.close();
+      return true;
+    }
 
-        // 4. Settings option
-        PopupMenuItem<void>(
-          onTap: () {
-            router.go('/settings');
-          },
-          child: Row(
-            children: [
-              Icon(
-                Icons.settings_outlined,
-                size: 18,
-                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'Settings',
-                style: TextStyle(
-                  color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ),
-        ),
+    if (_isEditingText()) return false;
 
-        const PopupMenuDivider(height: 1),
+    if (key == LogicalKeyboardKey.slash) {
+      _menuCoordinator.close();
+      widget.searchFocusNode?.requestFocus();
+      widget.onSearchOpened?.call();
+      return true;
+    }
 
-        // 5. Slide-down Logout Button
-        PopupMenuItem<void>(
-          onTap: () {
-            if (widget.onLogout != null) {
-              widget.onLogout!();
-            } else {
-              authBloc.add(LogoutRequested());
-            }
-          },
-          child: const Row(
-            children: [
-              Icon(
-                Icons.logout_rounded,
-                size: 18,
-                color: Color(0xFFE11D48),
-              ),
-              SizedBox(width: 10),
-              Text(
-                'Logout',
-                style: TextStyle(
-                  color: Color(0xFFE11D48),
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+    if (event.character == '?') {
+      _menuCoordinator.close();
+      KeyboardShortcutsDialog.show(context);
+      return true;
+    }
+
+    return false;
   }
 
   Widget _wrapMobileSafeBar({
@@ -518,163 +167,135 @@ class _ModernTopBarState extends State<ModernTopBar> {
     required Widget child,
   }) {
     return Material(
-      color: isDark ? const Color(0xFF0F172A) : Colors.white,
+      color: isDark
+          ? AppShellTokens.darkTopbarGlass
+          : AppShellTokens.lightSurface,
       child: SafeArea(bottom: false, child: child),
     );
   }
 
-  Widget _headerIconButton({
-    required VoidCallback? onPressed,
-    required Widget icon,
-    required String tooltip,
-    required bool compact,
-    double splashRadius = 22,
-  }) {
-    return IconButton(
-      onPressed: onPressed,
-      icon: icon,
-      tooltip: tooltip,
-      splashRadius: compact ? 18 : splashRadius,
-      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
-      visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
-      constraints: compact
-          ? const BoxConstraints.tightFor(width: 40, height: 40)
-          : const BoxConstraints(minWidth: 48, minHeight: 48),
-      style: compact
-          ? IconButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              minimumSize: const Size(40, 40),
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-            )
-          : null,
+  Widget _buildSearchField({bool dense = false, bool autofocus = false}) {
+    final field = AiSearchField(
+      controller: widget.searchController,
+      focusNode: widget.searchFocusNode,
+      onChanged: widget.onSearchChanged,
+      onSubmitted: widget.onSearchSubmitted,
+      onOpened: widget.onSearchOpened,
+      onClear: widget.onSearchCleared,
+      dense: dense,
+      autofocus: autofocus,
+      tapGroupId: widget.searchTapGroupId,
+    );
+
+    final Widget wrappedField = widget.searchLayerLink != null
+        ? CompositedTransformTarget(
+            link: widget.searchLayerLink!,
+            child: field,
+          )
+        : field;
+
+    if (dense) return wrappedField;
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: AppShellTokens.aiSearchMaxWidth,
+        ),
+        child: wrappedField,
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final themeManager = ThemeManager();
-    final isDark = themeManager.isDarkMode;
+    final isDark = Theme.of(context).brightness == Brightness.dark ||
+        themeManager.isDarkMode;
     final primaryColor = themeManager.primaryColor;
-    final double screenWidth = MediaQuery.of(context).size.width;
-    final bool isMobile = screenWidth < 768;
-    final bool isSmallMobile = screenWidth < 600;
-    final bool isTablet = screenWidth >= 768 && screenWidth < 1024;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isMobile = screenWidth < 768;
+    final isSmallMobile = screenWidth < 600;
+    final isTablet = screenWidth >= 768 && screenWidth < 1024;
 
-    final initials = widget.userName.isNotEmpty
-        ? widget.userName
-            .trim()
-            .split(' ')
-            .map((e) => e.isNotEmpty ? e[0] : '')
-            .take(2)
-            .join()
-            .toUpperCase()
-        : 'SA';
-
-    // Collapsed or expanded search view on small mobile screens
     if (isSmallMobile && _isSearchExpanded) {
-      return _wrapMobileSafeBar(
-        isDark: isDark,
-        child: Container(
-          height: 56,
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0F172A) : Colors.white,
-            border: Border(
-              bottom: BorderSide(
-                color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
-                width: 1,
+      return AppShellTokens.applyHeaderTypography(
+        context,
+        _wrapMobileSafeBar(
+          isDark: isDark,
+          child: Container(
+            height: AppShellTokens.mobileTopBarHeight,
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: AppShellTokens.topbarBg(isDark),
+              border: Border(
+                bottom: BorderSide(
+                  color: AppShellTokens.topbarBorder(isDark),
+                  width: 1,
+                ),
               ),
             ),
-          ),
-          child: Row(
-            children: [
-              _headerIconButton(
-                compact: true,
-                tooltip: 'Back',
-                onPressed: () {
-                  setState(() => _isSearchExpanded = false);
-                },
-                icon: Icon(
-                  Icons.arrow_back_rounded,
-                  color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                  size: 22,
-                ),
-              ),
-              Expanded(
-                child: widget.searchLayerLink != null
-                    ? CompositedTransformTarget(
-                        link: widget.searchLayerLink!,
-                        child: AiSearchField(
-                          controller: widget.searchController,
-                          focusNode: widget.searchFocusNode,
-                          onChanged: widget.onSearchChanged,
-                          onSubmitted: widget.onSearchSubmitted,
-                          onOpened: widget.onSearchOpened,
-                          onClear: widget.onSearchCleared,
-                          dense: true,
-                          autofocus: true,
-                        ),
-                      )
-                    : AiSearchField(
-                        controller: widget.searchController,
-                        focusNode: widget.searchFocusNode,
-                        onChanged: widget.onSearchChanged,
-                        onSubmitted: widget.onSearchSubmitted,
-                        onOpened: widget.onSearchOpened,
-                        onClear: widget.onSearchCleared,
-                        dense: true,
-                        autofocus: true,
-                      ),
-              ),
-              if (widget.searchController != null && widget.searchController!.text.isNotEmpty)
-                _headerIconButton(
-                  compact: true,
-                  tooltip: 'Clear',
-                  onPressed: () => widget.onSearchCleared?.call(),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Back',
+                  onPressed: () => setState(() => _isSearchExpanded = false),
                   icon: Icon(
-                    Icons.close_rounded,
-                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                    size: 20,
+                    Icons.arrow_back_rounded,
+                    color: AppShellTokens.textPrimary(isDark),
+                    size: 22,
                   ),
                 ),
-            ],
+                Expanded(
+                  child: _buildSearchField(dense: true, autofocus: true),
+                ),
+                if (widget.searchController != null &&
+                    widget.searchController!.text.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Clear',
+                    onPressed: () => widget.onSearchCleared?.call(),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      color: AppShellTokens.textMuted(isDark),
+                      size: 20,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       );
     }
 
-    final bar = Container(
-      height: isMobile ? 56 : 74,
+    final barContent = Container(
+      height: isMobile
+          ? AppShellTokens.mobileTopBarHeight
+          : AppShellTokens.topBarHeight,
       width: double.infinity,
-      padding: EdgeInsets.symmetric(horizontal: isMobile ? 6 : 20),
+      padding: EdgeInsets.symmetric(
+        horizontal: isMobile
+            ? AppShellTokens.topBarMobileHorizontalPadding
+            : AppShellTokens.topBarHorizontalPadding,
+      ),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        color: AppShellTokens.topbarBg(isDark),
         border: Border(
           bottom: BorderSide(
-            color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
+            color: AppShellTokens.topbarBorder(isDark),
             width: 1,
           ),
         ),
       ),
       child: Row(
         children: [
-          // ── Sidebar Toggle ─────────────────────────────────
-          _headerIconButton(
-            compact: isMobile,
+          SidebarToggleButton(
             onPressed: widget.onToggleSidebar,
-            icon: Icon(
-              Icons.menu_rounded,
-              color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-              size: isMobile ? 22 : 24,
-            ),
-            tooltip: 'Toggle Menu',
-            splashRadius: 22,
+            isCollapsed: widget.isSidebarCollapsed,
+            compact: isMobile,
           ),
-          SizedBox(width: isMobile ? 2 : 6),
+          SizedBox(width: isMobile ? 4 : AppShellTokens.topBarGap),
 
-          // Brand name on mobile when search is collapsed
           if (isSmallMobile) ...[
             Expanded(
               child: Text(
@@ -682,428 +303,158 @@ class _ModernTopBarState extends State<ModernTopBar> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w700,
                   fontSize: 16,
                   color: primaryColor,
                   letterSpacing: -0.3,
                 ),
               ),
             ),
-            _headerIconButton(
-              compact: true,
-              icon: Icon(
-                Icons.auto_awesome_rounded,
-                color: isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E),
-                size: 22,
-              ),
+            IconButton(
+              tooltip: 'AI Search',
               onPressed: () {
                 setState(() => _isSearchExpanded = true);
                 widget.onSearchOpened?.call();
               },
-              tooltip: 'AI Search',
+              icon: const AiSparkleIcon(size: 20),
             ),
           ] else ...[
-            // ── Search Bar on Tablet/Desktop ─────────────────────
-            Expanded(
-              child: widget.searchLayerLink != null
-                  ? CompositedTransformTarget(
-                      link: widget.searchLayerLink!,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 520),
-                        child: AiSearchField(
-                          controller: widget.searchController,
-                          focusNode: widget.searchFocusNode,
-                          onChanged: widget.onSearchChanged,
-                          onSubmitted: widget.onSearchSubmitted,
-                          onOpened: widget.onSearchOpened,
-                          onClear: widget.onSearchCleared,
-                        ),
-                      ),
-                    )
-                  : ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 520),
-                      child: AiSearchField(
-                        controller: widget.searchController,
-                        focusNode: widget.searchFocusNode,
-                        onChanged: widget.onSearchChanged,
-                        onSubmitted: widget.onSearchSubmitted,
-                        onOpened: widget.onSearchOpened,
-                        onClear: widget.onSearchCleared,
-                      ),
-                    ),
-            ),
-            SizedBox(width: isMobile ? 6 : 12),
+            Expanded(child: _buildSearchField()),
+            SizedBox(width: isMobile ? 8 : AppShellTokens.topBarGap),
           ],
 
-          // ── Right Side Actions ─────────────────────────────
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerRight,
             child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Telecaller 2-State Availability Switch (ACTIVE / INACTIVE)
-              if (RoleGuard.isTelecaller(widget.userRole) || RoleGuard.isSales(widget.userRole)) ...[
-                TelecallerAvailabilityToggle(
-                  compact: isMobile,
-                  isReadOnly: RoleGuard.isSales(widget.userRole),
-                  showTimer: !RoleGuard.isSales(widget.userRole),
-                ),
-                const SizedBox(width: 8),
-              ],
-              if (!isMobile) ...[
-                SizedBox(
-                  width: 38,
-                  height: 38,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: primaryColor,
-                      borderRadius: BorderRadius.circular(19),
-                      boxShadow: [
-                        BoxShadow(
-                          color: primaryColor.withValues(alpha: 0.35),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Builder(
-                      builder: (btnContext) => IconButton(
-                        icon: const Icon(
-                          Icons.add_rounded,
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 38,
-                          height: 38,
-                        ),
-                        style: IconButton.styleFrom(
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: EdgeInsets.zero,
-                        ),
-                        onPressed: widget.onQuickAdd ?? () => _showQuickAddModal(btnContext),
-                        tooltip: 'Quick Add',
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-              ],
-
-              // Notifications with Badge
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  _headerIconButton(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (RoleGuard.isTelecaller(widget.userRole) ||
+                    RoleGuard.isSales(widget.userRole)) ...[
+                  TelecallerAvailabilityToggle(
                     compact: isMobile,
-                    onPressed: widget.onNotificationsTap ??
-                        () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Notifications panel'),
-                              duration: Duration(seconds: 1),
-                            ),
-                          );
-                        },
-                    icon: Icon(
-                      Icons.notifications_none_rounded,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                      size: 22,
+                    isReadOnly: RoleGuard.isSales(widget.userRole),
+                    showTimer: !RoleGuard.isSales(widget.userRole),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                if (!isMobile) ...[
+                  CreateActionMenu(
+                    coordinator: _menuCoordinator,
+                    onQuickAddOverride: widget.onQuickAdd,
+                  ),
+                  const SizedBox(width: AppShellTokens.topActionsGap),
+                ],
+                if (!isMobile && widget.notifications != null)
+                  NotificationsActionMenu(
+                    coordinator: _menuCoordinator,
+                    unreadCount: widget.unreadNotifications,
+                    notifications: widget.notifications!,
+                    isLoading: widget.isLoadingNotifications,
+                    hasMore: widget.hasMoreNotifications,
+                    compact: isMobile,
+                    onOpened: widget.onNotificationsOpened,
+                    onLoadMore: widget.onLoadMoreNotifications,
+                    onViewAll: widget.onViewAllNotifications,
+                    onMarkRead: widget.onMarkNotificationRead,
+                    onMarkAllRead: widget.onMarkAllNotificationsRead,
+                    onDelete: widget.onDeleteNotification,
+                    onNotificationTap: widget.onNotificationTap,
+                    browserPermissionGranted:
+                        widget.browserNotificationPermissionGranted,
+                    onRequestBrowserPermission:
+                        widget.onRequestBrowserNotificationPermission,
+                    navigationKey: widget.currentRoute,
+                  )
+                else
+                  HeaderIconBadgeButton(
+                    icon: Icons.notifications_none_rounded,
+                    customIcon: HeaderBellIcon(
+                      color: AppShellTokens.textSecondary(isDark),
                     ),
                     tooltip: 'Notifications',
-                    splashRadius: 20,
-                  ),
-                  if (widget.unreadNotifications > 0)
-                    Positioned(
-                      top: isMobile ? 4 : 8,
-                      right: isMobile ? 4 : 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFE11D48),
-                          shape: BoxShape.circle,
-                        ),
-                        constraints: const BoxConstraints(
-                          minWidth: 8,
-                          minHeight: 8,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-
-              // Messages with Badge
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  _headerIconButton(
+                    badgeCount: widget.unreadNotifications,
+                    badgeColor: AppShellTokens.badgeRed,
                     compact: isMobile,
-                    onPressed: widget.onMessagesTap ??
-                        () {
-                          context.go('/messages');
-                        },
-                    icon: Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                      size: 20,
-                    ),
-                    tooltip: 'Messages',
-                    splashRadius: 20,
+                    animateBellOnUnread: true,
+                    navigationKey: widget.currentRoute,
+                    onPressed: () {
+                      _menuCoordinator.close();
+                      if (widget.onNotificationsTap != null) {
+                        widget.onNotificationsTap!();
+                      } else {
+                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                          const SnackBar(
+                            content: Text('Notifications panel'),
+                            duration: Duration(seconds: 1),
+                          ),
+                        );
+                      }
+                    },
                   ),
-                  if (widget.unreadMessages > 0)
-                    Positioned(
-                      top: isMobile ? 4 : 8,
-                      right: isMobile ? 4 : 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF3B82F6),
-                          shape: BoxShape.circle,
-                        ),
-                        constraints: const BoxConstraints(
-                          minWidth: 8,
-                          minHeight: 8,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              SizedBox(width: isMobile ? 2 : 8),
-
-              // Divider before Profile
-              if (!isMobile)
-                Container(
-                  height: 28,
-                  width: 1,
-                  margin: const EdgeInsets.symmetric(horizontal: 6),
-                  color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
-                ),
-
-              // Super Admin Profile Toggle (Slides down logout menu)
-              Builder(
-                builder: (buttonContext) => InkWell(
-                  onTap: () => _showUserDropdown(buttonContext),
-                  borderRadius: BorderRadius.circular(20),
-                  hoverColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F4F9),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: isMobile ? 2 : 6,
-                      vertical: 4,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircleAvatar(
-                          radius: isMobile ? 15 : 17,
-                          backgroundColor: primaryColor.withValues(alpha: 0.15),
-                          child: Text(
-                            initials,
-                            style: TextStyle(
-                              color: primaryColor,
-                              fontWeight: FontWeight.bold,
-                              fontSize: isMobile ? 11 : 12,
-                            ),
-                          ),
-                        ),
-                        if (!isMobile && !isTablet) ...[
-                          const SizedBox(width: 8),
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                widget.userName.isNotEmpty ? widget.userName : 'Super Administrator',
-                                style: TextStyle(
-                                  color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                widget.userRole.isNotEmpty ? widget.userRole : 'Super Admin',
-                                style: TextStyle(
-                                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 16,
-                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                          ),
-                        ],
-                      ],
-                    ),
+                SizedBox(width: isMobile ? 6 : AppShellTokens.topActionsGap),
+                HeaderIconBadgeButton(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  customIcon: HeaderMessagesIcon(
+                    color: widget.isMessagesActive
+                        ? (isDark
+                            ? AppShellTokens.emeraldLightText
+                            : AppShellTokens.emerald)
+                        : AppShellTokens.textSecondary(isDark),
                   ),
+                  tooltip: 'Messages',
+                  badgeCount: widget.unreadMessages,
+                  badgeColor: AppShellTokens.badgeGreen,
+                  isActive: widget.isMessagesActive,
+                  compact: isMobile,
+                  onPressed: () {
+                    _menuCoordinator.close();
+                    if (widget.onMessagesTap != null) {
+                      widget.onMessagesTap!();
+                    } else {
+                      GoRouter.maybeOf(context)?.go('/messages');
+                    }
+                  },
                 ),
-              ),
-            ],
+                if (!isMobile)
+                  Container(
+                    width: 1,
+                    height: AppShellTokens.headerDividerHeight,
+                    margin: const EdgeInsets.symmetric(horizontal: 10),
+                    color: AppShellTokens.topbarBorder(isDark),
+                  )
+                else
+                  const SizedBox(width: 6),
+                AccountMenuButton(
+                  coordinator: _menuCoordinator,
+                  userName: widget.userName,
+                  userRole: widget.userRole,
+                  userEmail: widget.userEmail,
+                  compact: isMobile,
+                  hideDetailsOnNarrow: isTablet,
+                  onLogout: widget.onLogout,
+                  canAction: widget.canAction,
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
 
-    if (isMobile) {
-      return _wrapMobileSafeBar(isDark: isDark, child: bar);
-    }
-    return bar;
-  }
-
-  void _showQuickAddModal(BuildContext context) {
-    final themeManager = ThemeManager();
-    final isDark = themeManager.isDarkMode;
-    final primaryColor = themeManager.primaryColor;
-
-    final RenderBox? button = context.findRenderObject() as RenderBox?;
-    final RenderBox? overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
-
-    RelativeRect position;
-    if (button != null && overlay != null) {
-      final buttonOrigin = button.localToGlobal(Offset.zero, ancestor: overlay);
-      final buttonSize = button.size;
-      position = RelativeRect.fromRect(
-        Rect.fromPoints(
-          buttonOrigin + Offset(0, buttonSize.height + 6),
-          buttonOrigin + Offset(buttonSize.width, buttonSize.height + 6),
-        ),
-        Offset.zero & overlay.size,
-      );
-    } else {
-      position = const RelativeRect.fromLTRB(100, 80, 20, 0);
-    }
-
-    showMenu<String>(
-      context: context,
-      position: position,
-      elevation: 8,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-        ),
-      ),
-      color: isDark ? const Color(0xFF1E293B) : Colors.white,
-      items: [
-        PopupMenuItem<String>(
-          enabled: false,
-          height: 36,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            child: Text(
-              'Quick Actions',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                letterSpacing: 0.5,
-              ),
+    final Widget headerSurface = isDark
+        ? ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: barContent,
             ),
-          ),
-        ),
-        const PopupMenuDivider(height: 4),
-        PopupMenuItem<String>(
-          value: 'property',
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: primaryColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(
-                  Icons.add_home_work_rounded,
-                  color: primaryColor,
-                  size: 18,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Add New Property',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                      color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Create a rental or re-sale listing',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        PopupMenuItem<String>(
-          value: 'requirement',
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF3B82F6).withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.person_add_rounded,
-                  color: Color(0xFF3B82F6),
-                  size: 18,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Add New Lead / Requirement',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                      color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Capture customer demand details',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF68738A),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
-    ).then((value) {
-      if (!context.mounted || value == null) return;
-      final t = DateTime.now().millisecondsSinceEpoch.toString();
-      if (value == 'property') {
-        context.go('/properties?action=add&t=$t');
-      } else if (value == 'requirement') {
-        context.go('/requirements?action=add&t=$t');
-      }
-    });
+          )
+        : barContent;
+
+    final Widget wrapped = isMobile
+        ? _wrapMobileSafeBar(isDark: isDark, child: headerSurface)
+        : headerSurface;
+
+    return AppShellTokens.applyHeaderTypography(context, wrapped);
   }
 }
-

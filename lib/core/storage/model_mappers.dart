@@ -46,6 +46,8 @@ extension PropertyLocalExtensions on PropertyLocal {
       areaName: areaName,
       pincode: pincode,
       address: address,
+      addressStreet1: addressStreet1,
+      addressStreet2: addressStreet2,
       landmark: landmark,
       latitude: latitude,
       longitude: longitude,
@@ -55,6 +57,8 @@ extension PropertyLocalExtensions on PropertyLocal {
       price: price,
       deposit: deposit,
       maintenance: maintenance,
+      brokerage: brokerage,
+      isNegotiable: isNegotiable,
       furnishingTypeId: furnishingTypeId,
       furnishingTypeName: furnishingTypeName,
       facingTypeId: facingTypeId,
@@ -71,10 +75,13 @@ extension PropertyLocalExtensions on PropertyLocal {
       possessionDate: possessionDate,
       ownerName: ownerName,
       ownerMobile: ownerMobile,
+      ownerEmail: ownerEmail,
       brokerName: brokerName,
+      keysWith: keysWith,
       remarks: remarks,
       blockWing: blockWing,
       flatNo: flatNo,
+      section: section,
       isVerified: isVerified,
       createdBy: createdBy,
       createdByName: createdByName,
@@ -88,6 +95,9 @@ extension PropertyLocalExtensions on PropertyLocal {
       adminId: adminId,
       organizationId: organizationId,
       portalStatus: portalStatus ?? 'None',
+      additionalDetails: additionalDetailsJson != null && additionalDetailsJson!.isNotEmpty
+          ? (jsonDecode(additionalDetailsJson!) as Map?)?.cast<String, dynamic>()
+          : null,
     );
   }
 }
@@ -115,6 +125,8 @@ extension PropertyModelExtensions on PropertyModel {
       ..areaName = areaName
       ..pincode = pincode
       ..address = address
+      ..addressStreet1 = addressStreet1
+      ..addressStreet2 = addressStreet2
       ..landmark = landmark
       ..latitude = latitude
       ..longitude = longitude
@@ -124,6 +136,8 @@ extension PropertyModelExtensions on PropertyModel {
       ..price = price
       ..deposit = deposit
       ..maintenance = maintenance
+      ..brokerage = brokerage
+      ..isNegotiable = isNegotiable
       ..furnishingTypeId = furnishingTypeId
       ..furnishingTypeName = furnishingTypeName
       ..facingTypeId = facingTypeId
@@ -140,10 +154,13 @@ extension PropertyModelExtensions on PropertyModel {
       ..possessionDate = possessionDate
       ..ownerName = ownerName
       ..ownerMobile = ownerMobile
+      ..ownerEmail = ownerEmail
       ..brokerName = brokerName
+      ..keysWith = keysWith
       ..remarks = remarks
       ..blockWing = blockWing
       ..flatNo = flatNo
+      ..section = section
       ..isVerified = isVerified
       ..createdBy = createdBy
       ..createdByName = createdByName
@@ -156,7 +173,8 @@ extension PropertyModelExtensions on PropertyModel {
       ..brokerageTypeName = brokerageTypeName
       ..adminId = adminId
       ..organizationId = organizationId
-      ..portalStatus = portalStatus;
+      ..portalStatus = portalStatus
+      ..additionalDetailsJson = additionalDetails != null ? jsonEncode(additionalDetails) : null;
   }
 }
 

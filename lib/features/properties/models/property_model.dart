@@ -33,6 +33,7 @@ class PropertyModel {
   final double deposit;
   final double maintenance;
   final double? brokerage;
+  final bool isNegotiable;
   final String? furnishingTypeId;
   final String? furnishingTypeName;
   final String? facingTypeId;
@@ -49,7 +50,9 @@ class PropertyModel {
   final DateTime? possessionDate;
   final String ownerName;
   final String ownerMobile;
+  final String? ownerEmail;
   final String? brokerName;
+  final String? keysWith;
   final String? remarks;
   final String? blockWing;
   final String? flatNo;
@@ -102,6 +105,7 @@ class PropertyModel {
     required this.deposit,
     required this.maintenance,
     this.brokerage,
+    this.isNegotiable = false,
     this.furnishingTypeId,
     this.furnishingTypeName,
     this.facingTypeId,
@@ -118,7 +122,9 @@ class PropertyModel {
     this.possessionDate,
     required this.ownerName,
     required this.ownerMobile,
+    this.ownerEmail,
     this.brokerName,
+    this.keysWith,
     this.remarks,
     this.blockWing,
     this.flatNo,
@@ -325,6 +331,12 @@ class PropertyModel {
       deposit: double.tryParse(json['deposit'].toString()) ?? 0.0,
       maintenance: double.tryParse(json['maintenance'].toString()) ?? 0.0,
       brokerage: json['brokerage'] != null ? double.tryParse(json['brokerage'].toString()) : null,
+      isNegotiable: json['is_negotiable'] == true ||
+          json['isNegotiable'] == true ||
+          json['is_negotiable']?.toString().toLowerCase() == 'true' ||
+          (json['additional_details'] is Map &&
+              (json['additional_details']['negotiable'] == true ||
+                  json['additional_details']['negotiable']?.toString().toLowerCase() == 'true')),
       furnishingTypeId: json['furnishing_type_id'] as String?,
       furnishingTypeName: furnishing != null ? furnishing['name'] as String? : null,
       facingTypeId: json['facing_type_id'] as String?,
@@ -334,21 +346,33 @@ class PropertyModel {
       googlePlaceId: json['google_place_id'] as String?,
       brokerageTypeId: json['brokerage_type_id'] as String?,
       brokerageTypeName: parsedBrokerageTypeName,
-      bedrooms: json['bedrooms'] as int? ?? 0,
-      bathrooms: json['bathrooms'] as int? ?? 0,
-      balconies: json['balconies'] as int? ?? 0,
-      parking: json['parking'] as int? ?? 0,
-      floorNo: json['floor_no'] as int?,
-      totalFloor: json['total_floor'] as int?,
-      ageOfProperty: json['age_of_property'] as int?,
-      possessionDate: json['possession_date'] != null ? DateTime.tryParse(json['possession_date'] as String) : null,
-      ownerName: json['owner_name'] as String? ?? '',
-      ownerMobile: json['owner_mobile'] as String? ?? '',
-      brokerName: json['broker_name'] as String?,
-      remarks: json['remarks'] as String?,
-      blockWing: json['block_wing'] as String?,
-      flatNo: json['flat_no'] as String?,
-      section: json['section'] as String?,
+      bedrooms: int.tryParse(json['bedrooms']?.toString() ?? '') ?? 0,
+      bathrooms: int.tryParse(json['bathrooms']?.toString() ?? '') ?? 0,
+      balconies: int.tryParse(json['balconies']?.toString() ?? '') ?? 0,
+      parking: int.tryParse(json['parking']?.toString() ?? '') ?? 0,
+      floorNo: json['floor_no'] != null ? int.tryParse(json['floor_no'].toString()) : null,
+      totalFloor: json['total_floor'] != null ? int.tryParse(json['total_floor'].toString()) : null,
+      ageOfProperty: json['age_of_property'] != null ? int.tryParse(json['age_of_property'].toString()) : null,
+      possessionDate: json['possession_date'] != null ? DateTime.tryParse(json['possession_date'].toString()) : null,
+      ownerName: (json['owner_name'] ?? json['ownerName'])?.toString() ?? '',
+      ownerMobile: (json['owner_mobile'] ?? json['ownerMobile'])?.toString() ?? '',
+      ownerEmail: (json['owner_email'] ??
+              json['ownerEmail'] ??
+              (json['additional_details'] is Map
+                  ? json['additional_details']['owner_email']
+                  : null))
+          ?.toString(),
+      brokerName: (json['broker_name'] ?? json['brokerName'])?.toString(),
+      keysWith: (json['keys_with'] ??
+              json['keysWith'] ??
+              (json['additional_details'] is Map
+                  ? json['additional_details']['keys_with']
+                  : null))
+          ?.toString(),
+      remarks: json['remarks']?.toString(),
+      blockWing: (json['block_wing'] ?? json['blockWing'])?.toString(),
+      flatNo: (json['flat_no'] ?? json['flatNo'])?.toString(),
+      section: json['section']?.toString(),
       isVerified: json['is_verified'] as bool? ?? false,
       createdBy: json['created_by'] as String? ?? '',
       createdByName: creator != null ? creator['full_name'] as String? ?? '' : '',
@@ -388,6 +412,7 @@ class PropertyModel {
       'deposit': deposit,
       'maintenance': maintenance,
       'brokerage': brokerage,
+      'is_negotiable': isNegotiable,
       'furnishing_type_id': furnishingTypeId,
       'facing_type_id': facingTypeId,
       'ownership_type_id': ownershipTypeId,
@@ -401,7 +426,9 @@ class PropertyModel {
       'possession_date': possessionDate?.toIso8601String().substring(0, 10),
       'owner_name': ownerName,
       'owner_mobile': ownerMobile,
+      'owner_email': ownerEmail,
       'broker_name': brokerName,
+      'keys_with': keysWith,
       'remarks': remarks,
       'block_wing': blockWing,
       'flat_no': flatNo,
@@ -446,6 +473,7 @@ class PropertyModel {
     double? deposit,
     double? maintenance,
     double? brokerage,
+    bool? isNegotiable,
     String? furnishingTypeId,
     String? furnishingTypeName,
     String? facingTypeId,
@@ -462,7 +490,9 @@ class PropertyModel {
     DateTime? possessionDate,
     String? ownerName,
     String? ownerMobile,
+    String? ownerEmail,
     String? brokerName,
+    String? keysWith,
     String? remarks,
     String? blockWing,
     String? flatNo,
@@ -515,6 +545,7 @@ class PropertyModel {
       deposit: deposit ?? this.deposit,
       maintenance: maintenance ?? this.maintenance,
       brokerage: brokerage ?? this.brokerage,
+      isNegotiable: isNegotiable ?? this.isNegotiable,
       furnishingTypeId: furnishingTypeId ?? this.furnishingTypeId,
       furnishingTypeName: furnishingTypeName ?? this.furnishingTypeName,
       facingTypeId: facingTypeId ?? this.facingTypeId,
@@ -531,7 +562,9 @@ class PropertyModel {
       possessionDate: possessionDate ?? this.possessionDate,
       ownerName: ownerName ?? this.ownerName,
       ownerMobile: ownerMobile ?? this.ownerMobile,
+      ownerEmail: ownerEmail ?? this.ownerEmail,
       brokerName: brokerName ?? this.brokerName,
+      keysWith: keysWith ?? this.keysWith,
       remarks: remarks ?? this.remarks,
       blockWing: blockWing ?? this.blockWing,
       flatNo: flatNo ?? this.flatNo,

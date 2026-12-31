@@ -7,6 +7,7 @@ import '../../../core/design_system/tokens/app_shadows.dart';
 import '../../../core/theme/theme_manager.dart';
 import '../../integration/models/integration_lead_model.dart';
 import 'telecaller_assigned_leads_page.dart';
+import '../widgets/sources_widgets.dart';
 
 class SourceTotalLeadsPage extends StatefulWidget {
   final String sourceTitle; // 'Meta' or 'Housing'
@@ -330,39 +331,23 @@ class _SourceTotalLeadsPageState extends State<SourceTotalLeadsPage> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: CRMColors.borderOf(context)),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _selectedStatusFilter,
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: CRMColors.textOf(context),
-                      ),
-                      dropdownColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-                      items: [
-                        'All',
-                        'New',
-                        'Follow up',
-                        'Interested',
-                        'CNR',
-                        'Not interested',
-                        'Property Listed',
-                        'Archived',
-                      ].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() => _selectedStatusFilter = val);
-                        }
-                      },
-                    ),
+                SizedBox(
+                  width: 190,
+                  child: CampaignSelectDropdown<String>(
+                    height: 44,
+                    label: 'Status',
+                    value: _selectedStatusFilter,
+                    options: const [
+                      CampaignSelectOption(value: 'All', label: 'All'),
+                      CampaignSelectOption(value: 'New', label: 'New'),
+                      CampaignSelectOption(value: 'Follow up', label: 'Follow up'),
+                      CampaignSelectOption(value: 'Interested', label: 'Interested'),
+                      CampaignSelectOption(value: 'CNR', label: 'CNR'),
+                      CampaignSelectOption(value: 'Not interested', label: 'Not interested'),
+                      CampaignSelectOption(value: 'Property Listed', label: 'Property Listed'),
+                      CampaignSelectOption(value: 'Archived', label: 'Archived'),
+                    ],
+                    onChanged: (val) => setState(() => _selectedStatusFilter = val),
                   ),
                 ),
                 const SizedBox(width: 12),

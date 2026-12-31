@@ -321,6 +321,41 @@ class RequirementListItemViewModel {
     return false;
   }
 
+  static bool canViewManuallyAddedLead(
+    RequirementModel r,
+    UserModel? currentUser,
+    List<users_model.UserModel> knownUsers,
+  ) {
+    final isManual = r.isManuallyAdded || isManuallyAddedLead(r);
+    if (!isManual) return false;
+    if (currentUser == null) return false;
+
+    final role = currentUser.role.trim().toLowerCase();
+    if (role == 'super admin') return true;
+
+    if (role == 'admin') {
+      final leadAdminId = r.adminId?.trim() ?? '';
+      if (leadAdminId.isNotEmpty) {
+        return leadAdminId == currentUser.id;
+      }
+      if (_checkUserCreator(r, currentUser) || _checkUserAssignee(r, currentUser)) {
+        return true;
+      }
+      return knownUsers.any(
+        (u) =>
+            (u.adminId == currentUser.id || u.id == currentUser.id) &&
+            (_checkUserCreator(r, u) || _checkUserAssignee(r, u)),
+      );
+    }
+
+    if (RoleGuard.isSales(currentUser.role)) {
+      if (_checkLeadTransferredAway(r, currentUser)) return false;
+      return _checkUserCreator(r, currentUser) || _checkUserAssignee(r, currentUser);
+    }
+
+    return _checkUserCreator(r, currentUser) || _checkUserAssignee(r, currentUser);
+  }
+
   /// Returns true if this lead was assigned through the Lead Allocation page
   /// to a Telecaller and then the Telecaller assigned it to a Salesperson.
   static bool isTelecallerAssignedToSales(RequirementModel r) {
@@ -680,25 +715,12 @@ class RequirementFilterEngine {
 
       // 1. Manually Added Leads check
       if (isLeadsAddedByMe) {
-        final isManual = r.isManuallyAdded || RequirementListItemViewModel.isManuallyAddedLead(r);
-        if (!isManual) {
+        if (!RequirementListItemViewModel.canViewManuallyAddedLead(
+          r,
+          currentUser,
+          knownUsers,
+        )) {
           continue;
-        }
-        if (currentUser != null) {
-          if (isSales) {
-            if (RequirementListItemViewModel._checkLeadTransferredAway(r, currentUser)) {
-              continue;
-            }
-            final canView = RequirementListItemViewModel._checkUserCreator(r, currentUser) ||
-                RequirementListItemViewModel._checkUserAssignee(r, currentUser);
-            if (!canView) continue;
-          } else if (isTelecaller) {
-            final canView = RequirementListItemViewModel._checkUserCreator(r, currentUser) ||
-                RequirementListItemViewModel._checkUserAssignee(r, currentUser) ||
-                TeamUserVisibility.telecallerLeadSentToSalesperson(r, null, currentUser);
-            if (!canView) continue;
-          }
-          // Admin & Super Admin see all manually added leads
         }
       }
 
@@ -738,9 +760,11 @@ class RequirementFilterEngine {
             }
           }
         } else if (isTelecaller) {
-          // TELECALLER USER: CAN ONLY SEE LEADS OF ITSELF ASSIGNED TO SALES
-          final canView = TeamUserVisibility.telecallerLeadSentToSalesperson(r, null, currentUser);
-          if (!canView) continue;
+          // TELECALLER USER: CAN ONLY SEE LEADS OF ITSELF ASSIGNED TO SALES (unless viewing Manually Added Leads)
+          if (!isLeadsAddedByMe) {
+            final canView = TeamUserVisibility.telecallerLeadSentToSalesperson(r, null, currentUser);
+            if (!canView) continue;
+          }
         } else if (isAdmin) {
           // ADMIN / SUPER ADMIN: CAN SEE ALL LEADS IN ORGANIZATION
         } else {

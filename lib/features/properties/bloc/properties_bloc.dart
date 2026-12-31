@@ -39,14 +39,16 @@ class LoadMetadataEvent extends PropertiesEvent {}
 class CreatePropertyEvent extends PropertiesEvent {
   final Map<String, dynamic> propertyData;
   final String activeTab;
-  CreatePropertyEvent(this.propertyData, {required this.activeTab});
+  final Completer<PropertyModel>? completer;
+  CreatePropertyEvent(this.propertyData, {required this.activeTab, this.completer});
 }
 
 class UpdatePropertyEvent extends PropertiesEvent {
   final String id;
   final Map<String, dynamic> propertyData;
   final String activeTab;
-  UpdatePropertyEvent(this.id, this.propertyData, {required this.activeTab});
+  final Completer<PropertyModel>? completer;
+  UpdatePropertyEvent(this.id, this.propertyData, {required this.activeTab, this.completer});
 }
 
 class ToggleVerificationEvent extends PropertiesEvent {
@@ -314,8 +316,14 @@ class PropertiesBloc extends Bloc<PropertiesEvent, PropertiesState> {
         _lastLoaded = state as PropertiesLoaded;
       }
       emit(PropertyCreatedState(saved));
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.complete(saved);
+      }
       add(LoadPropertiesEvent(activeTab: event.activeTab, refreshFromServer: true));
     } catch (e) {
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.completeError(e);
+      }
       emit(PropertiesError(e.toString()));
       if (_lastLoaded != null) emit(_lastLoaded!);
       add(LoadPropertiesEvent(activeTab: event.activeTab, refreshFromServer: true));
@@ -369,11 +377,21 @@ class PropertiesBloc extends Bloc<PropertiesEvent, PropertiesState> {
           activeTab: current.activeTab,
         ));
         _lastLoaded = state as PropertiesLoaded;
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(saved);
+        }
+        add(LoadPropertiesEvent(activeTab: event.activeTab, refreshFromServer: true));
       } else {
         emit(PropertyUpdatedState(saved));
-        add(LoadPropertiesEvent(activeTab: event.activeTab));
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(saved);
+        }
+        add(LoadPropertiesEvent(activeTab: event.activeTab, refreshFromServer: true));
       }
     } catch (e) {
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.completeError(e);
+      }
       emit(PropertiesError(e.toString()));
       if (_lastLoaded != null) emit(_lastLoaded!);
     }

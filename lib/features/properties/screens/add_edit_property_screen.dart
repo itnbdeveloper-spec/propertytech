@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import '../../../core/design_system/crm_design_system.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../bloc/properties_bloc.dart';
@@ -13,12 +17,19 @@ import 'package:dio/dio.dart';
 import '../../settings/services/upload_limits_manager.dart';
 import '../services/property_sharing_controller.dart';
 import '../../../core/design_system/widgets/app_status_snackbar.dart';
+import '../widgets/properties_ui/add_property_ui_widgets.dart';
+import '../widgets/properties_ui/properties_tokens.dart';
+import '../../requirements/repository/requirements_repository.dart';
+import '../../auth/bloc/auth_bloc.dart';
 
 class AddEditPropertyScreen extends StatefulWidget {
   final PropertyMetadataModel metadata;
   final PropertyModel? property;
   final String activeTab;
   final String? activeListingTab;
+  final int initialStep;
+  final String? highlightFieldKey;
+  final Map<String, dynamic>? prefillData;
 
   const AddEditPropertyScreen({
     super.key,
@@ -26,15 +37,54 @@ class AddEditPropertyScreen extends StatefulWidget {
     this.property,
     required this.activeTab,
     this.activeListingTab,
+    this.initialStep = 0,
+    this.highlightFieldKey,
+    this.prefillData,
   });
 
   @override
   State<AddEditPropertyScreen> createState() => _AddEditPropertyScreenState();
 }
 
-class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
+class _AddEditPropertyScreenState extends State<AddEditPropertyScreen>
+    with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
   int _currentStep = 0;
+  AnimationController? _blinkController;
+  String? _activeHighlightKey;
+  final Map<String, GlobalKey> _fieldKeys = {};
+
+  GlobalKey _fieldKeyFor(String fieldKey) =>
+      _fieldKeys.putIfAbsent(fieldKey, () => GlobalKey());
+
+  Widget _wrapHighlight(String fieldKey, Widget child) {
+    final key = _fieldKeyFor(fieldKey);
+    if (_activeHighlightKey != fieldKey || _blinkController == null) {
+      return KeyedSubtree(key: key, child: child);
+    }
+    return KeyedSubtree(
+      key: key,
+      child: AnimatedBuilder(
+        animation: _blinkController!,
+        builder: (context, c) {
+          final pulse = math.sin(_blinkController!.value * math.pi).clamp(0.0, 1.0);
+          return Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF10B981).withValues(alpha: 0.14 * pulse),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: const Color(0xFF16A34A).withValues(alpha: 0.9 * pulse),
+                width: 1.8,
+              ),
+            ),
+            child: c,
+          );
+        },
+        child: child,
+      ),
+    );
+  }
 
   final _titleController = TextEditingController();
   final _descriptionController = TextEditingController();
@@ -95,6 +145,7 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
   DateTime? _availableDate;
   String? _selectedParkingSlot;
   String? _selectedSection;
+  String? _selectedKeysWith;
   static const List<String> _sectionOptions = [
     'Section 1',
     'Section 2',
@@ -123,20 +174,66 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
   final FocusNode _titleFocusNode = FocusNode();
   List<String> _propertyNameSuggestions = [];
   double _titleFieldWidth = 360;
+  final MapController _mapController = MapController();
+  final _areaSearchController = TextEditingController();
+  final _alternatePhoneController = TextEditingController();
+  final _ownerEmailController = TextEditingController();
+  bool _isSavingDraft = false;
+  bool _draftJustSaved = false;
+
+  void _onPreviewChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
+    _currentStep = widget.initialStep.clamp(0, 3);
+    if (widget.highlightFieldKey != null) {
+      _activeHighlightKey = widget.highlightFieldKey;
+      _blinkController = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 900),
+      )..addStatusListener((status) {
+          if (status == AnimationStatus.completed && mounted) {
+            setState(() => _activeHighlightKey = null);
+          }
+        });
+    }
     _initializeForm();
     _priceController.addListener(_onPriceChanged);
-    _remarksController.addListener(() => setState(() {}));
+    _remarksController.addListener(_onPreviewChanged);
+    _titleController.addListener(_onPreviewChanged);
+    _superBuiltupController.addListener(_onPreviewChanged);
+    _plotController.addListener(_onPreviewChanged);
+    _street1Controller.addListener(_onPreviewChanged);
+    _street2Controller.addListener(_onPreviewChanged);
+    _ownerNameController.addListener(_onPreviewChanged);
+    _ownerMobileController.addListener(_onPreviewChanged);
     UploadLimitsManager().addListener(_onUploadLimitsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadPropertyNameSuggestions();
       if (widget.property == null) PropertySharingController.instance.load();
       UploadLimitsManager().fetchFromBackend(silent: true);
-      if (widget.property == null && CRMDraftRepository().hasDraft('property')) {
+      if (widget.property == null &&
+          widget.prefillData == null &&
+          CRMDraftRepository().hasDraft('property')) {
         _showRestoreDraftDialog();
+      }
+      if (widget.highlightFieldKey != null) {
+        Future<void>.delayed(const Duration(milliseconds: 120), () {
+          if (!mounted) return;
+          final targetCtx = _fieldKeys[widget.highlightFieldKey]?.currentContext;
+          if (targetCtx != null) {
+            Scrollable.ensureVisible(
+              targetCtx,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutCubic,
+              alignment: 0.35,
+            );
+          }
+          _blinkController?.forward(from: 0);
+        });
       }
     });
   }
@@ -147,6 +244,7 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
 
   @override
   void dispose() {
+    _blinkController?.dispose();
     UploadLimitsManager().removeListener(_onUploadLimitsChanged);
     _priceController.removeListener(_onPriceChanged);
     _titleFocusNode.dispose();
@@ -171,11 +269,23 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     _ageController.dispose();
     _ownerNameController.dispose();
     _ownerMobileController.dispose();
+    _alternatePhoneController.dispose();
+    _ownerEmailController.dispose();
+    _areaSearchController.dispose();
+    _mapController.dispose();
     _brokerNameController.dispose();
     _remarksController.dispose();
     _blockWingController.dispose();
     _flatNoController.dispose();
     _facingController.dispose();
+    _titleController.removeListener(_onPreviewChanged);
+    _superBuiltupController.removeListener(_onPreviewChanged);
+    _plotController.removeListener(_onPreviewChanged);
+    _street1Controller.removeListener(_onPreviewChanged);
+    _street2Controller.removeListener(_onPreviewChanged);
+    _ownerNameController.removeListener(_onPreviewChanged);
+    _ownerMobileController.removeListener(_onPreviewChanged);
+    _remarksController.removeListener(_onPreviewChanged);
     _customControllers.forEach((_, c) => c.dispose());
     if (!_isSaved && widget.property == null) {
       _saveCurrentDraft();
@@ -244,6 +354,14 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     _additionalDetails.forEach((key, val) {
       _customControllers[key] = TextEditingController(text: val?.toString() ?? '');
     });
+    _alternatePhoneController.text = _additionalDetails['alt_mobile']?.toString() ?? '';
+    _ownerEmailController.text = widget.property?.ownerEmail ?? _additionalDetails['owner_email']?.toString() ?? '';
+    _selectedKeysWith = (widget.property?.keysWith != null && widget.property!.keysWith!.trim().isNotEmpty)
+        ? widget.property!.keysWith!.trim()
+        : _additionalDetails['keys_with']?.toString();
+    if (widget.property != null && widget.property!.isNegotiable) {
+      _additionalDetails['negotiable'] = true;
+    }
 
     if (widget.metadata.categories.isNotEmpty) _selectedCategory = widget.metadata.categories.first.id;
     if (widget.metadata.types.isNotEmpty) _selectedType = widget.metadata.types.first.id;
@@ -266,7 +384,7 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       }
     }
     if (widget.metadata.statuses.isNotEmpty) {
-      final statuses = widget.metadata.statuses;
+      final statuses = List<LookupItem>.from(widget.metadata.statuses);
       final availIndex = statuses.indexWhere((s) => s.name.trim().toLowerCase() == 'available');
       if (availIndex != -1) {
         final avail = statuses.removeAt(availIndex);
@@ -299,11 +417,11 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       _superBuiltupController.text = p.superBuiltupArea?.toStringAsFixed(0) ?? '';
       _carpetController.text = p.carpetArea?.toStringAsFixed(0) ?? '';
       _plotController.text = p.plotArea?.toStringAsFixed(0) ?? '';
-      _priceController.text = CRMCurrencyFormatter.format(p.price);
-      _depositController.text = CRMCurrencyFormatter.format(p.deposit);
+      _priceController.text = CRMCurrencyFormatter.format(p.price).replaceAll('₹', '').trim();
+      _depositController.text = CRMCurrencyFormatter.format(p.deposit).replaceAll('₹', '').trim();
       _maintenanceController.text = p.maintenance.toStringAsFixed(0);
       if (p.brokerage != null && p.brokerage! > 0) {
-        _brokerageController.text = CRMCurrencyFormatter.format(p.brokerage!);
+        _brokerageController.text = CRMCurrencyFormatter.format(p.brokerage!).replaceAll('₹', '').trim();
       }
       final price = p.price;
       final deposit = p.deposit;
@@ -364,6 +482,157 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       _selectedParkingType = 'Open';
       _selectedParkingOption = null;
       _parkingController.text = '0';
+      if (widget.prefillData != null) {
+        _applyLeadPrefill(widget.prefillData!);
+      }
+    }
+  }
+
+  void _applyLeadPrefill(Map<String, dynamic> prefill) {
+    final ownerName = prefill['ownerName']?.toString().trim() ?? '';
+    if (ownerName.isNotEmpty) {
+      _ownerNameController.text = ownerName;
+    }
+
+    final ownerMobile = prefill['ownerMobile']?.toString().trim() ?? '';
+    if (ownerMobile.isNotEmpty) {
+      final digits = ownerMobile.replaceAll(RegExp(r'[^0-9]'), '');
+      _ownerMobileController.text =
+          digits.length > 10 ? digits.substring(digits.length - 10) : (digits.isNotEmpty ? digits : ownerMobile);
+    }
+
+    final ownerEmail = prefill['ownerEmail']?.toString().trim() ?? '';
+    if (ownerEmail.isNotEmpty) {
+      _ownerEmailController.text = ownerEmail;
+    }
+
+    final rawPrice = prefill['price']?.toString().trim() ?? '';
+    if (rawPrice.isNotEmpty) {
+      final numStr = rawPrice.replaceAll(RegExp(r'[^0-9.]'), '');
+      final parsed = double.tryParse(numStr);
+      if (parsed != null && parsed > 0) {
+        _priceController.text =
+            CRMCurrencyFormatter.format(parsed).replaceAll('₹', '').trim();
+      } else {
+        _priceController.text = rawPrice;
+      }
+    }
+
+    final cityName = prefill['city']?.toString().trim() ?? '';
+    if (cityName.isNotEmpty && _cities.isNotEmpty) {
+      final cityLc = cityName.toLowerCase();
+      final matchedCity = _cities.firstWhere(
+        (c) => c.name.trim().toLowerCase() == cityLc,
+        orElse: () => _cities.firstWhere(
+          (c) => c.name.trim().toLowerCase().contains(cityLc) || cityLc.contains(c.name.trim().toLowerCase()),
+          orElse: () => LookupItem(id: '', name: ''),
+        ),
+      );
+      if (matchedCity.id.isNotEmpty) {
+        _selectedCity = matchedCity.id;
+        _updateAreasForCity(matchedCity.id);
+      }
+    }
+
+    final locality = prefill['locality']?.toString().trim() ?? '';
+    if (locality.isNotEmpty) {
+      final locLc = locality.toLowerCase();
+      final pool = _filteredAreas.isNotEmpty ? _filteredAreas : _areas;
+      final matchedArea = pool.firstWhere(
+        (a) => a.name.trim().toLowerCase() == locLc,
+        orElse: () => pool.firstWhere(
+          (a) => a.name.trim().toLowerCase().contains(locLc) || locLc.contains(a.name.trim().toLowerCase()),
+          orElse: () => AreaLookup(id: '', name: '', cityId: '', pincode: ''),
+        ),
+      );
+      if (matchedArea.id.isNotEmpty) {
+        if (matchedArea.cityId.isNotEmpty && matchedArea.cityId != _selectedCity) {
+          _selectedCity = matchedArea.cityId;
+          _updateAreasForCity(matchedArea.cityId);
+        }
+        _selectedArea = matchedArea.id;
+      } else {
+        _street1Controller.text = locality;
+      }
+    }
+
+    final propTypeRaw = prefill['propertyType']?.toString().trim() ?? '';
+    if (propTypeRaw.isNotEmpty) {
+      final ptLc = propTypeRaw.toLowerCase();
+
+      // Match category first by keyword or matched type
+      String? matchedCategoryId;
+      for (final cat in widget.metadata.categories) {
+        final cn = cat.name.toLowerCase();
+        if ((ptLc.contains('commercial') || ptLc.contains('office') || ptLc.contains('shop') || ptLc.contains('showroom')) &&
+            cn.contains('commercial')) {
+          matchedCategoryId = cat.id;
+          break;
+        }
+        if ((ptLc.contains('industrial') || ptLc.contains('shed') || ptLc.contains('warehouse') || ptLc.contains('factory')) &&
+            cn.contains('industrial')) {
+          matchedCategoryId = cat.id;
+          break;
+        }
+        if ((ptLc.contains('land') || ptLc.contains('plot')) &&
+            (cn.contains('land') || cn.contains('plot'))) {
+          matchedCategoryId = cat.id;
+          break;
+        }
+        if ((ptLc.contains('bhk') || ptLc.contains('flat') || ptLc.contains('apartment') || ptLc.contains('villa') || ptLc.contains('bungalow') || ptLc.contains('penthouse')) &&
+            cn.contains('residential')) {
+          matchedCategoryId = cat.id;
+          break;
+        }
+      }
+
+      // Match property type
+      final matchedType = widget.metadata.types.firstWhere(
+        (t) => t.name.trim().toLowerCase() == ptLc,
+        orElse: () => widget.metadata.types.firstWhere(
+          (t) {
+            final tn = t.name.trim().toLowerCase();
+            return tn != 'apartment' && (ptLc.contains(tn) || tn.contains(ptLc));
+          },
+          orElse: () => LookupItem(id: '', name: ''),
+        ),
+      );
+      if (matchedType.id.isNotEmpty) {
+        _selectedType = matchedType.id;
+        if (matchedType.categoryId != null && matchedType.categoryId!.isNotEmpty) {
+          _selectedCategory = matchedType.categoryId;
+        } else if (matchedCategoryId != null) {
+          _selectedCategory = matchedCategoryId;
+        }
+      } else if (matchedCategoryId != null) {
+        _selectedCategory = matchedCategoryId;
+        final typesForCat = _getFilteredTypes();
+        if (typesForCat.isNotEmpty) {
+          _selectedType = typesForCat.first.id;
+        }
+      }
+
+      // Match configuration (e.g., 2 BHK, 3 BHK, Office, Plot)
+      final compactPt = ptLc.replaceAll(RegExp(r'\s+'), '');
+      final matchedConfig = widget.metadata.configurations.firstWhere(
+        (c) => c.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '') == compactPt,
+        orElse: () => widget.metadata.configurations.firstWhere(
+          (c) {
+            final cn = c.name.trim().toLowerCase();
+            return ptLc.contains(cn) || cn.contains(ptLc);
+          },
+          orElse: () => LookupItem(id: '', name: ''),
+        ),
+      );
+      if (matchedConfig.id.isNotEmpty) {
+        _selectedConfig = matchedConfig.id;
+      }
+
+      // Extract bedrooms if BHK is mentioned (e.g., "3 BHK")
+      final bhkMatch = RegExp(r'(\d+)\s*bhk', caseSensitive: false).firstMatch(propTypeRaw);
+      if (bhkMatch != null) {
+        _bedroomsController.text = bhkMatch.group(1)!;
+      }
     }
   }
 
@@ -719,6 +988,8 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       'owner_name': _ownerNameController.text,
       'owner_mobile': _ownerMobileController.text,
       'broker_name': _brokerNameController.text,
+      'owner_email': _ownerEmailController.text,
+      'keys_with': _selectedKeysWith,
       'remarks': _remarksController.text,
       'amenities': _selectedAmenities,
       'images': _propertyImages,
@@ -791,6 +1062,8 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
                   _ownerNameController.text = draft['owner_name'] ?? '';
                   _ownerMobileController.text = draft['owner_mobile'] ?? '';
                   _brokerNameController.text = draft['broker_name'] ?? '';
+                  _ownerEmailController.text = draft['owner_email'] ?? (_additionalDetails['owner_email']?.toString() ?? '');
+                  _selectedKeysWith = draft['keys_with']?.toString() ?? _additionalDetails['keys_with']?.toString();
                   _remarksController.text = draft['remarks'] ?? '';
                   
                   final List<String> ams = List<String>.from(draft['amenities'] ?? []);
@@ -1059,6 +1332,100 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     );
   }
 
+  String get _currentUserRole {
+    try {
+      final authState = context.read<AuthBloc>().state;
+      if (authState is Authenticated) return authState.user.role.trim();
+    } catch (_) {}
+    return '';
+  }
+
+  bool get _isAdminOrSuperAdmin {
+    final role = _currentUserRole.toLowerCase();
+    return role == 'admin' || role == 'super admin';
+  }
+
+  bool get _isSuperAdmin => _currentUserRole.toLowerCase() == 'super admin';
+
+  Future<void> _confirmDeleteMaster(
+    String masterType,
+    String id,
+    String label,
+  ) async {
+    if (!_isSuperAdmin || id.trim().isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove "$label"?'),
+        content: Text(
+          'This will permanently remove "$label" from the database.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: CRMColors.danger),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await PropertiesRepository().deleteLookup(masterType, id);
+      if (!mounted) return;
+      setState(() {
+        if (masterType == 'category') {
+          widget.metadata.categories.removeWhere((c) => c.id == id);
+          if (_selectedCategory == id) {
+            _selectedCategory = null;
+            _selectedType = null;
+            _selectedConfig = null;
+          }
+        } else if (masterType == 'listing-type') {
+          widget.metadata.listingTypes.removeWhere((l) => l.id == id);
+          if (_selectedListingType == id) _selectedListingType = null;
+        } else if (masterType == 'property-type') {
+          widget.metadata.types.removeWhere((t) => t.id == id);
+          if (_selectedType == id) _selectedType = null;
+        } else if (masterType == 'configuration') {
+          widget.metadata.configurations.removeWhere((c) => c.id == id);
+          if (_selectedConfig == id) _selectedConfig = null;
+        } else if (masterType == 'city') {
+          _cities.removeWhere((c) => c.id == id);
+          widget.metadata.cities.removeWhere((c) => c.id == id);
+          if (_selectedCity == id) {
+            _selectedCity = null;
+            _selectedArea = null;
+            _filteredAreas = [];
+          }
+        } else if (masterType == 'area') {
+          _filteredAreas.removeWhere((a) => a.id == id);
+          widget.metadata.areas.removeWhere((a) => a.id == id);
+          if (_selectedArea == id) _selectedArea = null;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('"$label" removed successfully'),
+          backgroundColor: CRMColors.success,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceAll("Exception: ", "")),
+          backgroundColor: CRMColors.danger,
+        ),
+      );
+    }
+  }
+
   void _submitForm() async {
     if (_isSubmitting) return;
     if (!CRMFormUtils.validateAndScroll(_formKey, context)) return;
@@ -1223,13 +1590,14 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
         'latitude': _latitude,
         'longitude': _longitude,
         'brokerage_type_id': (_selectedBrokerage != null && _selectedBrokerage!.isNotEmpty) ? _selectedBrokerage : null,
-        'super_builtup_area': double.tryParse(_superBuiltupController.text),
-        'carpet_area': double.tryParse(_carpetController.text),
-        'plot_area': double.tryParse(_plotController.text),
+        'super_builtup_area': double.tryParse(_superBuiltupController.text.replaceAll(',', '').trim()),
+        'carpet_area': double.tryParse(_carpetController.text.replaceAll(',', '').trim()),
+        'plot_area': double.tryParse(_plotController.text.replaceAll(',', '').trim()),
         'price': CRMCurrencyFormatter.parse(_priceController.text),
         'deposit': CRMCurrencyFormatter.parse(_depositController.text),
-        'maintenance': double.tryParse(_maintenanceController.text) ?? 0.0,
+        'maintenance': CRMCurrencyFormatter.parse(_maintenanceController.text),
         'brokerage': CRMCurrencyFormatter.parse(_brokerageController.text),
+        'is_negotiable': _additionalDetails['negotiable'] == true,
         'furnishing_type_id': (_selectedFurnishing != null && _selectedFurnishing!.isNotEmpty) ? _selectedFurnishing : null,
         'facing_type_id': (_selectedFacing != null && _selectedFacing!.isNotEmpty) ? _selectedFacing : null,
         'ownership_type_id': (_selectedOwnership != null && _selectedOwnership!.isNotEmpty) ? _selectedOwnership : null,
@@ -1242,7 +1610,11 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
         'age_of_property': int.tryParse(_ageController.text),
         'owner_name': _ownerNameController.text.trim().isEmpty ? null : _ownerNameController.text.trim(),
         'owner_mobile': _ownerMobileController.text.trim().isEmpty ? null : _ownerMobileController.text.trim(),
+        'owner_email': _ownerEmailController.text.trim().isEmpty ? null : _ownerEmailController.text.trim(),
         'broker_name': _brokerNameController.text.trim().isEmpty ? null : _brokerNameController.text.trim(),
+        'keys_with': (_selectedKeysWith != null && _selectedKeysWith!.trim().isNotEmpty)
+            ? _selectedKeysWith!.trim()
+            : null,
         'remarks': _remarksController.text.trim().isEmpty ? null : _remarksController.text.trim(),
         'amenities': _selectedAmenities,
         'images': _propertyImages,
@@ -1331,24 +1703,44 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
         }
       }
 
-      if (mounted) {
-        Navigator.of(context, rootNavigator: true).pop(); // pop loading spinner
-      }
+      final propertiesBloc = context.read<PropertiesBloc>();
+      final bool awaitPersist = propertiesBloc.runtimeType == PropertiesBloc;
+      final completer = awaitPersist ? Completer<PropertyModel>() : null;
 
       if (widget.property == null) {
-        context.read<PropertiesBloc>().add(
-              CreatePropertyEvent(propertyData, activeTab: widget.activeTab),
-            );
+        propertiesBloc.add(
+          CreatePropertyEvent(propertyData, activeTab: widget.activeTab, completer: completer),
+        );
       } else {
-        context.read<PropertiesBloc>().add(
-              UpdatePropertyEvent(widget.property!.id, propertyData, activeTab: widget.activeTab),
-            );
+        propertiesBloc.add(
+          UpdatePropertyEvent(widget.property!.id, propertyData, activeTab: widget.activeTab, completer: completer),
+        );
+      }
+
+      if (completer != null) {
+        await completer.future;
+      }
+
+      final sourceLeadId = widget.prefillData?['sourceLeadId']?.toString().trim() ?? '';
+      if (widget.property == null && sourceLeadId.isNotEmpty) {
+        try {
+          await RequirementsRepository().updateSalesLeadStatus(
+            leadId: sourceLeadId,
+            status: 'Listed',
+          );
+        } catch (_) {
+          // Property was saved; don't block closing the form if status sync fails
+        }
+      }
+
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop(); // pop loading spinner
       }
 
       _isSaved = true;
       CRMDraftRepository().clearDraft('property');
       if (mounted) {
-        Navigator.pop(context); // close form screen
+        Navigator.pop(context, true); // close form screen
       }
     } catch (e) {
       if (mounted) {
@@ -1361,22 +1753,122 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     }
   }
 
+  static const _areaCentersLookup = <String, LatLng>{
+    'sanand': LatLng(22.992, 72.381),
+    'gota': LatLng(23.101, 72.541),
+    'vaishnodevi': LatLng(23.136, 72.542),
+    'bhadaj': LatLng(23.090, 72.496),
+    'shela': LatLng(23.001, 72.466),
+    'science city': LatLng(23.079, 72.493),
+    'sola': LatLng(23.075, 72.517),
+    'gurukul': LatLng(23.048, 72.530),
+    'ambli': LatLng(23.030, 72.497),
+    'thaltej': LatLng(23.050, 72.508),
+    'bodakdev': LatLng(23.040, 72.510),
+    'satellite': LatLng(23.026, 72.525),
+    'prahlad nagar': LatLng(23.012, 72.510),
+    'chandlodia': LatLng(23.083, 72.552),
+    'ranip': LatLng(23.080, 72.565),
+    'bopal': LatLng(23.033, 72.464),
+    'south bopal': LatLng(23.018, 72.470),
+    'vastrapur': LatLng(23.037, 72.529),
+    'changodar': LatLng(22.926, 72.448),
+    'chandkheda': LatLng(23.112, 72.583),
+    'tragad': LatLng(23.133, 72.559),
+    'ghatlodia': LatLng(23.069, 72.536),
+    'naranpura': LatLng(23.058, 72.556),
+    'navrangpura': LatLng(23.037, 72.561),
+    'powai': LatLng(19.1176, 72.9060),
+  };
+
+  void _pinAreaOnMap(String areaName) {
+    final norm = areaName.trim().toLowerCase();
+    LatLng? match;
+    for (final entry in _areaCentersLookup.entries) {
+      if (norm == entry.key || norm.contains(entry.key) || entry.key.contains(norm)) {
+        match = entry.value;
+        break;
+      }
+    }
+    if (match != null) {
+      setState(() {
+        _latitude = match!.latitude;
+        _longitude = match.longitude;
+      });
+      if (!AppShellTokens.isTestEnvironment) {
+        try {
+          _mapController.move(match, 14);
+        } catch (_) {}
+      }
+    }
+  }
+
+  void _triggerDraftSaveFlash() {
+    _saveCurrentDraft();
+    setState(() {
+      _isSavingDraft = true;
+      _draftJustSaved = true;
+    });
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => _isSavingDraft = false);
+    });
+    Future.delayed(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _draftJustSaved = false);
+    });
+  }
+
+  void _onStepChipTap(int targetStep) {
+    if (targetStep == _currentStep) return;
+    if (targetStep < _currentStep) {
+      setState(() => _currentStep = targetStep);
+      return;
+    }
+    if (_isAddMode) {
+      for (var s = _currentStep; s < targetStep; s++) {
+        final missing = _missingRequiredFields(s);
+        if (missing.isNotEmpty) {
+          if (s != _currentStep) setState(() => _currentStep = s);
+          _showRequiredFieldsWarning(missing);
+          return;
+        }
+      }
+      if (!CRMFormUtils.validateAndScroll(_formKey, context)) {
+        _showRequiredFieldsWarning(_missingRequiredFields(_currentStep));
+        return;
+      }
+    }
+    setState(() => _currentStep = targetStep);
+  }
+
+  String _formatIndianWords(double amount) {
+    if (amount >= 1e7) {
+      final cr = (amount / 1e7).toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '');
+      return '₹$cr Cr';
+    }
+    if (amount >= 1e5) {
+      final lk = (amount / 1e5).toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '');
+      return '₹$lk Lakh';
+    }
+    if (amount >= 1e3) {
+      final k = (amount / 1e3).toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');
+      return '₹${k}K';
+    }
+    if (amount > 0) return '₹${amount.round()}';
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.property != null;
+
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isMobile = constraints.maxWidth < 600;
+        final isMobile = constraints.maxWidth < 640;
+        final showSideBySide = constraints.maxWidth >= 1080;
         final sidePadding = _addFormSidePadding(constraints.maxWidth);
 
         return Scaffold(
-          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-          appBar: AppBar(
-            title: Text(isEdit ? 'Edit CRM Listing' : 'Add New Property', style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context))),
-            backgroundColor: CRMColors.cardBgOf(context),
-            elevation: 0,
-            surfaceTintColor: Colors.transparent,
-          ),
+          backgroundColor: PvTokens.pageBg(context),
           body: CRMForm(
             formKey: _formKey,
             isDirty: true,
@@ -1386,16 +1878,50 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
             },
             child: Column(
               children: [
-                _buildWizardProgress(isMobile, sidePadding: sidePadding),
                 Expanded(
                   child: SingleChildScrollView(
-                    padding: _isAddMode
-                        ? EdgeInsets.symmetric(
-                            horizontal: sidePadding,
-                            vertical: isMobile ? CRMSpacing.m : CRMSpacing.l,
-                          )
-                        : EdgeInsets.all(isMobile ? CRMSpacing.s : CRMSpacing.l),
-                    child: _constrainAddFormWidth(_buildActiveStepContent(isMobile)),
+                    padding: EdgeInsets.fromLTRB(
+                      sidePadding,
+                      isMobile ? 16 : 22,
+                      sidePadding,
+                      28,
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1180),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            NwHeader(
+                              isEdit: isEdit,
+                              editCode: widget.property?.propertyCode,
+                              isSavingDraft: _isSavingDraft,
+                              onBack: () => Navigator.pop(context),
+                            ),
+                            const SizedBox(height: 18),
+                            _buildWizardProgress(isMobile, sidePadding: sidePadding),
+                            const SizedBox(height: 20),
+                            if (showSideBySide)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: _buildActiveStepContent(isMobile)),
+                                  const SizedBox(width: 22),
+                                  SizedBox(
+                                    width: 340,
+                                    child: _buildRightSidebar(),
+                                  ),
+                                ],
+                              )
+                            else ...[
+                              _buildActiveStepContent(isMobile),
+                              const SizedBox(height: 20),
+                              _buildRightSidebar(),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 _buildWizardActions(isEdit, sidePadding: sidePadding),
@@ -1407,106 +1933,253 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     );
   }
 
-  static const double _addFormMaxWidth = 1080;
-
-  double _addFormSidePadding(double availableWidth) {
-    if (availableWidth < 600) return CRMSpacing.m;
-    if (availableWidth < 1024) return CRMSpacing.xl;
-    return CRMSpacing.xxl;
-  }
-
-  /// Centers Add Property content in a readable column; Edit popup layout is unchanged.
-  Widget _constrainAddFormWidth(Widget child) {
-    if (!_isAddMode) return child;
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _addFormMaxWidth),
-        child: SizedBox(width: double.infinity, child: child),
-      ),
-    );
-  }
-
   EdgeInsets _stepCardPadding(bool isMobile) {
-    if (!_isAddMode) {
-      return isMobile ? const EdgeInsets.all(CRMSpacing.s) : const EdgeInsets.all(CRMSpacing.m);
-    }
-    return isMobile ? const EdgeInsets.all(CRMSpacing.m) : const EdgeInsets.all(CRMSpacing.l);
+    return isMobile
+        ? const EdgeInsets.fromLTRB(16, 18, 16, 20)
+        : const EdgeInsets.fromLTRB(24, 22, 24, 24);
   }
 
-  Widget _buildWizardProgress(bool isMobile, {double? sidePadding}) {
-    return Container(
-      decoration: BoxDecoration(
-        color: CRMColors.cardBgOf(context),
-        border: Border(
-          bottom: BorderSide(color: CRMColors.borderOf(context).withOpacity(0.5), width: 0.5),
-        ),
-      ),
-      padding: EdgeInsets.symmetric(
-        vertical: _isAddMode && !isMobile ? CRMSpacing.l : CRMSpacing.m,
-        horizontal: _isAddMode && sidePadding != null
-            ? sidePadding
-            : (isMobile ? CRMSpacing.s : CRMSpacing.l),
-      ),
-      child: _constrainAddFormWidth(
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            _buildStepNode(0, 'Basic', isMobile),
-            _buildStepDivider(),
-            _buildStepNode(1, 'Location', isMobile),
-            _buildStepDivider(),
-            _buildStepNode(2, 'Price', isMobile),
-            _buildStepDivider(),
-            _buildStepNode(3, 'Owner & Media', isMobile),
-          ],
-        ),
-      ),
+  Widget _twoCol(bool isMobile, Widget left, Widget right, {double gap = 14}) {
+    if (isMobile) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          left,
+          SizedBox(height: gap),
+          right,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: left),
+        SizedBox(width: gap),
+        Expanded(child: right),
+      ],
     );
   }
 
-  Widget _buildStepNode(int index, String label, bool isMobile) {
-    final isActive = _currentStep == index;
-    final isPassed = _currentStep > index;
-
+  Widget _threeCol(bool isMobile, List<Widget> items, {double gap = 14}) {
+    if (isMobile) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (int i = 0; i < items.length; i++) ...[
+            items[i],
+            if (i < items.length - 1) SizedBox(height: gap),
+          ],
+        ],
+      );
+    }
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AnimatedContainer(
-          duration: CRMMotion.fast,
-          curve: CRMMotion.easeOut,
-          width: 24,
-          height: 24,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isPassed
-                ? CRMColors.success
-                : (isActive ? CRMColors.primaryOf(context) : CRMColors.borderOf(context)),
-          ),
-          alignment: Alignment.center,
-          child: isPassed
-              ? const Icon(Icons.check, size: 14, color: Colors.white)
-              : Text('${index + 1}', style: TextStyle(color: isActive ? Colors.white : CRMColors.textSecondaryOf(context), fontSize: 12)),
-        ),
-        if (!isMobile) ...[
-          const SizedBox(width: CRMSpacing.xs),
-          Text(
-            label,
-            style: CRMTypography.captionBold.copyWith(
-              color: isActive ? CRMColors.primaryOf(context) : CRMColors.textSecondaryOf(context),
-            ),
-          ),
+        for (int i = 0; i < items.length; i++) ...[
+          Expanded(child: items[i]),
+          if (i < items.length - 1) SizedBox(width: gap),
         ],
       ],
     );
   }
 
-  Widget _buildStepDivider() {
-    return Expanded(
-      child: Divider(
-        color: CRMColors.borderOf(context).withOpacity(0.6),
-        thickness: 0.5,
-        indent: 8,
-        endIndent: 8,
+  Widget _fourCol(
+    bool isMobile,
+    List<Widget> items, {
+    List<int>? flexes,
+    double gap = 12,
+  }) {
+    if (isMobile) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (int i = 0; i < items.length; i++) ...[
+            items[i],
+            if (i < items.length - 1) SizedBox(height: gap),
+          ],
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (int i = 0; i < items.length; i++) ...[
+          Expanded(
+            flex: (flexes != null && i < flexes.length) ? flexes[i] : 1,
+            child: items[i],
+          ),
+          if (i < items.length - 1) SizedBox(width: gap),
+        ],
+      ],
+    );
+  }
+
+  double _addFormSidePadding(double availableWidth) {
+    if (availableWidth < 600) return 14;
+    if (availableWidth < 1024) return 22;
+    return 28;
+  }
+
+  Widget _buildWizardProgress(bool isMobile, {double? sidePadding}) {
+    bool isStepReady(int step) => _missingRequiredFieldsForPreview(step).isEmpty;
+    return NwStepBar(
+      currentStep: _currentStep,
+      stepCompleted: [
+        isStepReady(0),
+        isStepReady(1),
+        isStepReady(2),
+        isStepReady(3),
+      ],
+      onStepTap: _onStepChipTap,
+    );
+  }
+
+  /// Evaluates step completeness even in Edit mode for the progress bar and checklist.
+  List<String> _missingRequiredFieldsForPreview(int step) {
+    bool isEmpty(String? v) => v == null || v.trim().isEmpty;
+    final categoryName = widget.metadata.categories
+        .firstWhere((c) => c.id == _selectedCategory, orElse: () => LookupItem(id: '', name: ''))
+        .name
+        .trim()
+        .toLowerCase();
+    final listingItem = widget.metadata.listingTypes
+        .firstWhere((l) => l.id == _selectedListingType, orElse: () => LookupItem(id: '', name: ''));
+    final isLand = categoryName.contains('land') || categoryName.contains('plot');
+    final isRent = listingItem.name.trim().toLowerCase() == 'rent' || listingItem.id == 'rent';
+
+    final missing = <String>[];
+    switch (step) {
+      case 0:
+        if (isEmpty(_titleController.text)) missing.add('Location / Property Name');
+        if (isEmpty(_selectedCategory)) missing.add('Category');
+        if (isEmpty(_selectedListingType)) missing.add('Listing Type');
+        if (isEmpty(_selectedType)) missing.add('Property Type');
+        if (isEmpty(_selectedStatus)) missing.add('Property Status');
+        break;
+      case 1:
+        if (isEmpty(_selectedCity)) missing.add('City');
+        if (isEmpty(_selectedArea)) missing.add('Area');
+        if (isEmpty(_street1Controller.text) && isEmpty(_street2Controller.text)) {
+          missing.add('Address Street 1 or Street 2');
+        }
+        break;
+      case 2:
+        if (isEmpty(_priceController.text)) missing.add('Price');
+        if (!isLand && isEmpty(_superBuiltupController.text)) missing.add('Super Builtup Area');
+        if (isLand && isEmpty(_plotController.text)) missing.add('Plot Area Size');
+        if (isRent && isEmpty(_selectedDepositMonth)) missing.add('Deposit Months');
+        break;
+      case 3:
+        if (isEmpty(_ownerNameController.text)) missing.add('Contact Name');
+        if (_ownerMobileController.text.replaceAll(RegExp(r'\D'), '').length < 10) {
+          missing.add('Contact Mobile');
+        }
+        break;
+    }
+    return missing;
+  }
+
+  Widget _buildRightSidebar() {
+    final categoryItem = widget.metadata.categories.firstWhere(
+      (c) => c.id == _selectedCategory,
+      orElse: () => LookupItem(id: '', name: ''),
+    );
+    final catLower = categoryItem.name.trim().toLowerCase();
+    final isLand = catLower.contains('land') || catLower.contains('plot');
+    final isIndustrial = catLower.contains('industrial');
+    final isRes = catLower.contains('residential');
+
+    final listingItem = widget.metadata.listingTypes.firstWhere(
+      (l) => l.id == _selectedListingType,
+      orElse: () => LookupItem(id: '', name: 'Rent'),
+    );
+    final isRent = listingItem.name.toLowerCase().contains('rent') || listingItem.id == 'rent';
+
+    final statusItem = widget.metadata.statuses.firstWhere(
+      (s) => s.id == _selectedStatus,
+      orElse: () => LookupItem(id: '', name: 'Available'),
+    );
+
+    final typeItem = widget.metadata.types.firstWhere(
+      (t) => t.id == _selectedType,
+      orElse: () => LookupItem(id: '', name: ''),
+    );
+
+    final configItem = widget.metadata.configurations.firstWhere(
+      (c) => c.id == _selectedConfig,
+      orElse: () => LookupItem(id: '', name: ''),
+    );
+
+    final cityItem = _cities.firstWhere(
+      (c) => c.id == _selectedCity,
+      orElse: () => LookupItem(id: '', name: ''),
+    );
+    final areaItem = _areas.firstWhere(
+      (a) => a.id == _selectedArea,
+      orElse: () => AreaLookup(id: '', name: '', cityId: '', pincode: ''),
+    );
+
+    final priceNum = CRMCurrencyFormatter.parse(_priceController.text);
+    final formattedPrice = priceNum > 0 ? _priceController.text.trim() : '';
+
+    final sizeStr = isLand
+        ? _plotController.text.trim()
+        : (_superBuiltupController.text.trim().isNotEmpty
+            ? _superBuiltupController.text.trim()
+            : _plotController.text.trim());
+    final areaUnit = _additionalDetails['area_unit']?.toString() ?? 'Sq.ft';
+
+    final chips = <String>[
+      if (typeItem.name.isNotEmpty) typeItem.name,
+      if (isRes && configItem.name.isNotEmpty) configItem.name,
+      if (sizeStr.isNotEmpty) '$sizeStr $areaUnit',
+      if (_additionalDetails['corner_plot'] == true) 'Corner plot',
+      if (_facingController.text.trim().isNotEmpty) '${_facingController.text.trim()} facing',
+      if (_additionalDetails['title_clear'] == true) 'Title clear',
+    ];
+
+    final hasPin = _latitude != null &&
+        _longitude != null &&
+        _latitude != 0 &&
+        _longitude != 0 &&
+        !((_latitude! - 23.0225).abs() < 0.0001 && (_longitude! - 72.5714).abs() < 0.0001);
+
+    final hasLegal = (_additionalDetails['survey_number']?.toString().trim().isNotEmpty ?? false) ||
+        (_additionalDetails['tp_scheme']?.toString().trim().isNotEmpty ?? false) ||
+        (_additionalDetails['final_plot_number']?.toString().trim().isNotEmpty ?? false) ||
+        (_additionalDetails['rera']?.toString().trim().isNotEmpty ?? false) ||
+        _additionalDetails['title_clear'] == true;
+
+    final hasDetails = _facingController.text.trim().isNotEmpty ||
+        _selectedConfig != null ||
+        _selectedFurnishing != null;
+
+    final checks = [
+      NwQualityCheck('Name, type & status', _missingRequiredFieldsForPreview(0).isEmpty),
+      NwQualityCheck('3+ photos', _propertyImages.length >= 3),
+      NwQualityCheck('Walkthrough video', _propertyVideos.isNotEmpty),
+      NwQualityCheck('City, area & address', _missingRequiredFieldsForPreview(1).isEmpty),
+      NwQualityCheck('Map pin', hasPin),
+      NwQualityCheck('Price & size', _missingRequiredFieldsForPreview(2).isEmpty),
+      NwQualityCheck(
+        (isLand || isIndustrial) ? 'Legal details' : 'Facing / details',
+        (isLand || isIndustrial) ? hasLegal : hasDetails,
       ),
+      NwQualityCheck('Contact details', _missingRequiredFieldsForPreview(3).isEmpty),
+    ];
+
+    return NwRightSidebar(
+      title: _titleController.text,
+      areaName: areaItem.name,
+      cityName: cityItem.name,
+      listingTag: listingItem.name.isNotEmpty ? listingItem.name : 'Rent',
+      statusLabel: statusItem.name.isNotEmpty ? statusItem.name : 'Available',
+      formattedPrice: formattedPrice,
+      isRent: isRent,
+      isNegotiable: _additionalDetails['negotiable'] == true,
+      coverImageUrl: _propertyImages.isNotEmpty ? _propertyImages.first : null,
+      featureChips: chips,
+      checks: checks,
     );
   }
 
@@ -1627,21 +2300,38 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
             if (constraints.maxWidth.isFinite && constraints.maxWidth > 0) {
               _titleFieldWidth = constraints.maxWidth;
             }
-            return TextFormField(
-              controller: controller,
-              focusNode: focusNode,
-              style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-              decoration: InputDecoration(
-                labelText: 'Location / Property Name *',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                suffixIcon: IconButton(
-                  icon: Icon(Icons.search, color: CRMColors.primaryOf(context)),
-                  onPressed: _showSearchPropertyDialog,
-                  tooltip: 'Search existing properties',
+            return NwFieldShell(
+              label: 'Location / property name',
+              required: true,
+              child: TextFormField(
+                controller: controller,
+                focusNode: focusNode,
+                style: AppShellTokens.inter(
+                  fontSize: 13.5,
+                  color: PvTokens.ink(context),
                 ),
+                decoration: nwInputDecoration(
+                  context,
+                  hintText: 'e.g. Sakar Heights, Tower B',
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    size: 17,
+                    color: PvTokens.muted(context),
+                  ),
+                  suffixIcon: IconButton(
+                    icon: const Icon(
+                      Icons.manage_search_rounded,
+                      color: Color(0xFF047857),
+                      size: 19,
+                    ),
+                    onPressed: _showSearchPropertyDialog,
+                    tooltip: 'Search existing properties',
+                  ),
+                ),
+                validator: (v) =>
+                    v!.isEmpty ? 'Location / Property Name is required' : null,
+                onFieldSubmitted: (_) => onFieldSubmitted(),
               ),
-              validator: (v) => v!.isEmpty ? 'Location / Property Name is required' : null,
-              onFieldSubmitted: (_) => onFieldSubmitted(),
             );
           },
         );
@@ -1695,30 +2385,11 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       builder: (context, _) {
         if (!sharing.canManageProperties) return const SizedBox.shrink();
         return Padding(
-          padding: const EdgeInsets.only(bottom: CRMSpacing.m),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-              border: Border.all(color: CRMColors.borderOf(context)),
-            ),
-            child: SwitchListTile(
-              dense: true,
-              secondary: Icon(
-                _shareWithAdmins ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                color: CRMColors.primaryOf(context),
-              ),
-              title: const Text(
-                'Share This Property with Other Admins',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(
-                'Visible to other Admins only when ${isRent ? 'Rent' : 'Resale'} sharing is also enabled.',
-                style: const TextStyle(fontSize: 12),
-              ),
-              value: _shareWithAdmins,
-              activeTrackColor: CRMColors.primaryOf(context),
-              onChanged: (v) => setState(() => _shareWithAdmins = v),
-            ),
+          padding: const EdgeInsets.only(bottom: 16),
+          child: NwShareAdminsCard(
+            value: _shareWithAdmins,
+            isRent: isRent,
+            onChanged: (v) => setState(() => _shareWithAdmins = v),
           ),
         );
       },
@@ -1731,16 +2402,18 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       orElse: () => LookupItem(id: '', name: ''),
     );
     final categoryName = selectedCategoryItem.name.trim().toLowerCase();
-    final isLandOrIndustrial = categoryName.contains('land') || 
-                               categoryName.contains('plot') || 
-                               categoryName.contains('industrial');
+    final isLandOrIndustrial = categoryName.contains('land') ||
+        categoryName.contains('plot') ||
+        categoryName.contains('industrial');
 
     final filteredTypes = _getFilteredTypes();
-    if (_selectedType != null && !filteredTypes.any((t) => t.id == _selectedType)) {
+    if (_selectedType != null &&
+        !filteredTypes.any((t) => t.id == _selectedType)) {
       _selectedType = filteredTypes.isNotEmpty ? filteredTypes.first.id : null;
     }
     final filteredConfigs = _getFilteredConfigs();
-    if (_selectedConfig != null && !filteredConfigs.any((c) => c.id == _selectedConfig)) {
+    if (_selectedConfig != null &&
+        !filteredConfigs.any((c) => c.id == _selectedConfig)) {
       _selectedConfig = null;
     }
 
@@ -1754,11 +2427,26 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     final filteredStatuses = widget.metadata.statuses.where((s) {
       final name = s.name.toLowerCase();
       if (isRent) {
-        return name == 'available' || name.contains('rented out') || name.contains('to be available');
+        return name == 'available' ||
+            name.contains('rented out') ||
+            name.contains('to be available');
       } else {
-        return name == 'available' || name.contains('sold out') || name == 'sold';
+        return name == 'available' ||
+            name.contains('to be available') ||
+            name.contains('sold out') ||
+            name == 'sold';
       }
-    }).toList();
+    }).toList()
+      ..sort((a, b) {
+        int rank(LookupItem s) {
+          final n = s.name.toLowerCase();
+          if (n == 'available') return 0;
+          if (n.contains('to be available')) return 1;
+          return 2;
+        }
+
+        return rank(a).compareTo(rank(b));
+      });
 
     final toBeAvailableStatus = widget.metadata.statuses.firstWhere(
       (s) => s.name.toLowerCase().contains('to be available'),
@@ -1766,398 +2454,225 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     );
     final String toBeAvailableId = toBeAvailableStatus.id;
 
-    if (_selectedStatus != null && !filteredStatuses.any((s) => s.id == _selectedStatus)) {
-      _selectedStatus = filteredStatuses.isNotEmpty ? filteredStatuses.first.id : null;
+    if (_selectedStatus != null &&
+        !filteredStatuses.any((s) => s.id == _selectedStatus)) {
+      _selectedStatus =
+          filteredStatuses.isNotEmpty ? filteredStatuses.first.id : null;
     }
 
-    return CRMCard(
-      title: 'Basic Property Setup',
-      subtitle: 'Complete listing definitions and categories',
+    final categoryField = NwFieldShell(
+      label: 'Category',
+      required: true,
+      child: NwChipSelector<String>(
+        options: widget.metadata.categories
+            .map((c) => NwChipOption(value: c.id, label: c.name))
+            .toList(),
+        selectedValue:
+            widget.metadata.categories.any((c) => c.id == _selectedCategory)
+                ? _selectedCategory
+                : null,
+        onSelected: (v) {
+          setState(() {
+            _selectedCategory = v;
+            _selectedType = null;
+            _selectedConfig = null;
+          });
+        },
+        onAddTap: _isSuperAdmin ? () => _showAddMasterDialog('category') : null,
+        onDeleteTap: _isSuperAdmin
+            ? (id) {
+                final item = widget.metadata.categories.firstWhere(
+                  (c) => c.id == id,
+                  orElse: () => LookupItem(id: id, name: id),
+                );
+                _confirmDeleteMaster('category', id, item.name);
+              }
+            : null,
+      ),
+    );
+
+    final listingTypeField = NwFieldShell(
+      label: 'Listing type',
+      required: true,
+      child: NwChipSelector<String>(
+        options: widget.metadata.listingTypes
+            .map((l) => NwChipOption(value: l.id, label: l.name))
+            .toList(),
+        selectedValue: widget.metadata.listingTypes
+                .any((l) => l.id == _selectedListingType)
+            ? _selectedListingType
+            : null,
+        onSelected: (v) {
+          setState(() {
+            _selectedListingType = v;
+            final matched = widget.metadata.listingTypes.firstWhere(
+              (l) => l.id == _selectedListingType,
+              orElse: () => LookupItem(id: '', name: ''),
+            );
+            final nowRent = matched.name.trim().toLowerCase() == 'rent' ||
+                matched.id == 'rent';
+            if (!nowRent) {
+              _selectedDepositMonth = null;
+              _depositController.text = CRMCurrencyFormatter.format(0.0);
+              _maintenanceController.text = '';
+              _brokerageController.text = '';
+            }
+            _onPriceChanged();
+          });
+        },
+        onAddTap: _isSuperAdmin ? () => _showAddMasterDialog('listing-type') : null,
+        onDeleteTap: _isSuperAdmin
+            ? (id) {
+                final item = widget.metadata.listingTypes.firstWhere(
+                  (l) => l.id == id,
+                  orElse: () => LookupItem(id: id, name: id),
+                );
+                _confirmDeleteMaster('listing-type', id, item.name);
+              }
+            : null,
+      ),
+    );
+
+    final propertyTypeField = NwFieldShell(
+      label: 'Property type',
+      required: true,
+      hint: 'options change with category',
+      child: NwChipSelector<String>(
+        options: filteredTypes
+            .map((t) => NwChipOption(value: t.id, label: t.name))
+            .toList(),
+        selectedValue: filteredTypes.any((t) => t.id == _selectedType)
+            ? _selectedType
+            : null,
+        onSelected: (v) => setState(() => _selectedType = v),
+        onAddTap: _isAdminOrSuperAdmin ? () => _showAddMasterDialog('property-type') : null,
+        onDeleteTap: _isSuperAdmin
+            ? (id) {
+                final item = filteredTypes.firstWhere(
+                  (t) => t.id == id,
+                  orElse: () => LookupItem(id: id, name: id),
+                );
+                _confirmDeleteMaster('property-type', id, item.name);
+              }
+            : null,
+        emptyLabel: 'No property types in this category${_isAdminOrSuperAdmin ? ' — tap + Add' : ''}',
+      ),
+    );
+
+    final configField = !isLandOrIndustrial
+        ? NwFieldShell(
+            label: 'Configuration / BHK',
+            hint: 'options change with category',
+            child: NwChipSelector<String?>(
+              options: [
+                const NwChipOption<String?>(value: null, label: 'None', deletable: false),
+                ...filteredConfigs
+                    .map((c) => NwChipOption<String?>(value: c.id, label: c.name)),
+              ],
+              selectedValue: (_selectedConfig != null &&
+                      filteredConfigs.any((c) => c.id == _selectedConfig))
+                  ? _selectedConfig
+                  : null,
+              onSelected: _onConfigurationChanged,
+              onAddTap: _isAdminOrSuperAdmin ? () => _showAddMasterDialog('configuration') : null,
+              onDeleteTap: _isSuperAdmin
+                  ? (id) {
+                      if (id == null) return;
+                      final item = filteredConfigs.firstWhere(
+                        (c) => c.id == id,
+                        orElse: () => LookupItem(id: id, name: id),
+                      );
+                      _confirmDeleteMaster('configuration', id, item.name);
+                    }
+                  : null,
+            ),
+          )
+        : null;
+
+    final statusField = NwFieldShell(
+      label: 'Property status',
+      required: true,
+      child: NwChipSelector<String>(
+        options: filteredStatuses
+            .map((s) => NwChipOption(value: s.id, label: s.name))
+            .toList(),
+        selectedValue: filteredStatuses.any((s) => s.id == _selectedStatus)
+            ? _selectedStatus
+            : null,
+        onSelected: (v) {
+          setState(() {
+            _selectedStatus = v;
+            if (v == toBeAvailableId && _availableDate == null) {
+              _availableDate = DateTime.now();
+            }
+          });
+        },
+      ),
+    );
+
+    return NwCard(
+      title: 'Basic property setup',
+      subtitle: 'Listing definitions, categories and media',
       padding: _stepCardPadding(isMobile),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildPropertyNameField(),
-          const SizedBox(height: CRMSpacing.m),
+          const SizedBox(height: 16),
           if (widget.property == null) _buildShareWithAdminsToggle(isRent),
-
-          if (isMobile) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    value: widget.metadata.categories.any((c) => c.id == _selectedCategory) ? _selectedCategory : null,
-                    decoration: InputDecoration(
-                      labelText: 'Category *',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                    ),
-                    items: widget.metadata.categories.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
-                    validator: (v) => _requiredForAdd('Category', v),
-                    onChanged: (v) {
-                      setState(() {
-                        _selectedCategory = v;
-                        _selectedType = null;
-                        _selectedConfig = null;
-                      });
-                    },
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.xs),
-                IconButton(
-                  icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-                  onPressed: () => _showAddMasterDialog('category'),
-                  tooltip: 'Add Category',
-                ),
-              ],
-            ),
-            const SizedBox(height: CRMSpacing.m),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    value: widget.metadata.listingTypes.any((l) => l.id == _selectedListingType) ? _selectedListingType : null,
-                    decoration: InputDecoration(
-                      labelText: 'Listing Type *',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                    ),
-                    items: widget.metadata.listingTypes.map((l) => DropdownMenuItem(value: l.id, child: Text(l.name))).toList(),
-                    validator: (v) => _requiredForAdd('Listing Type', v),
-                    onChanged: (v) {
-                      setState(() {
-                        _selectedListingType = v;
-                        final selectedListingTypeItem = widget.metadata.listingTypes.firstWhere(
-                          (l) => l.id == _selectedListingType,
-                          orElse: () => LookupItem(id: '', name: ''),
-                        );
-                        final listingName = selectedListingTypeItem.name.trim();
-                        final isRent = listingName.toLowerCase() == 'rent' || selectedListingTypeItem.id == 'rent';
-                        if (!isRent) {
-                          _selectedDepositMonth = null;
-                          _depositController.text = CRMCurrencyFormatter.format(0.0);
-                          _maintenanceController.text = '';
-                          _brokerageController.text = '';
-                        }
-                        _onPriceChanged();
-                      });
-                    },
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.xs),
-                IconButton(
-                  icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-                  onPressed: () => _showAddMasterDialog('listing-type'),
-                  tooltip: 'Add Listing Type',
-                ),
-              ],
-            ),
-          ] else ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          value: widget.metadata.categories.any((c) => c.id == _selectedCategory) ? _selectedCategory : null,
-                          decoration: InputDecoration(
-                            labelText: 'Category *',
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                          ),
-                          items: widget.metadata.categories.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
-                          validator: (v) => _requiredForAdd('Category', v),
-                          onChanged: (v) {
-                            setState(() {
-                              _selectedCategory = v;
-                              _selectedType = null;
-                              _selectedConfig = null;
-                            });
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: CRMSpacing.xs),
-                      IconButton(
-                        icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-                        onPressed: () => _showAddMasterDialog('category'),
-                        tooltip: 'Add Category',
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          value: widget.metadata.listingTypes.any((l) => l.id == _selectedListingType) ? _selectedListingType : null,
-                          decoration: InputDecoration(
-                            labelText: 'Listing Type *',
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                          ),
-                          items: widget.metadata.listingTypes.map((l) => DropdownMenuItem(value: l.id, child: Text(l.name))).toList(),
-                          validator: (v) => _requiredForAdd('Listing Type', v),
-                          onChanged: (v) {
-                            setState(() {
-                              _selectedListingType = v;
-                              final selectedListingTypeItem = widget.metadata.listingTypes.firstWhere(
-                                (l) => l.id == _selectedListingType,
-                                orElse: () => LookupItem(id: '', name: ''),
-                              );
-                              final listingName = selectedListingTypeItem.name.trim();
-                              final isRent = listingName.toLowerCase() == 'rent' || selectedListingTypeItem.id == 'rent';
-                              if (!isRent) {
-                                _selectedDepositMonth = null;
-                                _depositController.text = CRMCurrencyFormatter.format(0.0);
-                                _maintenanceController.text = '';
-                                _brokerageController.text = '';
-                              }
-                              _onPriceChanged();
-                            });
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: CRMSpacing.xs),
-                      IconButton(
-                        icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-                        onPressed: () => _showAddMasterDialog('listing-type'),
-                        tooltip: 'Add Listing Type',
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          _twoCol(isMobile, categoryField, listingTypeField),
+          const SizedBox(height: 16),
+          propertyTypeField,
+          if (configField != null) ...[
+            const SizedBox(height: 16),
+            configField,
           ],
-          const SizedBox(height: CRMSpacing.m),
-          if (isMobile) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    value: filteredTypes.any((t) => t.id == _selectedType) ? _selectedType : null,
-                    decoration: InputDecoration(
-                      labelText: 'Property Type *',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                    ),
-                    items: filteredTypes.map((t) => DropdownMenuItem(value: t.id, child: Text(t.name))).toList(),
-                    validator: (v) => _requiredForAdd('Property Type', v),
-                    onChanged: (v) => setState(() => _selectedType = v),
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.xs),
-                IconButton(
-                  icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-                  onPressed: () => _showAddMasterDialog('property-type'),
-                  tooltip: 'Add Property Type',
-                ),
-              ],
-            ),
-            if (!isLandOrIndustrial) ...[
-              const SizedBox(height: CRMSpacing.m),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      value: (_selectedConfig != null && filteredConfigs.any((c) => c.id == _selectedConfig)) ? _selectedConfig : null,
-                      decoration: InputDecoration(
-                        labelText: 'Configuration',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                      ),
-                      items: [
-                        const DropdownMenuItem(value: null, child: Text('None')),
-                        ...filteredConfigs.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))),
-                      ],
-                      onChanged: _onConfigurationChanged,
-                    ),
-                  ),
-                  const SizedBox(width: CRMSpacing.xs),
-                  IconButton(
-                    icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-                    onPressed: () => _showAddMasterDialog('configuration'),
-                    tooltip: 'Add Configuration',
-                  ),
-                ],
-              ),
-            ],
-          ] else ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          value: filteredTypes.any((t) => t.id == _selectedType) ? _selectedType : null,
-                          decoration: InputDecoration(
-                            labelText: 'Property Type *',
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                          ),
-                          items: filteredTypes.map((t) => DropdownMenuItem(value: t.id, child: Text(t.name))).toList(),
-                          validator: (v) => _requiredForAdd('Property Type', v),
-                          onChanged: (v) => setState(() => _selectedType = v),
-                        ),
-                      ),
-                      const SizedBox(width: CRMSpacing.xs),
-                      IconButton(
-                        icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-                        onPressed: () => _showAddMasterDialog('property-type'),
-                        tooltip: 'Add Property Type',
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(
-                  child: !isLandOrIndustrial
-                      ? Row(
-                          children: [
-                            Expanded(
-                              child: DropdownButtonFormField<String>(
-                                isExpanded: true,
-                                value: (_selectedConfig != null && filteredConfigs.any((c) => c.id == _selectedConfig)) ? _selectedConfig : null,
-                                decoration: InputDecoration(
-                                  labelText: 'Configuration',
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                                ),
-                                items: [
-                                  const DropdownMenuItem(value: null, child: Text('None')),
-                                  ...filteredConfigs.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))),
-                                ],
-                                onChanged: _onConfigurationChanged,
-                              ),
-                            ),
-                            const SizedBox(width: CRMSpacing.xs),
-                            IconButton(
-                              icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-                              onPressed: () => _showAddMasterDialog('configuration'),
-                              tooltip: 'Add Configuration',
-                            ),
-                          ],
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: CRMSpacing.m),
-          if (isMobile && toBeAvailableId.isNotEmpty && _selectedStatus == toBeAvailableId) ...[
-            DropdownButtonFormField<String>(
-              isExpanded: true,
-              value: filteredStatuses.any((s) => s.id == _selectedStatus) ? _selectedStatus : null,
-              decoration: InputDecoration(
-                labelText: 'Property Status *',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-              ),
-              items: filteredStatuses.map((s) => DropdownMenuItem(value: s.id, child: Text(s.name))).toList(),
-              validator: (v) => _requiredForAdd('Property Status', v),
-              onChanged: (v) {
-                setState(() {
-                  _selectedStatus = v;
-                  if (v == toBeAvailableId && _availableDate == null) {
-                    _availableDate = DateTime.now();
-                  }
-                });
-              },
-            ),
-            const SizedBox(height: CRMSpacing.m),
+          const SizedBox(height: 16),
+          statusField,
+          if (toBeAvailableId.isNotEmpty &&
+              _selectedStatus == toBeAvailableId) ...[
+            const SizedBox(height: 14),
             CRMDatePicker(
               labelText: 'Available Date',
               initialDate: _availableDate,
               isRequired: true,
-              onDateSelected: (date) {
-                setState(() {
-                  _availableDate = date;
-                });
-              },
-            ),
-          ] else ...[
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    value: filteredStatuses.any((s) => s.id == _selectedStatus) ? _selectedStatus : null,
-                    decoration: InputDecoration(
-                      labelText: 'Property Status *',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                    ),
-                    items: filteredStatuses.map((s) => DropdownMenuItem(value: s.id, child: Text(s.name))).toList(),
-                    validator: (v) => _requiredForAdd('Property Status', v),
-                    onChanged: (v) {
-                      setState(() {
-                        _selectedStatus = v;
-                        if (v == toBeAvailableId && _availableDate == null) {
-                          _availableDate = DateTime.now();
-                        }
-                      });
-                    },
-                  ),
-                ),
-                if (toBeAvailableId.isNotEmpty && _selectedStatus == toBeAvailableId) ...[
-                  const SizedBox(width: CRMSpacing.m),
-                  Expanded(
-                    child: CRMDatePicker(
-                      labelText: 'Available Date',
-                      initialDate: _availableDate,
-                      isRequired: true,
-                      onDateSelected: (date) {
-                        setState(() {
-                          _availableDate = date;
-                        });
-                      },
-                    ),
-                  ),
-                ],
-              ],
+              onDateSelected: (date) => setState(() => _availableDate = date),
             ),
           ],
-          CRMImagePicker(
-            imageUrls: _propertyImages,
-            onImageAdded: (url) {
-              setState(() {
-                _propertyImages.add(url);
-              });
-            },
-            onImageRemoved: (index) {
-              setState(() {
-                _propertyImages.removeAt(index);
-              });
-            },
-            onImageReplaced: (index, url) {
-              setState(() {
-                _propertyImages[index] = url;
-              });
-            },
-            onImagesReordered: (newUrls) {
-              setState(() {
-                _propertyImages.clear();
-                _propertyImages.addAll(newUrls);
-              });
-            },
-            maxImages: UploadLimitsManager().maxImages,
-            uploadEndpoint: '/properties/upload-media',
+          const SizedBox(height: 18),
+          NwFieldShell(
+            label: 'Photos / attachments',
+            hint:
+                '${_propertyImages.length} / ${UploadLimitsManager().maxImages} · first is cover',
+            child: CRMImagePicker(
+              imageUrls: _propertyImages,
+              onImageAdded: (url) => setState(() => _propertyImages.add(url)),
+              onImageRemoved: (index) =>
+                  setState(() => _propertyImages.removeAt(index)),
+              onImageReplaced: (index, url) =>
+                  setState(() => _propertyImages[index] = url),
+              onImagesReordered: (newUrls) => setState(() {
+                _propertyImages
+                  ..clear()
+                  ..addAll(newUrls);
+              }),
+              maxImages: UploadLimitsManager().maxImages,
+              uploadEndpoint: '/properties/upload-media',
+              compactThumbnails: true,
+            ),
           ),
-          const SizedBox(height: CRMSpacing.m),
-          CRMVideoPicker(
-            videoUrls: _propertyVideos,
-            onVideoAdded: (url) {
-              setState(() {
-                _propertyVideos.add(url);
-              });
-            },
-            onVideoRemoved: (index) {
-              setState(() {
-                _propertyVideos.removeAt(index);
-              });
-            },
-            maxVideos: UploadLimitsManager().maxVideos,
-            uploadEndpoint: '/properties/upload-media',
+          const SizedBox(height: 16),
+          NwFieldShell(
+            label: 'Property videos',
+            hint: '${_propertyVideos.length} / ${UploadLimitsManager().maxVideos}',
+            child: CRMVideoPicker(
+              videoUrls: _propertyVideos,
+              onVideoAdded: (url) => setState(() => _propertyVideos.add(url)),
+              onVideoRemoved: (index) =>
+                  setState(() => _propertyVideos.removeAt(index)),
+              maxVideos: UploadLimitsManager().maxVideos,
+              uploadEndpoint: '/properties/upload-media',
+            ),
           ),
         ],
       ),
@@ -2170,58 +2685,124 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       orElse: () => LookupItem(id: '', name: ''),
     );
     final categoryName = selectedCategoryItem.name.trim().toLowerCase();
-    final isCommercial = categoryName.contains('commercial') || selectedCategoryItem.id == 'commercial';
+    final isCommercial = categoryName.contains('commercial') ||
+        selectedCategoryItem.id == 'commercial';
     final flatNoLabel = isCommercial ? 'Office / Shop Number' : 'Flat Number';
 
-    final cityField = Row(
-      children: [
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            isExpanded: true,
-            value: _cities.any((c) => c.id == _selectedCity) ? _selectedCity : null,
-            decoration: InputDecoration(
-              labelText: 'City *',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-            ),
-            items: _cities.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
-            validator: (v) => _requiredForAdd('City', v),
-            onChanged: (v) {
-              setState(() => _selectedCity = v);
-              if (v != null) _updateAreasForCity(v);
-            },
-          ),
-        ),
-        IconButton(
-          icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-          onPressed: _showAddCityDialog,
-          tooltip: 'Add New City',
-        ),
-      ],
+    final cityField = NwFieldShell(
+      label: 'City',
+      required: true,
+      child: NwChipSelector<String>(
+        options:
+            _cities.map((c) => NwChipOption(value: c.id, label: c.name)).toList(),
+        selectedValue: _cities.any((c) => c.id == _selectedCity)
+            ? _selectedCity
+            : null,
+        onSelected: (v) {
+          setState(() => _selectedCity = v);
+          _updateAreasForCity(v);
+        },
+        onAddTap: _isSuperAdmin ? _showAddCityDialog : null,
+        onDeleteTap: _isSuperAdmin
+            ? (id) {
+                final item = _cities.firstWhere(
+                  (c) => c.id == id,
+                  orElse: () => LookupItem(id: id, name: id),
+                );
+                _confirmDeleteMaster('city', id, item.name);
+              }
+            : null,
+      ),
     );
 
-    final areaField = Row(
-      children: [
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            isExpanded: true,
-            value: _filteredAreas.any((a) => a.id == _selectedArea) ? _selectedArea : null,
-            decoration: InputDecoration(
-              labelText: 'Area *',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final sectionField = NwFieldShell(
+      label: 'Section (વિભાગ)',
+      hint: 'optional',
+      child: NwDropdownField<String?>(
+        value: _sectionOptions.contains(_selectedSection) ? _selectedSection : null,
+        hintText: 'None',
+        options: [
+          const NwDropdownOption<String?>(value: null, label: 'None'),
+          ..._sectionOptions
+              .map((s) => NwDropdownOption<String?>(value: s, label: s)),
+        ],
+        onChanged: (v) => setState(() => _selectedSection = v),
+      ),
+    );
+
+    final areaQuery = _areaSearchController.text.trim().toLowerCase();
+    final matchingAreas = areaQuery.isEmpty
+        ? _filteredAreas
+        : _filteredAreas
+            .where((a) => a.name.toLowerCase().contains(areaQuery))
+            .toList();
+
+    final areaField = NwFieldShell(
+      label: 'Area',
+      required: true,
+      hint: 'type to search or pick one',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextFormField(
+            controller: _areaSearchController,
+            onChanged: (_) => setState(() {}),
+            style:
+                AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+            decoration: nwInputDecoration(
+              context,
+              hintText: 'Search area (e.g. Gota, Bopal, Sanand)',
+              prefixIcon: Icon(
+                Icons.search_rounded,
+                size: 16,
+                color: PvTokens.muted(context),
+              ),
+              suffixIcon: _areaSearchController.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      onPressed: () =>
+                          setState(() => _areaSearchController.clear()),
+                    )
+                  : null,
             ),
-            items: _filteredAreas.map((a) => DropdownMenuItem(value: a.id, child: Text(a.name))).toList(),
-            validator: (v) => _requiredForAdd('Area', v),
-            onChanged: (v) => setState(() => _selectedArea = v),
           ),
-        ),
-        IconButton(
-          icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-          onPressed: _selectedCity == null
-              ? null
-              : () => _showAddAreaDialog(),
-          tooltip: 'Add New Area',
-        ),
-      ],
+          const SizedBox(height: 10),
+          NwChipSelector<String>(
+            options: matchingAreas
+                .take(18)
+                .map((a) => NwChipOption(value: a.id, label: a.name))
+                .toList(),
+            selectedValue: _filteredAreas.any((a) => a.id == _selectedArea)
+                ? _selectedArea
+                : null,
+            onSelected: (v) {
+              setState(() => _selectedArea = v);
+              final matched = _filteredAreas.firstWhere(
+                (a) => a.id == v,
+                orElse: () =>
+                    AreaLookup(id: '', name: '', cityId: '', pincode: ''),
+              );
+              if (matched.name.isNotEmpty) {
+                _pinAreaOnMap(matched.name);
+              }
+            },
+            onAddTap: (_isAdminOrSuperAdmin && _selectedCity != null) ? () => _showAddAreaDialog() : null,
+            onDeleteTap: _isSuperAdmin
+                ? (id) {
+                    final item = _filteredAreas.firstWhere(
+                      (a) => a.id == id,
+                      orElse: () => AreaLookup(id: id, name: id, cityId: '', pincode: ''),
+                    );
+                    _confirmDeleteMaster('area', id, item.name);
+                  }
+                : null,
+            addLabel: '+ Add area',
+            emptyLabel: _selectedCity == null
+                ? 'Select a city first'
+                : 'No matching areas',
+          ),
+        ],
+      ),
     );
 
     final selectedTypeItem = widget.metadata.types.firstWhere(
@@ -2229,149 +2810,129 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       orElse: () => LookupItem(id: '', name: ''),
     );
     final propertyTypeName = selectedTypeItem.name.trim().toLowerCase();
-    final isLandOrIndustrial = categoryName.contains('land') || 
-                               categoryName.contains('plot') || 
-                               categoryName.contains('industrial');
-    final isBungalow = !isLandOrIndustrial && (
-                       propertyTypeName.contains('bungalow') || 
-                       propertyTypeName.contains('villa') || 
-                       propertyTypeName.contains('rowhouse') || 
-                       propertyTypeName.contains('house') || 
-                       propertyTypeName.contains('tenament'));
+    final isLandOrIndustrial = categoryName.contains('land') ||
+        categoryName.contains('plot') ||
+        categoryName.contains('industrial');
+    final isBungalow = !isLandOrIndustrial &&
+        (propertyTypeName.contains('bungalow') ||
+            propertyTypeName.contains('villa') ||
+            propertyTypeName.contains('rowhouse') ||
+            propertyTypeName.contains('house') ||
+            propertyTypeName.contains('tenament'));
 
-    final blockWingField = TextFormField(
-      controller: _blockWingController,
-      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-      decoration: InputDecoration(
-        labelText: 'Block / Wing',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final blockWingField = _wrapHighlight(
+      'block_wing',
+      NwFieldShell(
+        label: 'Block / Wing',
+        hint: 'optional',
+        child: TextFormField(
+          controller: _blockWingController,
+          style:
+              AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+          decoration: nwInputDecoration(context, hintText: 'e.g. Tower B'),
+        ),
       ),
     );
 
-    final flatNoField = TextFormField(
-      controller: _flatNoController,
-      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-      decoration: InputDecoration(
-        labelText: flatNoLabel,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final flatNoField = _wrapHighlight(
+      'flat_no',
+      NwFieldShell(
+        label: flatNoLabel,
+        hint: 'optional',
+        child: TextFormField(
+          controller: _flatNoController,
+          style:
+              AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+          decoration: nwInputDecoration(context, hintText: 'e.g. 402'),
+        ),
       ),
     );
 
-    final sectionField = DropdownButtonFormField<String>(
-      isExpanded: true,
-      value: _sectionOptions.contains(_selectedSection) ? _selectedSection : null,
-      decoration: InputDecoration(
-        labelText: 'વિભાગ (Section)',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final street1Field = NwFieldShell(
+      label: 'Address Street 1',
+      required: true,
+      child: TextFormField(
+        controller: _street1Controller,
+        style:
+            AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        maxLines: 2,
+        decoration: nwInputDecoration(
+          context,
+          hintText: 'Plot / unit no., society, street',
+          multiline: true,
+        ),
+        validator: (v) {
+          if (_street1Controller.text.trim().isEmpty &&
+              _street2Controller.text.trim().isEmpty) {
+            return 'At least one of Address Street 1 or Street 2 is required';
+          }
+          return null;
+        },
       ),
-      items: [
-        const DropdownMenuItem(value: null, child: Text('None')),
-        ..._sectionOptions.map((s) => DropdownMenuItem(value: s, child: Text(s))),
-      ],
-      onChanged: (v) => setState(() => _selectedSection = v),
     );
 
-    final landmarkField = TextFormField(
-      controller: _landmarkController,
-      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-      decoration: InputDecoration(
-        labelText: 'Landmark / Building Name',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final street2Field = NwFieldShell(
+      label: 'Address Street 2',
+      hint: 'optional',
+      child: TextFormField(
+        controller: _street2Controller,
+        style:
+            AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        maxLines: 2,
+        decoration: nwInputDecoration(
+          context,
+          hintText: 'Road / area landmark / street 2',
+          multiline: true,
+        ),
       ),
     );
 
-    return CRMCard(
-      title: 'Location Mapping',
-      subtitle: 'Specify geo-coordinates and landmark directions',
+    final landmarkField = NwFieldShell(
+      label: 'Landmark / building name',
+      hint: 'optional',
+      child: TextFormField(
+        controller: _landmarkController,
+        style:
+            AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        decoration:
+            nwInputDecoration(context, hintText: 'e.g. near Science City Circle'),
+      ),
+    );
+
+    return NwCard(
+      title: 'Location',
+      subtitle: 'City, area, address and directions',
       padding: _stepCardPadding(isMobile),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (isMobile) ...[
-            cityField,
-            const SizedBox(height: CRMSpacing.m),
-            areaField,
-          ] else ...[
-            Row(
-              children: [
-                Expanded(child: cityField),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(child: areaField),
-              ],
-            ),
-          ],
+          _twoCol(isMobile, cityField, sectionField),
+          const SizedBox(height: 16),
+          areaField,
           if (!isLandOrIndustrial) ...[
-            const SizedBox(height: CRMSpacing.m),
-            if (isBungalow) ...[
-              if (isMobile) ...[
-                blockWingField,
-                const SizedBox(height: CRMSpacing.m),
-                sectionField,
-              ] else ...[
-                Row(
-                  children: [
-                    Expanded(child: blockWingField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: sectionField),
-                  ],
-                ),
-              ],
-            ] else if (isMobile) ...[
-              blockWingField,
-              const SizedBox(height: CRMSpacing.m),
-              flatNoField,
-              const SizedBox(height: CRMSpacing.m),
-              sectionField,
-            ] else ...[
-              Row(
-                children: [
-                  Expanded(child: blockWingField),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: flatNoField),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: sectionField),
-                ],
-              ),
-            ],
-          ] else ...[
-            const SizedBox(height: CRMSpacing.m),
-            sectionField,
+            const SizedBox(height: 16),
+            if (isBungalow)
+              blockWingField
+            else
+              _twoCol(isMobile, blockWingField, flatNoField),
           ],
-          const SizedBox(height: CRMSpacing.m),
-          TextFormField(
-            controller: _street1Controller,
-            style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-            maxLines: 2,
-            decoration: InputDecoration(
-              labelText: 'Address Street 1',
-              hintText: 'House / Flat / Building / Street 1',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-            ),
-            validator: (v) {
-              if (_street1Controller.text.trim().isEmpty && _street2Controller.text.trim().isEmpty) {
-                return 'At least one of Address Street 1 or Street 2 is required';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: CRMSpacing.m),
-          TextFormField(
-            controller: _street2Controller,
-            style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-            maxLines: 2,
-            decoration: InputDecoration(
-              labelText: 'Address Street 2',
-              hintText: 'Road / Area landmark / Street 2',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-            ),
-            validator: (v) {
-              if (_street1Controller.text.trim().isEmpty && _street2Controller.text.trim().isEmpty) {
-                return 'At least one of Address Street 1 or Street 2 is required';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: CRMSpacing.m),
+          const SizedBox(height: 16),
+          _twoCol(isMobile, street1Field, street2Field),
+          const SizedBox(height: 16),
           landmarkField,
+          const SizedBox(height: 16),
+          NwMapPinCard(
+            latitude: _latitude,
+            longitude: _longitude,
+            mapController: _mapController,
+            onPinPicked: (pt) {
+              setState(() {
+                _latitude = pt.latitude;
+                _longitude = pt.longitude;
+              });
+            },
+            onOpenExternalMaps: _openInGoogleMaps,
+          ),
         ],
       ),
     );
@@ -2382,28 +2943,35 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     required String key,
     bool isNumeric = false,
     bool isRequired = false,
+    String? hint,
   }) {
     if (!_customControllers.containsKey(key)) {
-      _customControllers[key] = TextEditingController(text: _additionalDetails[key]?.toString() ?? '');
+      _customControllers[key] =
+          TextEditingController(text: _additionalDetails[key]?.toString() ?? '');
     }
     final controller = _customControllers[key]!;
-    return TextFormField(
-      controller: controller,
-      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-      keyboardType: isNumeric ? TextInputType.number : TextInputType.text,
-      decoration: InputDecoration(
-        labelText: '$label${isRequired ? ' *' : ''}',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    return NwFieldShell(
+      label: label,
+      required: isRequired,
+      hint: hint,
+      child: TextFormField(
+        controller: controller,
+        style:
+            AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        keyboardType: isNumeric ? TextInputType.number : TextInputType.text,
+        decoration: nwInputDecoration(context),
+        validator: (v) {
+          if (isRequired && (v == null || v.trim().isEmpty)) {
+            return '$label is required';
+          }
+          return null;
+        },
+        onChanged: (val) {
+          setState(() {
+            _additionalDetails[key] = isNumeric ? (double.tryParse(val) ?? val) : val;
+          });
+        },
       ),
-      validator: (v) {
-        if (isRequired && (v == null || v.trim().isEmpty)) {
-          return '$label is required';
-        }
-        return null;
-      },
-      onChanged: (val) {
-        _additionalDetails[key] = isNumeric ? (double.tryParse(val) ?? val) : val;
-      },
     );
   }
 
@@ -2413,17 +2981,14 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     bool isRequired = false,
   }) {
     final bool value = _additionalDetails[key] == true;
-    return CheckboxListTile(
-      title: Text(label, style: CRMTypography.body.copyWith(color: CRMColors.textOf(context))),
-      value: value,
-      activeColor: CRMColors.primaryOf(context),
-      onChanged: (val) {
+    return NwTickButton(
+      label: label,
+      checked: value,
+      onTap: () {
         setState(() {
-          _additionalDetails[key] = val;
+          _additionalDetails[key] = !value;
         });
       },
-      controlAffinity: ListTileControlAffinity.leading,
-      contentPadding: EdgeInsets.zero,
     );
   }
 
@@ -2435,186 +3000,167 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
   }) {
     final value = _additionalDetails[key]?.toString();
     final selectedValue = options.contains(value) ? value : null;
-    return DropdownButtonFormField<String>(
-      isExpanded: true,
-      value: selectedValue,
-      decoration: InputDecoration(
-        labelText: '$label${isRequired ? ' *' : ''}',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    return NwFieldShell(
+      label: label,
+      required: isRequired,
+      child: NwDropdownField<String?>(
+        value: selectedValue,
+        hintText: 'Select',
+        options: [
+          const NwDropdownOption<String?>(value: null, label: 'None'),
+          ...options.map((opt) => NwDropdownOption<String?>(value: opt, label: opt)),
+        ],
+        validator: (v) {
+          if (isRequired && (v == null || v.isEmpty)) {
+            return '$label is required';
+          }
+          return null;
+        },
+        onChanged: (val) {
+          setState(() {
+            _additionalDetails[key] = val;
+          });
+        },
       ),
-      items: [
-        const DropdownMenuItem(value: null, child: Text('None')),
-        ...options.map((opt) => DropdownMenuItem(value: opt, child: Text(opt))),
-      ],
-      validator: (v) {
-        if (isRequired && (v == null || v.isEmpty)) {
-          return '$label is required';
-        }
-        return null;
-      },
-      onChanged: (val) {
-        setState(() {
-          _additionalDetails[key] = val;
-        });
-      },
     );
   }
 
   Widget _buildLandDetailsSection(bool isMobile, bool isLand, bool isIndustrial) {
     if (!isLand && !isIndustrial) return const SizedBox.shrink();
+
+    final pLen = double.tryParse(_customControllers['plot_length']?.text.trim() ?? '') ??
+        num.tryParse(_additionalDetails['plot_length']?.toString() ?? '')?.toDouble() ??
+        0;
+    final pWid = double.tryParse(_customControllers['plot_width']?.text.trim() ?? '') ??
+        num.tryParse(_additionalDetails['plot_width']?.toString() ?? '')?.toDouble() ??
+        0;
+    final lxwText = (pLen > 0 && pWid > 0)
+        ? '${pLen.toStringAsFixed(0)} × ${pWid.toStringAsFixed(0)} ft = ${CRMCurrencyFormatter.format(pLen * pWid)} sq.ft'
+        : null;
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: CRMSpacing.l),
-        Text('Land Details', style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context))),
-        const SizedBox(height: CRMSpacing.s),
-        if (isMobile) ...[
-          _buildCustomTextField(label: 'Plot Length (Ft)', key: 'plot_length', isNumeric: true, isRequired: false),
-          const SizedBox(height: CRMSpacing.m),
-          _buildCustomTextField(label: 'Plot Width (Ft)', key: 'plot_width', isNumeric: true, isRequired: false),
-          const SizedBox(height: CRMSpacing.m),
-          _buildCustomTextField(label: 'Frontage (Ft)', key: 'frontage', isNumeric: true, isRequired: false),
-          const SizedBox(height: CRMSpacing.m),
-          _buildCustomTextField(label: 'Road Width (Ft)', key: 'road_width', isNumeric: true, isRequired: false),
-          const SizedBox(height: CRMSpacing.m),
-          if (isLand) ...[
-            _buildCustomDropdownField(label: 'Plot Shape', key: 'plot_shape', options: ['Square', 'Rectangle', 'Triangular', 'Irregular', 'Other'], isRequired: false),
-            const SizedBox(height: CRMSpacing.m),
-          ],
-          _buildCustomBooleanField(label: 'Corner Plot', key: 'corner_plot'),
-          _buildCustomBooleanField(label: 'Boundary Wall', key: 'boundary_wall'),
-          _buildCustomBooleanField(label: 'Gate', key: 'gate'),
-        ] else ...[
-          Row(
+        const NwSectionHeader(
+          icon: Icons.straighten_rounded,
+          title: 'Land details',
+          subtitle: 'Plot dimensions and features',
+          iconColor: Color(0xFFB45309),
+          iconBg: Color(0xFFFFFBEB),
+        ),
+        _twoCol(
+          isMobile,
+          _buildCustomTextField(label: 'Plot length', hint: 'ft', key: 'plot_length', isNumeric: true),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: _buildCustomTextField(label: 'Plot Length (Ft)', key: 'plot_length', isNumeric: true, isRequired: false)),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomTextField(label: 'Plot Width (Ft)', key: 'plot_width', isNumeric: true, isRequired: false)),
-            ],
-          ),
-          const SizedBox(height: CRMSpacing.m),
-          Row(
-            children: [
-              Expanded(child: _buildCustomTextField(label: 'Frontage (Ft)', key: 'frontage', isNumeric: true, isRequired: false)),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomTextField(label: 'Road Width (Ft)', key: 'road_width', isNumeric: true, isRequired: false)),
-            ],
-          ),
-          const SizedBox(height: CRMSpacing.m),
-          Row(
-            children: [
-              if (isLand) ...[
-                Expanded(child: _buildCustomDropdownField(label: 'Plot Shape', key: 'plot_shape', options: ['Square', 'Rectangle', 'Triangular', 'Irregular', 'Other'], isRequired: false)),
-                const SizedBox(width: CRMSpacing.s),
+              _buildCustomTextField(label: 'Plot width', hint: 'ft', key: 'plot_width', isNumeric: true),
+              if (lxwText != null) ...[
+                const SizedBox(height: 5),
+                Text(
+                  lxwText,
+                  style: AppShellTokens.inter(fontSize: 11.5, color: PvTokens.muted(context)),
+                ),
               ],
-              Expanded(child: _buildCustomBooleanField(label: 'Corner Plot', key: 'corner_plot')),
-              if (!isLand) const Expanded(child: SizedBox()),
             ],
           ),
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Boundary Wall', key: 'boundary_wall')),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomBooleanField(label: 'Gate', key: 'gate')),
-            ],
+        ),
+        const SizedBox(height: 14),
+        _twoCol(
+          isMobile,
+          _buildCustomTextField(label: 'Frontage', hint: 'ft', key: 'frontage', isNumeric: true),
+          _buildCustomTextField(label: 'Road width', hint: 'ft', key: 'road_width', isNumeric: true),
+        ),
+        if (isLand) ...[
+          const SizedBox(height: 14),
+          NwFieldShell(
+            label: 'Plot shape',
+            child: NwChipSelector<String>(
+              options: const ['Square', 'Rectangle', 'Corner', 'Irregular', 'Other']
+                  .map((s) => NwChipOption(value: s, label: s))
+                  .toList(),
+              selectedValue: _additionalDetails['plot_shape']?.toString(),
+              onSelected: (val) => setState(() {
+                _additionalDetails['plot_shape'] =
+                    _additionalDetails['plot_shape'] == val ? null : val;
+              }),
+            ),
           ),
         ],
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildCustomBooleanField(label: 'Corner plot', key: 'corner_plot'),
+            _buildCustomBooleanField(label: 'Boundary wall', key: 'boundary_wall'),
+            _buildCustomBooleanField(label: 'Gate', key: 'gate'),
+          ],
+        ),
       ],
     );
   }
 
   Widget _buildLegalDetailsSection(bool isMobile, bool isLand, bool isIndustrial) {
-    if (!isLand && !isIndustrial) return const SizedBox.shrink();
+    final isRent = widget.metadata.listingTypes
+        .firstWhere((l) => l.id == _selectedListingType, orElse: () => LookupItem(id: '', name: 'Rent'))
+        .name
+        .toLowerCase()
+        .contains('rent');
+    if (!isLand && !isIndustrial && isRent) return const SizedBox.shrink();
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: CRMSpacing.l),
-        Text('Legal Details', style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context))),
-        const SizedBox(height: CRMSpacing.s),
-        if (isMobile) ...[
-          _buildCustomTextField(label: 'Survey Number', key: 'survey_number', isRequired: false),
-          const SizedBox(height: CRMSpacing.m),
-          if (isLand) ...[
-            _buildCustomTextField(label: 'TP Scheme', key: 'tp_scheme', isRequired: false),
-            const SizedBox(height: CRMSpacing.m),
-            _buildCustomTextField(label: 'Final Plot Number', key: 'final_plot_number', isRequired: false),
-            const SizedBox(height: CRMSpacing.m),
-            _buildCustomDropdownField(label: 'NA Status', key: 'na_status', options: ['NA (Non-Agricultural)', 'NOC Pending', 'Agricultural', 'Commercial NA', 'Residential NA', 'Other'], isRequired: false),
-            const SizedBox(height: CRMSpacing.m),
-          ],
-          _buildCustomTextField(label: 'Zone', key: 'zone', isRequired: !isLand && !isIndustrial),
-          const SizedBox(height: CRMSpacing.m),
-          if (isLand) ...[
-            _buildCustomTextField(label: 'RERA Number', key: 'rera'),
-            const SizedBox(height: CRMSpacing.m),
-          ],
-          _buildCustomBooleanField(label: 'Title Clear', key: 'title_clear'),
-          if (isIndustrial) ...[
-            _buildCustomBooleanField(label: 'Occupancy Certificate (OC)', key: 'occupancy_certificate'),
-            _buildCustomBooleanField(label: 'Fire NOC', key: 'fire_noc'),
-            _buildCustomBooleanField(label: 'Pollution Clearance', key: 'pollution_clearance'),
-            _buildCustomBooleanField(label: 'Factory License', key: 'factory_license'),
-          ],
+        const NwSectionHeader(
+          icon: Icons.description_outlined,
+          title: 'Legal details',
+          subtitle: 'Survey, scheme and approvals',
+          iconColor: Color(0xFF2563EB),
+          iconBg: Color(0xFFEFF6FF),
+        ),
+        _twoCol(
+          isMobile,
+          _buildCustomTextField(label: 'Survey number', key: 'survey_number'),
+          isLand
+              ? _buildCustomTextField(label: 'TP scheme', key: 'tp_scheme')
+              : _buildCustomTextField(label: 'Zone', key: 'zone', isRequired: !isLand && !isIndustrial),
+        ),
+        if (isLand) ...[
+          const SizedBox(height: 14),
+          _twoCol(
+            isMobile,
+            _buildCustomTextField(label: 'Final plot number', key: 'final_plot_number'),
+            _buildCustomDropdownField(
+              label: 'NA status',
+              key: 'na_status',
+              options: const ['NA (Non-Agricultural)', 'NOC Pending', 'Agricultural', 'Commercial NA', 'Residential NA', 'Other'],
+            ),
+          ),
+          const SizedBox(height: 14),
+          _twoCol(
+            isMobile,
+            _buildCustomTextField(label: 'Zone', key: 'zone'),
+            _buildCustomTextField(label: 'RERA number', key: 'rera'),
+          ),
         ] else ...[
-          Row(
-            children: [
-              Expanded(child: _buildCustomTextField(label: 'Survey Number', key: 'survey_number', isRequired: false)),
-              const SizedBox(width: CRMSpacing.s),
-              if (isLand) ...[
-                Expanded(child: _buildCustomTextField(label: 'TP Scheme', key: 'tp_scheme', isRequired: false)),
-              ] else ...[
-                Expanded(child: _buildCustomTextField(label: 'Zone', key: 'zone', isRequired: !isLand && !isIndustrial)),
-              ],
-            ],
-          ),
-          const SizedBox(height: CRMSpacing.m),
-          Row(
-            children: [
-              if (isLand) ...[
-                Expanded(child: _buildCustomTextField(label: 'Final Plot Number', key: 'final_plot_number', isRequired: false)),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(child: _buildCustomDropdownField(label: 'NA Status', key: 'na_status', options: ['NA (Non-Agricultural)', 'NOC Pending', 'Agricultural', 'Commercial NA', 'Residential NA', 'Other'], isRequired: false)),
-              ] else ...[
-                Expanded(child: _buildCustomBooleanField(label: 'Title Clear', key: 'title_clear')),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(child: _buildCustomBooleanField(label: 'Occupancy Certificate (OC)', key: 'occupancy_certificate')),
-              ],
-            ],
-          ),
-          const SizedBox(height: CRMSpacing.m),
-          Row(
-            children: [
-              if (isLand) ...[
-                Expanded(child: _buildCustomTextField(label: 'Zone', key: 'zone', isRequired: !isLand && !isIndustrial)),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(child: _buildCustomTextField(label: 'RERA Number', key: 'rera')),
-              ] else ...[
-                Expanded(child: _buildCustomBooleanField(label: 'Fire NOC', key: 'fire_noc')),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(child: _buildCustomBooleanField(label: 'Pollution Clearance', key: 'pollution_clearance')),
-              ],
-            ],
-          ),
-          if (isLand) ...[
-            const SizedBox(height: CRMSpacing.m),
-            Row(
-              children: [
-                Expanded(child: _buildCustomBooleanField(label: 'Title Clear', key: 'title_clear')),
-                const SizedBox(width: CRMSpacing.s),
-                const Expanded(child: SizedBox()),
-              ],
-            ),
-          ] else ...[
-            const SizedBox(height: CRMSpacing.m),
-            Row(
-              children: [
-                Expanded(child: _buildCustomBooleanField(label: 'Factory License', key: 'factory_license')),
-                const SizedBox(width: CRMSpacing.s),
-                const Expanded(child: SizedBox()),
-              ],
-            ),
-          ],
+          const SizedBox(height: 14),
+          _buildCustomTextField(label: 'RERA number', key: 'rera'),
         ],
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildCustomBooleanField(label: 'Title clear', key: 'title_clear'),
+            if (isIndustrial) ...[
+              _buildCustomBooleanField(label: 'Occupancy Certificate (OC)', key: 'occupancy_certificate'),
+              _buildCustomBooleanField(label: 'Fire NOC', key: 'fire_noc'),
+              _buildCustomBooleanField(label: 'Pollution Clearance', key: 'pollution_clearance'),
+              _buildCustomBooleanField(label: 'Factory License', key: 'factory_license'),
+            ],
+          ],
+        ),
       ],
     );
   }
@@ -2622,67 +3168,33 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
   Widget _buildUtilitiesSection(bool isMobile, bool isLand, bool isIndustrial) {
     if (!isLand && !isIndustrial) return const SizedBox.shrink();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: CRMSpacing.l),
-        Text('Utilities', style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context))),
-        const SizedBox(height: CRMSpacing.s),
-        if (isMobile) ...[
-          _buildCustomBooleanField(label: 'Electricity', key: 'electricity'),
-          _buildCustomBooleanField(label: 'Water Supply', key: 'water_supply'),
-          _buildCustomBooleanField(label: 'Borewell', key: 'borewell'),
-          _buildCustomBooleanField(label: 'Sewer Connection', key: 'sewer_connection'),
-          _buildCustomBooleanField(label: 'Drainage', key: 'drainage'),
-          if (isIndustrial) ...[
-            _buildCustomBooleanField(label: 'Power Backup', key: 'power_backup'),
-            _buildCustomBooleanField(label: 'Transformer', key: 'transformer'),
-            _buildCustomBooleanField(label: 'Gas Pipeline', key: 'gas_pipeline'),
-            _buildCustomBooleanField(label: 'Internet Connection', key: 'internet'),
-            _buildCustomBooleanField(label: 'Fire Fighting System', key: 'fire_fighting_system'),
+        const NwSectionHeader(
+          icon: Icons.water_drop_outlined,
+          title: 'Utilities',
+          subtitle: "What's connected on site",
+          iconColor: Color(0xFF0891B2),
+          iconBg: Color(0xFFECFEFF),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildCustomBooleanField(label: 'Electricity', key: 'electricity'),
+            _buildCustomBooleanField(label: 'Water supply', key: 'water_supply'),
+            _buildCustomBooleanField(label: 'Borewell', key: 'borewell'),
+            _buildCustomBooleanField(label: 'Sewer connection', key: 'sewer_connection'),
+            _buildCustomBooleanField(label: 'Drainage', key: 'drainage'),
+            if (isIndustrial) ...[
+              _buildCustomBooleanField(label: 'Power Backup', key: 'power_backup'),
+              _buildCustomBooleanField(label: 'Transformer', key: 'transformer'),
+              _buildCustomBooleanField(label: 'Gas Pipeline', key: 'gas_pipeline'),
+              _buildCustomBooleanField(label: 'Internet Connection', key: 'internet'),
+              _buildCustomBooleanField(label: 'Fire Fighting System', key: 'fire_fighting_system'),
+            ],
           ],
-        ] else ...[
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Electricity', key: 'electricity')),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomBooleanField(label: 'Water Supply', key: 'water_supply')),
-            ],
-          ),
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Borewell', key: 'borewell')),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomBooleanField(label: 'Sewer Connection', key: 'sewer_connection')),
-            ],
-          ),
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Drainage', key: 'drainage')),
-              const SizedBox(width: CRMSpacing.s),
-              if (isIndustrial) ...[
-                Expanded(child: _buildCustomBooleanField(label: 'Power Backup', key: 'power_backup')),
-              ] else ...[
-                const Expanded(child: SizedBox()),
-              ],
-            ],
-          ),
-          if (isIndustrial) ...[
-            Row(
-              children: [
-                Expanded(child: _buildCustomBooleanField(label: 'Transformer', key: 'transformer')),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(child: _buildCustomBooleanField(label: 'Gas Pipeline', key: 'gas_pipeline')),
-              ],
-            ),
-            Row(
-              children: [
-                Expanded(child: _buildCustomBooleanField(label: 'Internet Connection', key: 'internet')),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(child: _buildCustomBooleanField(label: 'Fire Fighting System', key: 'fire_fighting_system')),
-              ],
-            ),
-          ],
-        ],
+        ),
       ],
     );
   }
@@ -2690,96 +3202,63 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
   Widget _buildParkingLogisticsSection(bool isMobile, bool isIndustrial) {
     if (!isIndustrial) return const SizedBox.shrink();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: CRMSpacing.l),
-        Text('Parking & Logistics', style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context))),
-        const SizedBox(height: CRMSpacing.s),
-        if (isMobile) ...[
-          _buildCustomBooleanField(label: 'Truck Parking', key: 'truck_parking'),
-          _buildCustomBooleanField(label: 'Container Access', key: 'container_access'),
-          _buildCustomBooleanField(label: 'Loading Dock', key: 'loading_dock'),
-          _buildCustomBooleanField(label: 'Loading Bay', key: 'loading_bay'),
-          _buildCustomBooleanField(label: 'Crane Available', key: 'crane_available'),
-          const SizedBox(height: CRMSpacing.m),
-          _buildCustomTextField(label: 'Crane Capacity (Tons)', key: 'crane_capacity', isNumeric: true),
-        ] else ...[
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Truck Parking', key: 'truck_parking')),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomBooleanField(label: 'Container Access', key: 'container_access')),
-            ],
-          ),
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Loading Dock', key: 'loading_dock')),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomBooleanField(label: 'Loading Bay', key: 'loading_bay')),
-            ],
-          ),
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Crane Available', key: 'crane_available')),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomTextField(label: 'Crane Capacity (Tons)', key: 'crane_capacity', isNumeric: true)),
-            ],
-          ),
-        ],
+        const NwSectionHeader(
+          icon: Icons.local_shipping_outlined,
+          title: 'Parking & logistics',
+          subtitle: 'Access, loading and crane capacity',
+          iconColor: Color(0xFF047857),
+          iconBg: Color(0xFFECFDF5),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildCustomBooleanField(label: 'Truck Parking', key: 'truck_parking'),
+            _buildCustomBooleanField(label: 'Container Access', key: 'container_access'),
+            _buildCustomBooleanField(label: 'Loading Dock', key: 'loading_dock'),
+            _buildCustomBooleanField(label: 'Loading Bay', key: 'loading_bay'),
+            _buildCustomBooleanField(label: 'Crane Available', key: 'crane_available'),
+          ],
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: isMobile ? double.infinity : 280,
+          child: _buildCustomTextField(label: 'Crane Capacity (Tons)', key: 'crane_capacity', isNumeric: true),
+        ),
       ],
     );
   }
 
   Widget _buildIndustrialRoomsSection(bool isMobile) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: CRMSpacing.l),
-        Text('Rooms & Building Space', style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context))),
-        const SizedBox(height: CRMSpacing.s),
-        if (isMobile) ...[
-          _buildCustomBooleanField(label: 'Office Space Available', key: 'office_space'),
-          _buildCustomBooleanField(label: 'Mezzanine Floor Available', key: 'mezzanine_floor'),
-          _buildCustomBooleanField(label: 'Shed Area Available', key: 'shed_area'),
-          _buildCustomBooleanField(label: 'Pantry', key: 'pantry'),
-          const SizedBox(height: CRMSpacing.m),
+        const NwSectionHeader(
+          icon: Icons.factory_outlined,
+          title: 'Rooms & building space',
+          subtitle: 'Industrial office, shed and cabins',
+          iconColor: Color(0xFF475569),
+          iconBg: Color(0xFFF1F5F9),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildCustomBooleanField(label: 'Office Space Available', key: 'office_space'),
+            _buildCustomBooleanField(label: 'Mezzanine Floor Available', key: 'mezzanine_floor'),
+            _buildCustomBooleanField(label: 'Shed Area Available', key: 'shed_area'),
+            _buildCustomBooleanField(label: 'Pantry', key: 'pantry'),
+            _buildCustomBooleanField(label: 'Reception Area', key: 'reception'),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _twoCol(
+          isMobile,
           _buildCustomTextField(label: 'Number of Cabins', key: 'cabins', isNumeric: true),
-          const SizedBox(height: CRMSpacing.m),
           _buildCustomTextField(label: 'Number of Meeting Rooms', key: 'meeting_rooms', isNumeric: true),
-          const SizedBox(height: CRMSpacing.m),
-          _buildCustomBooleanField(label: 'Reception Area', key: 'reception'),
-        ] else ...[
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Office Space Available', key: 'office_space')),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomBooleanField(label: 'Mezzanine Floor Available', key: 'mezzanine_floor')),
-            ],
-          ),
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Shed Area Available', key: 'shed_area')),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomBooleanField(label: 'Pantry', key: 'pantry')),
-            ],
-          ),
-          const SizedBox(height: CRMSpacing.m),
-          Row(
-            children: [
-              Expanded(child: _buildCustomTextField(label: 'Number of Cabins', key: 'cabins', isNumeric: true)),
-              const SizedBox(width: CRMSpacing.s),
-              Expanded(child: _buildCustomTextField(label: 'Number of Meeting Rooms', key: 'meeting_rooms', isNumeric: true)),
-            ],
-          ),
-          const SizedBox(height: CRMSpacing.m),
-          Row(
-            children: [
-              Expanded(child: _buildCustomBooleanField(label: 'Reception Area', key: 'reception')),
-              const SizedBox(width: CRMSpacing.s),
-              const Expanded(child: SizedBox()),
-            ],
-          ),
-        ],
+        ),
       ],
     );
   }
@@ -2799,15 +3278,15 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
       orElse: () => LookupItem(id: '', name: ''),
     );
     final propertyTypeName = selectedTypeItem.name.trim().toLowerCase();
-    final isLandOrIndustrial = categoryName.contains('land') || 
-                               categoryName.contains('plot') || 
-                               categoryName.contains('industrial');
-    final isBungalow = !isLandOrIndustrial && (
-                       propertyTypeName.contains('bungalow') || 
-                       propertyTypeName.contains('villa') || 
-                       propertyTypeName.contains('rowhouse') || 
-                       propertyTypeName.contains('house') || 
-                       propertyTypeName.contains('tenament'));
+    final isLandOrIndustrial = categoryName.contains('land') ||
+        categoryName.contains('plot') ||
+        categoryName.contains('industrial');
+    final isBungalow = !isLandOrIndustrial &&
+        (propertyTypeName.contains('bungalow') ||
+            propertyTypeName.contains('villa') ||
+            propertyTypeName.contains('rowhouse') ||
+            propertyTypeName.contains('house') ||
+            propertyTypeName.contains('tenament'));
 
     final showResidentialRooms = !isIndustrial && !isCommercial;
     final showFloors = !isIndustrial;
@@ -2822,760 +3301,709 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
     final String priceLabel;
     if (listingName.isNotEmpty) {
       if (listingName.toLowerCase() == 'rent') {
-        priceLabel = 'Rent Price';
+        priceLabel = 'Rent price';
       } else if (listingName.toLowerCase() == 're-sale' || listingName.toLowerCase() == 'resale') {
-        priceLabel = 'Re-Sale Price';
+        priceLabel = 'Re-sale price';
       } else {
-        priceLabel = '$listingName Price';
+        priceLabel = '$listingName price';
       }
     } else {
-      priceLabel = 'Rent/Sell Price';
+      priceLabel = 'Rent / sale price';
     }
 
-    final priceField = CRMCurrencyField(
-      controller: _priceController,
-      labelText: priceLabel,
-      isRequired: true,
-    );
+    final parsedPrice = CRMCurrencyFormatter.parse(_priceController.text);
+    final wordsHint = parsedPrice > 0
+        ? '${_formatIndianWords(parsedPrice)}${isRent ? ' per month' : ''}'
+        : null;
 
-    final depositField = CRMCurrencyField(
-      controller: _depositController,
-      labelText: 'Deposit Amount',
-      enabled: false,
-    );
+    final activeAreaText = isLand ? _plotController.text : _superBuiltupController.text;
+    final parsedArea = double.tryParse(activeAreaText.trim()) ?? 0;
+    final unitName = (_additionalDetails['area_unit']?.toString() ?? 'sq.ft').toLowerCase();
+    final perUnitHint = (parsedPrice > 0 && parsedArea > 0)
+        ? '≈ ${CRMCurrencyFormatter.format((parsedPrice / parsedArea).roundToDouble())} per $unitName${isRent ? ' / month' : ''}'
+        : null;
 
-    final superBuiltupField = TextFormField(
-      controller: _superBuiltupController,
-      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-      keyboardType: TextInputType.number,
-      decoration: InputDecoration(
-        labelText: 'Super Builtup Area *(In Sq.ft)',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final priceField = NwFieldShell(
+      label: priceLabel,
+      required: true,
+      helperText: wordsHint,
+      child: TextFormField(
+        controller: _priceController,
+        style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        keyboardType: TextInputType.number,
+        inputFormatters: [IndianCurrencyFormatter()],
+        decoration: nwInputDecoration(context, prefixText: '₹ ', hintText: 'e.g. 50,000'),
+        validator: (v) => (v == null || CRMCurrencyFormatter.parse(v) <= 0) ? '$priceLabel is required' : null,
       ),
-      validator: (v) {
-        if (isLand) return null;
-        return (v == null || v.isEmpty) ? 'Area required' : null;
-      },
-      onChanged: (_) {
-        if (_carpetController.text.isNotEmpty) {
-          setState(() {});
-        }
-      },
     );
 
-    final carpetField = TextFormField(
-      controller: _carpetController,
-      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-      keyboardType: TextInputType.number,
-      decoration: InputDecoration(
-        labelText: 'Carpet Area Size(In Sq.ft)',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final negotiableWidget = Padding(
+      padding: EdgeInsets.only(top: isMobile ? 0 : 24),
+      child: _buildCustomBooleanField(
+        label: 'Price negotiable',
+        key: 'negotiable',
       ),
-      autovalidateMode: AutovalidateMode.onUserInteraction,
-      validator: (v) {
-        if (v != null && v.trim().isNotEmpty) {
-          final carpetVal = double.tryParse(v.trim());
-          if (carpetVal == null) return 'Invalid number';
-          final superVal = double.tryParse(_superBuiltupController.text.trim());
-          if (superVal != null && carpetVal > superVal) {
-            return 'Carpet area cannot exceed Super Builtup Area (${_superBuiltupController.text.trim()})';
-          }
-        }
-        return null;
-      },
+    );
+
+    final depositMonthsField = NwFieldShell(
+      label: 'Deposit months',
+      required: isRent,
+      child: Row(
+        children: [
+          Expanded(
+            child: NwDropdownField<String?>(
+              value: _depositMonthOptions.contains(_selectedDepositMonth) ? _selectedDepositMonth : null,
+              hintText: 'Select',
+              options: [
+                const NwDropdownOption<String?>(value: null, label: 'None'),
+                ..._depositMonthOptions.map((m) => NwDropdownOption<String?>(value: m, label: m)),
+              ],
+              validator: (v) => isRent && (v == null || v.isEmpty) ? 'Deposit months required' : null,
+              onChanged: (v) {
+                setState(() {
+                  _selectedDepositMonth = v;
+                  _calculateDeposit();
+                });
+              },
+            ),
+          ),
+          if (_isSuperAdmin) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              icon: const Icon(Icons.add_circle_outline_rounded, color: Color(0xFF047857), size: 20),
+              onPressed: _showAddCustomMonthsDialog,
+              tooltip: 'Add Custom Months',
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+            ),
+          ],
+          if (_isSuperAdmin && _selectedDepositMonth != null) ...[
+            IconButton(
+              icon: const Icon(Icons.cancel_outlined, color: Color(0xFFEF4444), size: 18),
+              onPressed: () {
+                final toRemove = _selectedDepositMonth!;
+                setState(() {
+                  _depositMonthOptions.remove(toRemove);
+                  _selectedDepositMonth = null;
+                  _calculateDeposit();
+                });
+              },
+              tooltip: 'Remove Selected Month',
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final depositField = NwFieldShell(
+      label: 'Deposit amount',
+      hint: 'auto',
+      child: TextFormField(
+        controller: _depositController,
+        enabled: false,
+        style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.muted(context)),
+        decoration: nwInputDecoration(context, prefixText: '₹ ', enabled: false),
+      ),
+    );
+
+    final superBuiltupField = NwFieldShell(
+      label: 'Built-up area',
+      required: !isLand,
+      hint: 'Sq.ft',
+      helperText: !isLand ? perUnitHint : null,
+      child: TextFormField(
+        controller: _superBuiltupController,
+        style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        keyboardType: TextInputType.number,
+        decoration: nwInputDecoration(context, hintText: '1,250'),
+        validator: (v) {
+          if (isLand) return null;
+          return (v == null || v.trim().isEmpty) ? 'Area required' : null;
+        },
+        onChanged: (_) => setState(() {}),
+      ),
+    );
+
+    final carpetField = _wrapHighlight(
+      'carpet_area',
+      NwFieldShell(
+        label: 'Carpet area',
+        hint: 'optional · Sq.ft',
+        child: TextFormField(
+          controller: _carpetController,
+          style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+          keyboardType: TextInputType.number,
+          decoration: nwInputDecoration(context, hintText: '950'),
+          autovalidateMode: AutovalidateMode.onUserInteraction,
+          validator: (v) {
+            if (v != null && v.trim().isNotEmpty) {
+              final carpetVal = double.tryParse(v.trim());
+              if (carpetVal == null) return 'Invalid number';
+              final superVal = double.tryParse(_superBuiltupController.text.trim());
+              if (superVal != null && carpetVal > superVal) {
+                return 'Cannot exceed Built-up Area (${_superBuiltupController.text.trim()})';
+              }
+            }
+            return null;
+          },
+        ),
+      ),
+    );
+
+    final plotSizeField = _wrapHighlight(
+      'plot_area',
+      NwFieldShell(
+        label: 'Plot area size',
+        required: isLand,
+        hint: 'Sq.ft',
+        helperText: isLand ? perUnitHint : null,
+        child: TextFormField(
+          controller: _plotController,
+          style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+          keyboardType: TextInputType.number,
+          decoration: nwInputDecoration(context, hintText: '1,800'),
+          validator: (v) {
+            if (isLand && (v == null || v.trim().isEmpty)) {
+              return 'Plot Area Size is required';
+            }
+            return null;
+          },
+        ),
+      ),
     );
 
     final bedroomValue = _bedroomsController.text.isNotEmpty && int.tryParse(_bedroomsController.text) != null
-        ? '${_bedroomsController.text} '
-        : '1 ';
-    final bedroomOptions = ['1 ', '2 ', '3 ', '4 ', '5 '];
-    final bedroomItems = bedroomOptions.contains(bedroomValue)
-        ? bedroomOptions
-        : [...bedroomOptions, bedroomValue];
-
-    final bedroomsField = DropdownButtonFormField<String>(
-      isExpanded: true,
-      value: bedroomValue,
-      decoration: InputDecoration(
-        labelText: 'Bedrooms',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+        ? _bedroomsController.text
+        : '1';
+    final bedroomsField = NwFieldShell(
+      label: 'Bedrooms',
+      child: NwChipSelector<String>(
+        options: const ['1', '2', '3', '4', '5']
+            .map((v) => NwChipOption(value: v, label: v == '5' ? '5+' : '$v BHK'))
+            .toList(),
+        selectedValue: bedroomValue,
+        onSelected: (val) => setState(() => _bedroomsController.text = val),
       ),
-      items: bedroomItems.map((val) => DropdownMenuItem(value: val, child: Text(val))).toList(),
-      onChanged: (val) {
-        if (val != null) {
-          setState(() {
-            _bedroomsController.text = val.split(' ')[0];
-          });
-        }
-      },
     );
 
     final bathroomValue = _bathroomsController.text.isNotEmpty ? _bathroomsController.text : '1';
     final bathroomOptions = ['1', '2', '3', '4', '5', '6'];
-    final bathroomItems = bathroomOptions.contains(bathroomValue)
-        ? bathroomOptions
-        : [...bathroomOptions, bathroomValue];
-
-    final bathroomsField = DropdownButtonFormField<String>(
-      isExpanded: true,
-      value: bathroomValue,
-      decoration: InputDecoration(
-        labelText: 'Bathrooms',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final bathroomItems = bathroomOptions.contains(bathroomValue) ? bathroomOptions : [...bathroomOptions, bathroomValue];
+    final bathroomsField = NwFieldShell(
+      label: 'Bathrooms',
+      hint: 'optional',
+      child: NwDropdownField<String>(
+        value: bathroomValue,
+        hintText: 'Select',
+        options: bathroomItems
+            .map((val) => NwDropdownOption<String>(value: val, label: val))
+            .toList(),
+        onChanged: (val) {
+          if (val != null) setState(() => _bathroomsController.text = val);
+        },
       ),
-      items: bathroomItems.map((val) => DropdownMenuItem(value: val, child: Text(val))).toList(),
-      onChanged: (val) {
-        if (val != null) {
-          setState(() {
-            _bathroomsController.text = val;
-          });
-        }
-      },
     );
 
     final balconyValue = _balconiesController.text.isNotEmpty ? _balconiesController.text : '0';
     final balconyOptions = ['0', '1', '2', '3'];
-    final balconyItems = balconyOptions.contains(balconyValue)
-        ? balconyOptions
-        : [...balconyOptions, balconyValue];
-
-    final balconiesField = DropdownButtonFormField<String>(
-      isExpanded: true,
-      value: balconyValue,
-      decoration: InputDecoration(
-        labelText: 'Balconies',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final balconyItems = balconyOptions.contains(balconyValue) ? balconyOptions : [...balconyOptions, balconyValue];
+    final balconiesField = NwFieldShell(
+      label: 'Balconies',
+      hint: 'optional',
+      child: NwDropdownField<String>(
+        value: balconyValue,
+        hintText: 'Select',
+        options: balconyItems
+            .map((val) => NwDropdownOption<String>(value: val, label: val))
+            .toList(),
+        onChanged: (val) {
+          if (val != null) setState(() => _balconiesController.text = val);
+        },
       ),
-      items: balconyItems.map((val) => DropdownMenuItem(value: val, child: Text(val))).toList(),
-      onChanged: (val) {
-        if (val != null) {
-          setState(() {
-            _balconiesController.text = val;
-          });
-        }
-      },
+    );
+
+    final parkingTypeField = NwFieldShell(
+      label: 'Parking',
+      hint: 'optional',
+      child: NwDropdownField<String>(
+        value: ['Allocated', 'Open'].contains(_selectedParkingType) ? _selectedParkingType : 'Open',
+        hintText: 'Select',
+        options: const [
+          NwDropdownOption<String>(value: 'Allocated', label: 'Allocated'),
+          NwDropdownOption<String>(value: 'Open', label: 'Open'),
+        ],
+        onChanged: (val) {
+          if (val != null) {
+            setState(() {
+              _selectedParkingType = val;
+              if (val == 'Open') {
+                _selectedParkingOption = null;
+                _selectedParkingSlot = null;
+              } else {
+                _selectedParkingOption ??= 'Basement 1';
+                _selectedParkingSlot ??= '1';
+              }
+              _updateParkingController();
+            });
+          }
+        },
+      ),
+    );
+
+    final parkingBasementField = NwFieldShell(
+      label: 'Basement',
+      hint: 'optional',
+      child: NwDropdownField<String>(
+        value: ['Basement 1', 'Basement 2', 'Ground Floor'].contains(_selectedParkingOption)
+            ? _selectedParkingOption
+            : 'Basement 1',
+        hintText: 'Level',
+        options: const [
+          NwDropdownOption<String>(value: 'Basement 1', label: 'Basement 1'),
+          NwDropdownOption<String>(value: 'Basement 2', label: 'Basement 2'),
+          NwDropdownOption<String>(value: 'Ground Floor', label: 'Ground Floor'),
+        ],
+        onChanged: (val) {
+          if (val != null) {
+            setState(() {
+              _selectedParkingOption = val;
+              _updateParkingController();
+            });
+          }
+        },
+      ),
+    );
+
+    final parkingSlotField = NwFieldShell(
+      label: 'Slot',
+      hint: 'optional',
+      child: NwDropdownField<String>(
+        value: ['1', '2', '3', '4', '5'].contains(_selectedParkingSlot) ? _selectedParkingSlot : '1',
+        hintText: 'Slot',
+        options: const ['1', '2', '3', '4', '5']
+            .map((s) => NwDropdownOption<String>(value: s, label: 'Slot $s'))
+            .toList(),
+        onChanged: (val) {
+          if (val != null) {
+            setState(() {
+              _selectedParkingSlot = val;
+              _updateParkingController();
+            });
+          }
+        },
+      ),
     );
 
     final parkingField = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        DropdownButtonFormField<String>(
-          isExpanded: true,
-          value: ['Allocated', 'Open'].contains(_selectedParkingType) ? _selectedParkingType : 'Open',
-          decoration: InputDecoration(
-            labelText: 'Parking',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-          ),
-          items: const [
-            DropdownMenuItem(value: 'Allocated', child: Text('Allocated')),
-            DropdownMenuItem(value: 'Open', child: Text('Open')),
-          ],
-          onChanged: (val) {
-            if (val != null) {
-              setState(() {
-                _selectedParkingType = val;
-                if (val == 'Open') {
-                  _selectedParkingOption = null;
-                  _selectedParkingSlot = null;
-                } else {
-                  if (_selectedParkingOption == null) {
-                    _selectedParkingOption = 'Basement 1';
-                  }
-                  if (_selectedParkingSlot == null) {
-                    _selectedParkingSlot = '1';
-                  }
-                }
-                _updateParkingController();
-              });
-            }
-          },
-        ),
+        parkingTypeField,
         if (_selectedParkingType == 'Allocated') ...[
-          const SizedBox(height: CRMSpacing.s),
-          DropdownButtonFormField<String>(
-            isExpanded: true,
-            value: ['Basement 1', 'Basement 2', 'Ground Floor'].contains(_selectedParkingOption) ? _selectedParkingOption : null,
-            decoration: InputDecoration(
-              labelText: 'Parking Option',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-            ),
-            items: const [
-              DropdownMenuItem(value: 'Basement 1', child: Text('Basement 1')),
-              DropdownMenuItem(value: 'Basement 2', child: Text('Basement 2')),
-              DropdownMenuItem(value: 'Ground Floor', child: Text('Ground Floor')),
-            ],
-            onChanged: (val) {
-              if (val != null) {
-                setState(() {
-                  _selectedParkingOption = val;
-                  _updateParkingController();
-                });
-              }
-            },
-          ),
-          const SizedBox(height: CRMSpacing.s),
-          DropdownButtonFormField<String>(
-            isExpanded: true,
-            value: ['1', '2', '3', '4', '5'].contains(_selectedParkingSlot) ? _selectedParkingSlot : null,
-            decoration: InputDecoration(
-              labelText: 'Parking Slot',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-            ),
-            items: const [
-              DropdownMenuItem(value: '1', child: Text('1')),
-              DropdownMenuItem(value: '2', child: Text('2')),
-              DropdownMenuItem(value: '3', child: Text('3')),
-              DropdownMenuItem(value: '4', child: Text('4')),
-              DropdownMenuItem(value: '5', child: Text('5')),
-            ],
-            onChanged: (val) {
-              if (val != null) {
-                setState(() {
-                  _selectedParkingSlot = val;
-                  _updateParkingController();
-                });
-              }
-            },
-          ),
+          const SizedBox(height: 8),
+          _twoCol(isMobile, parkingBasementField, parkingSlotField),
         ],
       ],
     );
 
-    final unitNoField = TextFormField(
-      controller: _flatNoController,
-      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-      decoration: InputDecoration(
-        labelText: 'Unit Number',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final unitNoField = NwFieldShell(
+      label: 'Unit number',
+      hint: 'optional',
+      child: TextFormField(
+        controller: _flatNoController,
+        style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        decoration: nwInputDecoration(context, hintText: 'e.g. A-12'),
       ),
     );
 
-    final floorNoField = TextFormField(
-      controller: _floorNoController,
-      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-      keyboardType: TextInputType.number,
-      decoration: InputDecoration(
-        labelText: 'Floor No.',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-      ),
-    );
-
-    final totalFloorField = DropdownButtonFormField<String>(
-      isExpanded: true,
-      value: List.generate(50, (index) => (index + 1).toString()).contains(_totalFloorController.text.trim()) ? _totalFloorController.text.trim() : null,
-      decoration: InputDecoration(
-        labelText: 'Total Floors',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-      ),
-      items: [
-        const DropdownMenuItem(value: null, child: Text('None')),
-        ...List.generate(50, (index) {
-          final val = (index + 1).toString();
-          return DropdownMenuItem(value: val, child: Text(val));
-        }),
-      ],
-      onChanged: (v) {
-        setState(() {
-          _totalFloorController.text = v ?? '';
-        });
-      },
-    );
-
-    final ageField = DropdownButtonFormField<String>(
-      isExpanded: true,
-      value: _ageController.text.isEmpty ? null : () {
-        final ageVal = int.tryParse(_ageController.text);
-        if (ageVal == null) return null;
-        if (ageVal <= 1) return '0 to 1 years';
-        if (ageVal <= 5) return '1 to 5 years';
-        if (ageVal <= 10) return '5 to 10 years';
-        if (ageVal <= 14) return '10+ years';
-        if (ageVal <= 19) return '15+ years';
-        return '20+ years';
-      }(),
-      decoration: InputDecoration(
-        labelText: 'Age (years)',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-      ),
-      items: const [
-        DropdownMenuItem(value: null, child: Text('None')),
-        DropdownMenuItem(value: '0 to 1 years', child: Text('0 to 1 years')),
-        DropdownMenuItem(value: '1 to 5 years', child: Text('1 to 5 years')),
-        DropdownMenuItem(value: '5 to 10 years', child: Text('5 to 10 years')),
-        DropdownMenuItem(value: '10+ years', child: Text('10+ years')),
-        DropdownMenuItem(value: '15+ years', child: Text('15+ years')),
-        DropdownMenuItem(value: '20+ years', child: Text('20+ years')),
-      ],
-      onChanged: (v) {
-        setState(() {
-          if (v == null) {
-            _ageController.text = '';
-          } else if (v == '0 to 1 years') {
-            _ageController.text = '1';
-          } else if (v == '1 to 5 years') {
-            _ageController.text = '3';
-          } else if (v == '5 to 10 years') {
-            _ageController.text = '7';
-          } else if (v == '10+ years') {
-            _ageController.text = '12';
-          } else if (v == '15+ years') {
-            _ageController.text = '17';
-          } else if (v == '20+ years') {
-            _ageController.text = '22';
-          }
-        });
-      },
-    );
-
-    final furnishingField = DropdownButtonFormField<String>(
-      isExpanded: true,
-      value: widget.metadata.furnishings.any((f) => f.id == _selectedFurnishing) ? _selectedFurnishing : null,
-      decoration: InputDecoration(
-        labelText: 'Furnishing',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-      ),
-      items: [
-        const DropdownMenuItem(value: null, child: Text('None')),
-        ...widget.metadata.furnishings.map((f) => DropdownMenuItem(value: f.id, child: Text(f.name))),
-      ],
-      onChanged: (v) => setState(() => _selectedFurnishing = v),
-    );
-
-    final facingField = Autocomplete<String>(
-      optionsBuilder: (TextEditingValue textEditingValue) {
-        if (textEditingValue.text.isEmpty) {
-          return widget.metadata.facings.map((f) => f.name);
-        }
-        return widget.metadata.facings
-            .map((f) => f.name)
-            .where((String option) {
-          return option.toLowerCase().contains(textEditingValue.text.toLowerCase());
-        });
-      },
-      onSelected: (String selection) {
-        final match = widget.metadata.facings.firstWhere(
-          (f) => f.name.toLowerCase() == selection.toLowerCase(),
-          orElse: () => LookupItem(id: '', name: ''),
-        );
-        if (match.id.isNotEmpty) {
-          _selectedFacing = match.id;
-          _facingController.text = match.name;
-        }
-      },
-      fieldViewBuilder: (context, textEditingController, focusNode, onFieldSubmitted) {
-        textEditingController.text = _facingController.text;
-        _facingController = textEditingController;
-        return TextFormField(
-          controller: textEditingController,
-          focusNode: focusNode,
-          style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-          decoration: InputDecoration(
-            labelText: 'Facing',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-          ),
-          onChanged: (val) {
-            _selectedFacing = null;
-          },
-        );
-      },
-    );
-
-
-    final brokerageField = CRMSearchableDropdown(
-      labelText: 'Brokerage Confirmation',
-      selectedValue: _selectedBrokerage,
-      items: widget.metadata.brokerages.map((b) => CRMDropdownItem(id: b.id, label: b.name)).toList(),
-      onChanged: (v) => setState(() => _selectedBrokerage = v),
-      onAddPressed: _showAddBrokerageDialog,
-    );
-
-    final depositMonthsField = Row(
-      children: [
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            isExpanded: true,
-            value: _depositMonthOptions.contains(_selectedDepositMonth) ? _selectedDepositMonth : null,
-            decoration: InputDecoration(
-              labelText: 'Deposit Months *',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+    final currentFloor = _floorNoController.text.trim();
+    final standardFloorOptions = ['0', ...List.generate(50, (index) => (index + 1).toString())];
+    final floorOptionValues = (currentFloor.isNotEmpty && !standardFloorOptions.contains(currentFloor))
+        ? [...standardFloorOptions, currentFloor]
+        : standardFloorOptions;
+    final floorNoField = NwFieldShell(
+      label: 'Floor',
+      hint: 'optional',
+      child: NwDropdownField<String?>(
+        value: floorOptionValues.contains(currentFloor) ? currentFloor : null,
+        hintText: 'Select',
+        options: [
+          const NwDropdownOption<String?>(value: null, label: 'None'),
+          ...floorOptionValues.map(
+            (v) => NwDropdownOption<String?>(
+              value: v,
+              label: v == '0' ? 'Ground (0)' : v,
             ),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('None')),
-              ..._depositMonthOptions.map((m) => DropdownMenuItem(value: m, child: Text(m))),
-            ],
-            validator: (v) => isRent && (v == null || v.isEmpty) ? 'Deposit months required' : null,
-            onChanged: (v) {
-              setState(() {
-                _selectedDepositMonth = v;
-                _calculateDeposit();
-              });
-            },
           ),
-        ),
-        const SizedBox(width: CRMSpacing.xs),
-        IconButton(
-          icon: Icon(Icons.add_circle_outline_rounded, color: CRMColors.primaryOf(context)),
-          onPressed: _showAddCustomMonthsDialog,
-          tooltip: 'Add Custom Months',
-        ),
-      ],
+        ],
+        onChanged: (v) => setState(() => _floorNoController.text = v ?? ''),
+      ),
     );
 
-    return CRMCard(
-      title: 'Pricing & Sizing Sockets',
-      subtitle: 'Complete budget calculations and builtup area parameters',
+    final currentTotalFloor = _totalFloorController.text.trim();
+    final totalFloorOptions = List.generate(50, (index) => (index + 1).toString());
+    final totalFloorValues = (currentTotalFloor.isNotEmpty && !totalFloorOptions.contains(currentTotalFloor))
+        ? [...totalFloorOptions, currentTotalFloor]
+        : totalFloorOptions;
+    final totalFloorField = NwFieldShell(
+      label: 'Total floor',
+      hint: 'optional',
+      child: NwDropdownField<String?>(
+        value: totalFloorValues.contains(currentTotalFloor) ? currentTotalFloor : null,
+        hintText: 'Select',
+        options: [
+          const NwDropdownOption<String?>(value: null, label: 'None'),
+          ...totalFloorValues.map((val) => NwDropdownOption<String?>(value: val, label: val)),
+        ],
+        onChanged: (v) => setState(() => _totalFloorController.text = v ?? ''),
+      ),
+    );
+
+    final ageField = _wrapHighlight(
+      'property_age',
+      NwFieldShell(
+        label: 'Property age',
+        hint: 'optional',
+        child: NwDropdownField<String?>(
+          value: _ageController.text.isEmpty
+              ? null
+              : () {
+                  final ageVal = int.tryParse(_ageController.text);
+                  if (ageVal == null) return null;
+                  if (ageVal <= 1) return '0 to 1 years';
+                  if (ageVal <= 5) return '1 to 5 years';
+                  if (ageVal <= 10) return '5 to 10 years';
+                  if (ageVal <= 14) return '10+ years';
+                  if (ageVal <= 19) return '15+ years';
+                  return '20+ years';
+                }(),
+          hintText: 'Select',
+          options: const [
+            NwDropdownOption<String?>(value: null, label: 'None'),
+            NwDropdownOption<String?>(value: '0 to 1 years', label: '0 to 1 years'),
+            NwDropdownOption<String?>(value: '1 to 5 years', label: '1 to 5 years'),
+            NwDropdownOption<String?>(value: '5 to 10 years', label: '5 to 10 years'),
+            NwDropdownOption<String?>(value: '10+ years', label: '10+ years'),
+            NwDropdownOption<String?>(value: '15+ years', label: '15+ years'),
+            NwDropdownOption<String?>(value: '20+ years', label: '20+ years'),
+          ],
+          onChanged: (v) {
+            setState(() {
+              if (v == null) {
+                _ageController.text = '';
+              } else if (v == '0 to 1 years') {
+                _ageController.text = '1';
+              } else if (v == '1 to 5 years') {
+                _ageController.text = '3';
+              } else if (v == '5 to 10 years') {
+                _ageController.text = '7';
+              } else if (v == '10+ years') {
+                _ageController.text = '12';
+              } else if (v == '15+ years') {
+                _ageController.text = '17';
+              } else if (v == '20+ years') {
+                _ageController.text = '22';
+              }
+            });
+          },
+        ),
+      ),
+    );
+
+    final furnishingField = NwFieldShell(
+      label: 'Furnishing',
+      child: NwChipSelector<String?>(
+        options: widget.metadata.furnishings
+            .map((f) => NwChipOption<String?>(value: f.id, label: f.name))
+            .toList(),
+        selectedValue: widget.metadata.furnishings.any((f) => f.id == _selectedFurnishing)
+            ? _selectedFurnishing
+            : null,
+        onSelected: (v) => setState(() {
+          _selectedFurnishing = _selectedFurnishing == v ? null : v;
+        }),
+      ),
+    );
+
+    final facingOptions = widget.metadata.facings.map((f) => f.name).toList();
+    final currentFacing = _facingController.text.trim();
+    final facingChipOptions = [
+      ...facingOptions.map((name) => NwChipOption(value: name, label: name)),
+      if (currentFacing.isNotEmpty &&
+          !facingOptions.any((f) => f.toLowerCase() == currentFacing.toLowerCase()))
+        NwChipOption(value: currentFacing, label: currentFacing),
+    ];
+
+    final facingField = _wrapHighlight(
+      'facing',
+      NwFieldShell(
+        label: 'Facing',
+        child: facingChipOptions.isNotEmpty
+            ? NwChipSelector<String>(
+                options: facingChipOptions,
+                selectedValue: currentFacing.isEmpty ? null : currentFacing,
+                onSelected: (selection) {
+                  setState(() {
+                    if (_facingController.text.trim().toLowerCase() ==
+                        selection.toLowerCase()) {
+                      _facingController.clear();
+                      _selectedFacing = null;
+                    } else {
+                      _facingController.text = selection;
+                      final match = widget.metadata.facings.firstWhere(
+                        (f) => f.name.toLowerCase() == selection.toLowerCase(),
+                        orElse: () => LookupItem(id: '', name: ''),
+                      );
+                      _selectedFacing = match.id.isNotEmpty ? match.id : null;
+                    }
+                  });
+                },
+              )
+            : TextFormField(
+                controller: _facingController,
+                style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+                decoration: nwInputDecoration(context, hintText: 'e.g. East, North-East'),
+                onChanged: (_) => setState(() => _selectedFacing = null),
+              ),
+      ),
+    );
+
+    final brokerageField = _wrapHighlight(
+      'brokerage_type',
+      NwFieldShell(
+        label: 'Brokerage confirmation',
+        child: Row(
+          children: [
+            Expanded(
+              child: NwDropdownField<String?>(
+                value: widget.metadata.brokerages.any((b) => b.id == _selectedBrokerage)
+                    ? _selectedBrokerage
+                    : null,
+                hintText: 'Select option',
+                options: [
+                  const NwDropdownOption<String?>(value: null, label: 'None'),
+                  ...widget.metadata.brokerages
+                      .map((b) => NwDropdownOption<String?>(value: b.id, label: b.name)),
+                ],
+                onChanged: (v) => setState(() => _selectedBrokerage = v),
+              ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              icon: const Icon(Icons.add_circle_outline_rounded, color: Color(0xFF047857)),
+              onPressed: _showAddBrokerageDialog,
+              tooltip: 'Add Brokerage Option',
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final priceSub = isLand
+        ? 'Budget, plot size, land, legal and utility details'
+        : (showResidentialRooms
+            ? 'Price, built-up area and home details'
+            : 'Price, area and property details');
+
+    return NwCard(
+      title: 'Pricing & sizing',
+      subtitle: priceSub,
       padding: _stepCardPadding(isMobile),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (isMobile) ...[
-            priceField,
-            if (isRent && !isLand) ...[
-              const SizedBox(height: CRMSpacing.m),
-              depositMonthsField,
-              const SizedBox(height: CRMSpacing.m),
-              depositField,
-            ],
+          _twoCol(isMobile, priceField, negotiableWidget),
+          const SizedBox(height: 16),
+
+          if (isLand) ...[
+            _threeCol(isMobile, [
+              plotSizeField,
+              _buildCustomTextField(label: 'Open area size', hint: 'optional', key: 'open_area', isNumeric: true),
+              _buildCustomDropdownField(
+                label: 'Area unit',
+                key: 'area_unit',
+                options: const ['Sq.ft', 'Sq.Yard', 'Acre', 'Gunda', 'Bigha', 'Hectare'],
+                isRequired: true,
+              ),
+            ]),
           ] else ...[
-            if (!isRent || isLand)
-              priceField
-            else
-              Row(
-                children: [
-                  Expanded(child: priceField),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: depositMonthsField),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: depositField),
-                ],
+            _threeCol(isMobile, [
+              superBuiltupField,
+              carpetField,
+              plotSizeField,
+            ]),
+            if (isIndustrial) ...[
+              const SizedBox(height: 14),
+              _threeCol(isMobile, [
+                _buildCustomTextField(label: 'Ceiling height (ft)', key: 'ceiling_height', isNumeric: true, isRequired: true),
+                _buildCustomTextField(label: 'Floor load (tons/sq.m)', key: 'floor_load_capacity', isNumeric: true, isRequired: true),
+                _buildCustomDropdownField(
+                  label: 'Area unit',
+                  key: 'area_unit',
+                  options: const ['Sq.ft', 'Sq.Yard', 'Acre', 'Gunda', 'Bigha', 'Hectare'],
+                  isRequired: true,
+                ),
+              ]),
+              const SizedBox(height: 14),
+              _twoCol(
+                isMobile,
+                _buildCustomTextField(label: 'Open area size (sq.ft)', key: 'open_area', isNumeric: true, isRequired: true),
+                _buildCustomTextField(label: 'Extra built-up area (sq.ft)', key: 'super_built_up_area_custom', isNumeric: true),
               ),
+            ],
           ],
+
           if (isRent && !isLand) ...[
-            const SizedBox(height: CRMSpacing.m),
-            if (isMobile) ...[
-              TextFormField(
-                controller: _maintenanceController,
-                style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: 'Monthly Maintenance Charge',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                ),
-              ),
-              const SizedBox(height: CRMSpacing.m),
-              TextFormField(
-                controller: _brokerageController,
-                style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-                keyboardType: TextInputType.number,
-                inputFormatters: [IndianCurrencyFormatter()],
-                decoration: InputDecoration(
-                  labelText: 'Brokerage',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                ),
-              ),
-            ] else ...[
-              Row(
-                children: [
-                  Expanded(
+            const NwSectionHeader(
+              icon: Icons.account_balance_wallet_outlined,
+              title: 'Rent terms',
+              subtitle: 'Deposit, maintenance and brokerage',
+              iconColor: Color(0xFF047857),
+              iconBg: Color(0xFFECFDF5),
+            ),
+            _fourCol(
+              isMobile,
+              [
+                depositMonthsField,
+                depositField,
+                _wrapHighlight(
+                  'maintenance',
+                  NwFieldShell(
+                    label: 'Maintenance / month',
+                    hint: 'optional',
                     child: TextFormField(
                       controller: _maintenanceController,
-                      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
+                      style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
                       keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: 'Monthly Maintenance Charge',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                      ),
+                      decoration: nwInputDecoration(context, prefixText: '₹ ', hintText: '2,500'),
                     ),
                   ),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(
+                ),
+                _wrapHighlight(
+                  'brokerage',
+                  NwFieldShell(
+                    label: 'Brokerage amount',
+                    hint: 'auto',
                     child: TextFormField(
                       controller: _brokerageController,
-                      style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
+                      style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
                       keyboardType: TextInputType.number,
                       inputFormatters: [IndianCurrencyFormatter()],
-                      decoration: InputDecoration(
-                        labelText: 'Brokerage',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                      ),
+                      decoration: nwInputDecoration(context, prefixText: '₹ '),
                     ),
                   ),
-                ],
-              ),
-            ],
-          ],
-          if (isLand || isIndustrial) ...[
-            const SizedBox(height: CRMSpacing.m),
-            _buildCustomBooleanField(label: 'Price Negotiable', key: 'negotiable', isRequired: true),
-          ],
-          if (isIndustrial && isRent) ...[
-            const SizedBox(height: CRMSpacing.m),
-            if (isMobile) ...[
-              _buildCustomTextField(label: 'Lock-in Period (Months)', key: 'lock_in_period', isNumeric: true, isRequired: true),
-              const SizedBox(height: CRMSpacing.m),
-              _buildCustomTextField(label: 'Lease Duration (Years)', key: 'lease_duration', isNumeric: true, isRequired: true),
-            ] else ...[
-              Row(
-                children: [
-                  Expanded(child: _buildCustomTextField(label: 'Lock-in Period (Months)', key: 'lock_in_period', isNumeric: true, isRequired: true)),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: _buildCustomTextField(label: 'Lease Duration (Years)', key: 'lease_duration', isNumeric: true, isRequired: true)),
-                ],
-              ),
-            ],
-          ],
-          if (!isLand) ...[
-            const SizedBox(height: CRMSpacing.m),
-            if (isMobile) ...[
-              superBuiltupField,
-              const SizedBox(height: CRMSpacing.m),
-              carpetField,
-            ] else ...[
-              Row(
-                children: [
-                  Expanded(child: superBuiltupField),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: carpetField),
-                ],
-              ),
-            ],
+                ),
+              ],
+              flexes: const [12, 9, 10, 10],
+            ),
             if (isIndustrial) ...[
-              const SizedBox(height: CRMSpacing.m),
-              if (isMobile) ...[
-                _buildCustomTextField(label: 'Super Builtup Area (Sq.ft)', key: 'super_built_up_area_custom', isNumeric: true),
-                const SizedBox(height: CRMSpacing.m),
-                _buildCustomTextField(label: 'Ceiling Height (Ft)', key: 'ceiling_height', isNumeric: true, isRequired: true),
-                const SizedBox(height: CRMSpacing.m),
-                _buildCustomTextField(label: 'Floor Load Capacity (Tons/Sq.m)', key: 'floor_load_capacity', isNumeric: true, isRequired: true),
-              ] else ...[
-                Row(
-                  children: [
-                    Expanded(child: _buildCustomTextField(label: 'Super Builtup Area (Sq.ft)', key: 'super_built_up_area_custom', isNumeric: true)),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: _buildCustomTextField(label: 'Ceiling Height (Ft)', key: 'ceiling_height', isNumeric: true, isRequired: true)),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: _buildCustomTextField(label: 'Floor Load Capacity (Tons/Sq.m)', key: 'floor_load_capacity', isNumeric: true, isRequired: true)),
-                  ],
-                ),
-              ],
-            ],
-          ],
-          const SizedBox(height: CRMSpacing.m),
-          if (isMobile) ...[
-            TextFormField(
-              controller: _plotController,
-              style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: 'Plot Area Size(In Sq.ft) ${isLand ? '*' : ''}',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
+              const SizedBox(height: 14),
+              _twoCol(
+                isMobile,
+                _buildCustomTextField(label: 'Lock-in period (months)', key: 'lock_in_period', isNumeric: true, isRequired: true),
+                _buildCustomTextField(label: 'Lease duration (years)', key: 'lease_duration', isNumeric: true, isRequired: true),
               ),
-              validator: (v) {
-                if (isLand && (v == null || v.trim().isEmpty)) {
-                  return 'Plot Area Size is required';
-                }
-                return null;
-              },
-            ),
-            if (isLand || isIndustrial) ...[
-              const SizedBox(height: CRMSpacing.m),
-              _buildCustomTextField(label: 'Open Area Size(In Sq.ft)', key: 'open_area', isNumeric: true, isRequired: isIndustrial),
-              const SizedBox(height: CRMSpacing.m),
-              _buildCustomDropdownField(label: 'Area Unit', key: 'area_unit', options: ['Sq.ft', 'Sq.Yard', 'Acre', 'Gunda', 'Bigha', 'Hectare'], isRequired: true),
             ],
-          ] else ...[
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _plotController,
-                    style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: 'Plot Area Size(In Sq.ft) ${isLand ? '*' : ''}',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-                    ),
-                    validator: (v) {
-                      if (isLand && (v == null || v.trim().isEmpty)) {
-                        return 'Plot Area Size is required';
-                      }
-                      return null;
-                    },
-                  ),
-                ),
-                if (isLand || isIndustrial) ...[
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: _buildCustomTextField(label: 'Open Area Size(In Sq.ft)', key: 'open_area', isNumeric: true, isRequired: isIndustrial)),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: _buildCustomDropdownField(label: 'Area Unit', key: 'area_unit', options: ['Sq.ft', 'Sq.Yard', 'Acre', 'Gunda', 'Bigha', 'Hectare'], isRequired: true)),
-                ],
-              ],
-            ),
           ],
+
           _buildLandDetailsSection(isMobile, isLand, isIndustrial),
+
           if (!isLand) ...[
-            const SizedBox(height: CRMSpacing.l),
-            Text('Room & Floor Details', style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context))),
-            const SizedBox(height: CRMSpacing.s),
+            NwSectionHeader(
+              icon: showResidentialRooms ? Icons.home_outlined : Icons.business_outlined,
+              title: showResidentialRooms ? 'Home details' : (isIndustrial ? 'Floor & bathrooms' : 'Space details'),
+              subtitle: showResidentialRooms ? 'Bedrooms, furnishing and floor' : 'Configuration, floor and parking',
+              iconColor: const Color(0xFF047857),
+              iconBg: const Color(0xFFECFDF5),
+            ),
             if (isIndustrial) ...[
-              if (isMobile) ...[
-                bathroomsField,
-                const SizedBox(height: CRMSpacing.m),
-                parkingField,
-              ] else ...[
-                Row(
-                  children: [
-                    Expanded(child: bathroomsField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: parkingField),
-                  ],
-                ),
-              ],
+              _twoCol(isMobile, bathroomsField, parkingField),
               _buildIndustrialRoomsSection(isMobile),
-            ] else if (!showResidentialRooms) ...[
-              parkingField,
-            ] else ...[
-              if (isMobile) ...[
-                Row(
-                  children: [
-                    Expanded(child: bedroomsField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: bathroomsField),
-                  ],
-                ),
-                const SizedBox(height: CRMSpacing.m),
-                Row(
-                  children: [
-                    Expanded(child: balconiesField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: parkingField),
-                  ],
-                ),
+            ] else if (showResidentialRooms) ...[
+              bedroomsField,
+              const SizedBox(height: 14),
+              if (isBungalow) ...[
+                _twoCol(isMobile, furnishingField, unitNoField),
+                const SizedBox(height: 14),
+                _twoCol(isMobile, bathroomsField, balconiesField),
+                const SizedBox(height: 14),
+                _selectedParkingType == 'Allocated'
+                    ? _fourCol(
+                        isMobile,
+                        [parkingTypeField, parkingBasementField, parkingSlotField, ageField],
+                        flexes: const [10, 11, 8, 11],
+                      )
+                    : _twoCol(isMobile, parkingTypeField, ageField),
               ] else ...[
-                Row(
-                  children: [
-                    Expanded(child: bedroomsField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: bathroomsField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: balconiesField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: parkingField),
+                furnishingField,
+                const SizedBox(height: 14),
+                _fourCol(
+                  isMobile,
+                  [
+                    floorNoField,
+                    if (showFloors) totalFloorField else const SizedBox.shrink(),
+                    bathroomsField,
+                    balconiesField,
                   ],
                 ),
-              ],
-            ],
-            const SizedBox(height: CRMSpacing.m),
-            if (isBungalow) ...[
-              if (isMobile) ...[
-                unitNoField,
-                const SizedBox(height: CRMSpacing.m),
-                ageField,
-              ] else ...[
-                Row(
-                  children: [
-                    Expanded(child: unitNoField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: ageField),
-                  ],
-                ),
-              ],
-            ] else if (isIndustrial || showFloors) ...[
-              if (isMobile) ...[
-                floorNoField,
-                const SizedBox(height: CRMSpacing.m),
-                totalFloorField,
-                const SizedBox(height: CRMSpacing.m),
-                ageField,
-              ] else ...[
-                Row(
-                  children: [
-                    Expanded(child: floorNoField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: totalFloorField),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(child: ageField),
-                  ],
-                ),
+                const SizedBox(height: 14),
+                _selectedParkingType == 'Allocated'
+                    ? _fourCol(
+                        isMobile,
+                        [parkingTypeField, parkingBasementField, parkingSlotField, ageField],
+                        flexes: const [10, 11, 8, 11],
+                      )
+                    : _twoCol(isMobile, parkingTypeField, ageField),
               ],
             ] else ...[
-              ageField,
+              _twoCol(isMobile, furnishingField, floorNoField),
+              const SizedBox(height: 14),
+              _threeCol(isMobile, [parkingField, totalFloorField, ageField]),
             ],
           ],
+
           _buildLegalDetailsSection(isMobile, isLand, isIndustrial),
           _buildUtilitiesSection(isMobile, isLand, isIndustrial),
           _buildParkingLogisticsSection(isMobile, isIndustrial),
-          const SizedBox(height: CRMSpacing.l),
-          Text('Property Attributes', style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context))),
-          const SizedBox(height: CRMSpacing.s),
-          if (isMobile) ...[
-            if (!isLand && !isIndustrial) ...[
-              furnishingField,
-              const SizedBox(height: CRMSpacing.m),
-            ],
-            facingField,
-            const SizedBox(height: CRMSpacing.m),
-            brokerageField,
-          ] else ...[
-            Row(
-              children: [
-                if (!isLand && !isIndustrial) ...[
-                  Expanded(child: furnishingField),
-                  const SizedBox(width: CRMSpacing.s),
-                  Expanded(child: facingField),
-                ] else ...[
-                  Expanded(child: facingField),
-                  const SizedBox(width: CRMSpacing.s),
-                  const Expanded(child: SizedBox()),
-                ],
-              ],
-            ),
-            const SizedBox(height: CRMSpacing.m),
-            Row(
-              children: [
-                Expanded(child: brokerageField),
-                const SizedBox(width: CRMSpacing.s),
-                const Expanded(child: SizedBox()),
-              ],
-            ),
-          ],
+
           if (!isLand && !isIndustrial) ...[
-            const SizedBox(height: CRMSpacing.l),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('Amenities', style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context))),
-                TextButton.icon(
+            _wrapHighlight(
+              'amenities',
+              NwSectionHeader(
+                icon: Icons.auto_awesome_outlined,
+                title: 'Amenities',
+                subtitle: 'What the society or building offers',
+                iconColor: const Color(0xFFDB2777),
+                iconBg: const Color(0xFFFDF2F8),
+                trailing: TextButton.icon(
                   onPressed: _showAddAmenityDialog,
                   icon: const Icon(Icons.add_circle_outline_rounded, size: 16),
-                  label: const Text('Add Custom Amenity'),
+                  label: const Text('Add custom'),
                   style: TextButton.styleFrom(
-                    foregroundColor: CRMColors.primaryOf(context),
-                    padding: EdgeInsets.zero,
+                    foregroundColor: const Color(0xFF047857),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                 ),
-              ],
+              ),
             ),
-            const SizedBox(height: CRMSpacing.s),
             Wrap(
-              spacing: CRMSpacing.s,
-              runSpacing: CRMSpacing.xs,
+              spacing: 8,
+              runSpacing: 8,
               children: _localAmenities.map((amenity) {
                 final isSelected = _selectedAmenities.contains(amenity.id);
-                return FilterChip(
-                  label: Text(amenity.name),
-                  selected: isSelected,
-                  selectedColor: CRMColors.primaryOf(context).withOpacity(0.12),
-                  checkmarkColor: CRMColors.primaryOf(context),
-                  onSelected: (selected) {
+                return NwTickButton(
+                  label: amenity.name,
+                  checked: isSelected,
+                  onTap: () {
                     setState(() {
-                      if (selected) {
-                        _selectedAmenities.add(amenity.id);
-                      } else {
+                      if (isSelected) {
                         _selectedAmenities.remove(amenity.id);
+                      } else {
+                        _selectedAmenities.add(amenity.id);
                       }
                     });
                   },
@@ -3583,6 +4011,20 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
               }).toList(),
             ),
           ],
+
+          const NwSectionHeader(
+            icon: Icons.explore_outlined,
+            title: 'Property attributes',
+            subtitle: 'Facing and brokerage',
+            iconColor: Color(0xFF7C3AED),
+            iconBg: Color(0xFFF5F3FF),
+          ),
+          facingField,
+          const SizedBox(height: 14),
+          SizedBox(
+            width: isMobile ? double.infinity : 420,
+            child: brokerageField,
+          ),
         ],
       ),
     );
@@ -3755,68 +4197,146 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
   }
 
   Widget _buildContactsStep(bool isMobile) {
-    final contactNameField = CRMTextField(
-      controller: _ownerNameController,
-      labelText: 'Contact Name *',
-      validator: (v) => v == null || v.isEmpty ? 'Contact name required' : null,
+    final contactNameField = NwFieldShell(
+      label: 'Contact name',
+      required: true,
+      child: TextFormField(
+        controller: _ownerNameController,
+        style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        decoration: nwInputDecoration(
+          context,
+          hintText: 'Full name',
+          prefixIcon: Icon(Icons.person_outline_rounded, size: 17, color: PvTokens.muted(context)),
+        ),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Contact name required' : null,
+      ),
     );
 
-    final contactMobileField = CRMPhoneField(
-      controller: _ownerMobileController,
-      labelText: 'Contact Mobile',
-      isRequired: true,
+    final contactMobileField = NwFieldShell(
+      label: 'Contact mobile',
+      required: true,
+      child: TextFormField(
+        controller: _ownerMobileController,
+        style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+        keyboardType: TextInputType.phone,
+        decoration: nwInputDecoration(context, prefixText: '+91 ', hintText: '98765 43210'),
+        validator: (v) {
+          final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+          if (digits.length < 10) return 'Enter a valid 10-digit mobile number';
+          return null;
+        },
+      ),
     );
 
-    return CRMCard(
-      title: 'Contacts Info & Visibility',
-      subtitle: 'Verify contact profiles and direct remarks',
+    final emailField = _wrapHighlight(
+      'owner_email',
+      NwFieldShell(
+        label: 'Email',
+        hint: 'optional',
+        child: TextFormField(
+          controller: _ownerEmailController,
+          style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+          keyboardType: TextInputType.emailAddress,
+          decoration: nwInputDecoration(context, hintText: 'owner@email.com'),
+          validator: (v) {
+            final email = (v ?? '').trim();
+            if (email.isEmpty) return null;
+            final emailRe = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
+            if (!emailRe.hasMatch(email)) return 'Enter a valid email address';
+            return null;
+          },
+          onChanged: (v) => _additionalDetails['owner_email'] = v.trim(),
+        ),
+      ),
+    );
+
+    const keysWithOptions = [
+      'Owner',
+      'Our office',
+      'Security / society office',
+      'Neighbour',
+      'Broker',
+    ];
+    final keysWithField = _wrapHighlight(
+      'keys_with',
+      NwFieldShell(
+        label: 'Keys with',
+        hint: 'optional',
+        child: NwDropdownField<String?>(
+          value: keysWithOptions.contains(_selectedKeysWith) ? _selectedKeysWith : null,
+          hintText: 'Select',
+          options: [
+            const NwDropdownOption<String?>(value: null, label: 'None'),
+            ...keysWithOptions.map((opt) => NwDropdownOption<String?>(value: opt, label: opt)),
+          ],
+          onChanged: (val) {
+            setState(() {
+              _selectedKeysWith = val;
+              _additionalDetails['keys_with'] = val;
+            });
+          },
+        ),
+      ),
+    );
+
+    final referrerField = _wrapHighlight(
+      'broker_name',
+      NwFieldShell(
+        label: 'Referrer name / key collect',
+        hint: 'optional',
+        child: TextFormField(
+          controller: _brokerNameController,
+          style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+          decoration: nwInputDecoration(
+            context,
+            hintText: 'Who referred it, or who holds the keys',
+            prefixIcon: Icon(Icons.vpn_key_outlined, size: 17, color: PvTokens.muted(context)),
+          ),
+        ),
+      ),
+    );
+
+    final wordCount = _getWordCount(_remarksController.text);
+
+    return NwCard(
+      title: 'Contact info & visibility',
+      subtitle: 'Who to call, plus notes for your team',
       padding: _stepCardPadding(isMobile),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (isMobile) ...[
-            contactNameField,
-            const SizedBox(height: CRMSpacing.m),
-            contactMobileField,
-          ] else ...[
-            Row(
-              children: [
-                Expanded(child: contactNameField),
-                const SizedBox(width: CRMSpacing.s),
-                Expanded(child: contactMobileField),
-              ],
-            ),
-          ],
-          const SizedBox(height: CRMSpacing.m),
-          TextFormField(
-            controller: _brokerNameController,
-            style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-            decoration: InputDecoration(
-              labelText: 'Reffer name/Key Collect',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-            ),
-          ),
-          const SizedBox(height: CRMSpacing.m),
-          TextFormField(
-            controller: _remarksController,
-            style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-            maxLines: 3,
-            decoration: InputDecoration(
-              labelText: 'Operational CRM internal remarks',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.s)),
-              helperText: '${_getWordCount(_remarksController.text)} / 250 words',
-              helperStyle: TextStyle(
-                color: _getWordCount(_remarksController.text) > 250 ? CRMColors.danger : CRMColors.textMutedOf(context),
+          _twoCol(isMobile, contactNameField, contactMobileField),
+          const SizedBox(height: 16),
+          _twoCol(isMobile, emailField, const SizedBox.shrink()),
+          const SizedBox(height: 16),
+          _twoCol(isMobile, referrerField, keysWithField),
+          const SizedBox(height: 16),
+          _wrapHighlight(
+            'remarks',
+            NwFieldShell(
+              label: 'Internal remarks',
+              hint: '$wordCount / 250 words',
+              hintColor: wordCount > 250 ? const Color(0xFFDC2626) : null,
+              child: TextFormField(
+                controller: _remarksController,
+                style: AppShellTokens.inter(fontSize: 13.5, color: PvTokens.ink(context)),
+                maxLines: 3,
+                decoration: nwInputDecoration(
+                  context,
+                  hintText: 'Only your team sees this — viewing times, owner preferences…',
+                  multiline: true,
+                ),
+                validator: (val) {
+                  if (val != null && val.trim().isNotEmpty) {
+                    final words = val.trim().split(RegExp(r'\s+'));
+                    if (words.length > 250) {
+                      return 'Limit exceeded: ${words.length}/250 words';
+                    }
+                  }
+                  return null;
+                },
               ),
             ),
-            validator: (val) {
-              if (val != null && val.trim().isNotEmpty) {
-                final words = val.trim().split(RegExp(r'\s+'));
-                if (words.length > 250) {
-                  return 'Limit exceeded: ${words.length}/250 words';
-                }
-              }
-              return null;
-            },
           ),
         ],
       ),
@@ -3916,120 +4436,16 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen> {
   }
 
   Widget _buildWizardActions(bool isEdit, {double? sidePadding}) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final barPadding = _isAddMode && sidePadding != null
-        ? EdgeInsets.symmetric(horizontal: sidePadding, vertical: CRMSpacing.m)
-        : const EdgeInsets.all(CRMSpacing.m);
-    final isMobile = screenWidth < 500;
-
-    final cancelButton = CRMButton(
-      label: 'Cancel',
-      variant: CRMButtonVariant.outline,
-      onPressed: () => Navigator.pop(context),
-    );
-
-    final backButton = _currentStep > 0
-        ? CRMButton(
-            label: 'Back',
-            variant: CRMButtonVariant.secondary,
-            onPressed: () => setState(() => _currentStep--),
-          )
-        : null;
-
-    final nextButton = _currentStep < 3
-        ? CRMButton(
-            label: 'Next',
-            variant: CRMButtonVariant.primary,
-            onPressed: _onNextPressed,
-          )
-        : CRMButton(
-            label: isEdit ? 'Save Changes' : 'Save Property',
-            variant: CRMButtonVariant.primary,
-            isLoading: _isSubmitting,
-            onPressed: _isSubmitting ? null : _onSavePressed,
-          );
-
-    final saveChangesButton = (isEdit && _currentStep < 3)
-        ? CRMButton(
-            label: 'Save Changes',
-            variant: CRMButtonVariant.outline,
-            isLoading: _isSubmitting,
-            onPressed: _isSubmitting ? null : _submitForm,
-          )
-        : null;
-
-    if (isMobile) {
-      return Container(
-        padding: barPadding,
-        decoration: BoxDecoration(
-          color: CRMColors.cardBgOf(context),
-          border: Border(top: BorderSide(color: CRMColors.borderOf(context).withOpacity(0.5), width: 0.5)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: cancelButton,
-                ),
-                const SizedBox(width: CRMSpacing.s),
-                if (backButton != null) ...[
-                  Expanded(
-                    flex: 2,
-                    child: backButton,
-                  ),
-                  const SizedBox(width: CRMSpacing.s),
-                ],
-                Expanded(
-                  flex: 4,
-                  child: nextButton,
-                ),
-              ],
-            ),
-            if (saveChangesButton != null) ...[
-              const SizedBox(height: CRMSpacing.s),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  saveChangesButton,
-                ],
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      padding: barPadding,
-      decoration: BoxDecoration(
-        color: CRMColors.cardBgOf(context),
-        border: Border(top: BorderSide(color: CRMColors.borderOf(context).withOpacity(0.5), width: 0.5)),
-      ),
-      child: _constrainAddFormWidth(
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            cancelButton,
-            Row(
-              children: [
-                if (backButton != null) ...[
-                  backButton,
-                  const SizedBox(width: CRMSpacing.s),
-                ],
-                if (saveChangesButton != null) ...[
-                  saveChangesButton,
-                  const SizedBox(width: CRMSpacing.s),
-                ],
-                nextButton,
-              ],
-            ),
-          ],
-        ),
-      ),
+    return NwBottomBar(
+      currentStep: _currentStep,
+      isEdit: isEdit,
+      isSubmitting: _isSubmitting,
+      draftJustSaved: _draftJustSaved,
+      onCancel: () => Navigator.pop(context),
+      onBack: () => setState(() => _currentStep--),
+      onSaveDraft: isEdit ? null : _triggerDraftSaveFlash,
+      onNextOrSubmit: _currentStep < 3 ? _onNextPressed : _onSavePressed,
+      onSaveChangesNow: isEdit && _currentStep < 3 ? _submitForm : null,
     );
   }
 

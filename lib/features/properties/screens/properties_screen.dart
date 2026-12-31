@@ -5,22 +5,24 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:excel/excel.dart' as xl;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../core/design_system/tokens/app_colors.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/design_system/tokens/app_spacing.dart';
 import '../../../core/design_system/tokens/app_typography.dart';
 import '../../../core/design_system/tokens/app_shadows.dart';
 import '../../../core/design_system/tokens/app_motion.dart';
 import '../../../core/design_system/widgets/cards.dart';
 import '../../../core/design_system/widgets/buttons.dart';
-import '../../../core/design_system/widgets/crm_page_header.dart';
+import '../../../core/design_system/widgets/crm_inline_date_range_picker.dart';
 import '../../../core/design_system/widgets/crm_network_image.dart';
-import '../../../core/design_system/widgets/data_table.dart';
 import '../../../core/design_system/widgets/drawers.dart';
-import '../../../core/design_system/widgets/form/crm_multi_select_dropdown.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../../../core/security/crm_control_guard.dart';
 import '../../../core/security/permission_matrix_service.dart';
@@ -33,6 +35,11 @@ import '../repository/properties_repository.dart';
 import '../../../core/network/sync_manager.dart';
 import 'add_edit_property_screen.dart';
 import '../widgets/property_kpi_summary_bar.dart';
+import '../widgets/properties_ui/properties_map_view.dart';
+import '../widgets/properties_ui/properties_share_dialog.dart';
+import '../widgets/properties_ui/properties_table_view.dart';
+import '../widgets/properties_ui/properties_tokens.dart';
+import '../widgets/properties_ui/properties_widgets.dart';
 import '../../../core/utils/currency.dart';
 import '../../../core/utils/budget_formatter.dart';
 import '../../../core/api/dio_client.dart';
@@ -56,9 +63,12 @@ import '../models/property_view_model.dart';
 import '../models/property_list_fallback.dart';
 import '../models/property_server_query.dart';
 
+enum _PropertiesViewMode { cards, table, map }
+
 class PropertiesScreen extends StatefulWidget {
   final String? openPropertyId;
-  const PropertiesScreen({super.key, this.openPropertyId});
+  final Map<String, dynamic>? prefillData;
+  const PropertiesScreen({super.key, this.openPropertyId, this.prefillData});
 
   @override
   State<PropertiesScreen> createState() => _PropertiesScreenState();
@@ -72,9 +82,20 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
   DateTime? _propertyCustomStartDate;
   DateTime? _propertyCustomEndDate;
   String _activeTab = 'All';
-  String get _activeListingTab => ThemeManager().isRentMode ? 'Rent' : 'Re-Sale';
+  String? _customListingTab;
+  String get _activeListingTab =>
+      _customListingTab ?? (ThemeManager().isRentMode ? 'Rent' : 'Re-Sale');
   set _activeListingTab(String value) {
-    ThemeManager().setRentMode(value == 'Rent');
+    if (value == 'Rent') {
+      _customListingTab = null;
+      ThemeManager().setRentMode(true);
+    } else if (value == 'Re-Sale') {
+      _customListingTab = null;
+      ThemeManager().setRentMode(false);
+    } else {
+      _customListingTab = value;
+      ThemeManager().setRentMode(false);
+    }
   }
   String _activeCategoryTab = 'Residential';
   String? _activeBhkFilter;
@@ -104,13 +125,18 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
   int _pageSize = 10;
   bool _myAddedOnly = false;
   bool _archiveTabOnly = false;
+  bool _shortlistedOnly = false;
   final Set<String> _archivedPropertyIds = {};
   String? _selectedStatusFilter;
   String? _selectedFurnishingFilter;
+  String? _selectedCreatorFilter;
+  String? _selectedPropertyTypeFilter;
   bool _isMobileFiltersExpanded = false;
   bool _noImagesOnly = false;
   String? _imageFilter; // null, 'with_images', 'no_images'
-  bool _isTableView = false;
+  _PropertiesViewMode _viewMode = _PropertiesViewMode.cards;
+  bool get _isTableView => _viewMode == _PropertiesViewMode.table;
+  bool get _isMapView => _viewMode == _PropertiesViewMode.map;
   final Set<String> _selectedPropertyIds = {};
 
   static const _pageSizeOptions = [10, 25, 50];
@@ -132,7 +158,9 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
     return '${rawList.length}|$_activeListingTab|$_selectedCategory|$_activeCategoryTab|'
         '$configKey|$areaKey|$_selectedPriceSortOrRange|$_minPrice|$_maxPrice|$query|'
         '$_myAddedOnly|$currentUserId|$_archiveTabOnly|$archivedCount|'
+        '$_shortlistedOnly|${_shortlistedOnly ? _cachedBookmarkedIds.length : 0}|'
         '$_selectedStatusFilter|$_activeBhkFilter|$_selectedFurnishingFilter|'
+        '$_selectedCreatorFilter|$_selectedPropertyTypeFilter|'
         '$_imageFilter|$_noImagesOnly|${_selectedPropertyDateFilter.name}|'
         '${_propertyCustomStartDate?.millisecondsSinceEpoch}|${_propertyCustomEndDate?.millisecondsSinceEpoch}';
   }
@@ -373,6 +401,7 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
       currentUserName: effUserName,
       currentUserEmail: effUserEmail,
       archiveTabOnly: _archiveTabOnly,
+      includeArchived: _shortlistedOnly,
       archivedPropertyIds: _archivedPropertyIds,
       selectedStatusFilter: _selectedStatusFilter,
       activeBhkFilter: _activeBhkFilter,
@@ -384,15 +413,35 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
       customEndDate: _propertyCustomEndDate,
     );
 
-    _currentWithImagesCount = baseViewModels.where((vm) => vm.property.images.isNotEmpty).length;
-    _currentNoImagesCount = baseViewModels.where((vm) => vm.property.images.isEmpty).length;
+    var scopedViewModels = _shortlistedOnly
+        ? baseViewModels
+            .where((vm) => _cachedBookmarkedIds.contains(vm.property.id))
+            .toList()
+        : baseViewModels;
+
+    if (_selectedCreatorFilter != null && _selectedCreatorFilter!.isNotEmpty) {
+      final creator = _selectedCreatorFilter!.toLowerCase();
+      scopedViewModels = scopedViewModels
+          .where((vm) => vm.property.createdByName.toLowerCase() == creator)
+          .toList();
+    }
+    if (_selectedPropertyTypeFilter != null &&
+        _selectedPropertyTypeFilter!.isNotEmpty) {
+      final type = _selectedPropertyTypeFilter!.toLowerCase();
+      scopedViewModels = scopedViewModels
+          .where((vm) => vm.property.propertyTypeName.toLowerCase() == type)
+          .toList();
+    }
+
+    _currentWithImagesCount = scopedViewModels.where((vm) => vm.property.images.isNotEmpty).length;
+    _currentNoImagesCount = scopedViewModels.where((vm) => vm.property.images.isEmpty).length;
 
     if (_imageFilter == 'with_images') {
-      _filteredViewModels = baseViewModels.where((vm) => vm.property.images.isNotEmpty).toList();
+      _filteredViewModels = scopedViewModels.where((vm) => vm.property.images.isNotEmpty).toList();
     } else if (_imageFilter == 'no_images' || _noImagesOnly) {
-      _filteredViewModels = baseViewModels.where((vm) => vm.property.images.isEmpty).toList();
+      _filteredViewModels = scopedViewModels.where((vm) => vm.property.images.isEmpty).toList();
     } else {
-      _filteredViewModels = baseViewModels;
+      _filteredViewModels = scopedViewModels;
     }
 
     _filteredProperties = _filteredViewModels.map((vm) => vm.property).toList();
@@ -529,1097 +578,182 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
 
   Widget _buildPropertyActionsMenu(BuildContext context, PropertyModel p,
       PropertyMetadataModel? metadata, bool isMine) {
-    return PopupMenuButton<String>(
-      icon: Icon(
-        Icons.more_vert_rounded,
-        color: CRMColors.textSecondaryOf(context),
-        size: 20,
-      ),
-      tooltip: 'Actions',
-      onSelected: (value) async {
-        switch (value) {
-          case 'edit':
-            if (metadata != null) {
-              _showAddEditPropertyDialog(context, metadata, p);
-            }
-            break;
-          case 'delete':
-            _showDeleteConfirmDialog(context, p);
-            break;
-          case 'message':
-            _launchWhatsApp(p);
-            break;
-          case 'share':
-            _showSharePropertiesDialogForSingleProperty(p);
-            break;
-          case 'archive':
-            setState(() {
-              _archivedPropertyIds.add(p.id);
-              _saveArchivedPropertyIds();
-            });
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Property ${p.propertyCode} moved to Archive.')),
-              );
-            }
-            break;
-          case 'unarchive':
-            setState(() {
-              _archivedPropertyIds.remove(p.id);
-              _saveArchivedPropertyIds();
-            });
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Property ${p.propertyCode} unarchived.')),
-              );
-            }
-            break;
-          case 'restore':
-            context.read<PropertiesBloc>().add(
+    final List<PvMoreMenuItem> items = [];
+
+    if (_activeTab == 'My Deleted') {
+      if (isMine && _can('page.recycle_bin.properties_restore')) {
+        items.add(
+          PvMoreMenuItem(
+            value: 'restore',
+            label: 'Restore',
+            icon: Icons.restore_rounded,
+            iconColor: CRMColors.success,
+            onTap: () => context.read<PropertiesBloc>().add(
                   RestorePropertyEvent(p.id, activeTab: _activeTab),
-                );
-            break;
-        }
-      },
-      itemBuilder: (context) => [
-        if (_activeTab == 'My Deleted') ...[
-          if (isMine && _can('page.recycle_bin.properties_restore'))
-            const PopupMenuItem<String>(
-              value: 'restore',
-              child: Row(
-                children: [
-                  Icon(Icons.restore_rounded,
-                      size: 18, color: CRMColors.success),
-                  SizedBox(width: 8),
-                  Text('Restore'),
-                ],
-              ),
-            ),
-        ] else ...[
-          if (isMine) ...[
-            if (_can('page.properties.edit'))
-            PopupMenuItem<String>(
-              value: 'edit',
-              child: Row(
-                children: [
-                  Icon(Icons.edit_outlined,
-                      size: 18, color: CRMColors.primaryOf(context)),
-                  const SizedBox(width: 8),
-                  const Text('Edit'),
-                ],
-              ),
-            ),
-            if (_can('page.properties.delete'))
-            PopupMenuItem<String>(
-              value: 'delete',
-              child: Row(
-                children: [
-                  Icon(Icons.delete_outline_rounded,
-                      size: 18, color: CRMColors.danger),
-                  const SizedBox(width: 8),
-                  Text('Delete', style: TextStyle(color: CRMColors.danger)),
-                ],
-              ),
-            ),
-          ],
-          if (_can('page.properties.message'))
-          PopupMenuItem<String>(
+                ),
+          ),
+        );
+      }
+    } else {
+      if (_can('page.properties.message')) {
+        items.add(
+          PvMoreMenuItem(
             value: 'message',
-            child: Row(
-              children: [
-                Icon(Icons.chat_bubble_outline_rounded,
-                    size: 18, color: CRMColors.success),
-                const SizedBox(width: 8),
-                const Text('Message'),
-              ],
-            ),
+            label: 'Message owner',
+            icon: Icons.chat_bubble_outline_rounded,
+            iconColor: CRMColors.success,
+            onTap: () => _launchWhatsApp(p),
           ),
-          if (_can('page.properties.share'))
-          PopupMenuItem<String>(
-            value: 'share',
-            child: Row(
-              children: [
-                Icon(Icons.share_outlined,
-                    size: 18, color: CRMColors.primaryOf(context)),
-                const SizedBox(width: 8),
-                const Text('Share Property'),
-              ],
-            ),
+        );
+      }
+      if (_can('page.properties.archive')) {
+        final isArchived = _archivedPropertyIds.contains(p.id);
+        items.add(
+          PvMoreMenuItem(
+            value: isArchived ? 'unarchive' : 'archive',
+            label: isArchived ? 'Unarchive Property' : 'Archive Property',
+            icon: isArchived ? Icons.unarchive_outlined : Icons.archive_outlined,
+            iconColor: PvTokens.ink2(context),
+            onTap: () {
+              setState(() {
+                if (isArchived) {
+                  _archivedPropertyIds.remove(p.id);
+                } else {
+                  _archivedPropertyIds.add(p.id);
+                }
+                _saveArchivedPropertyIds();
+              });
+              if (context.mounted) {
+                showPvToast(
+                  context,
+                  isArchived
+                      ? 'Property ${p.propertyCode} unarchived.'
+                      : 'Property ${p.propertyCode} moved to Archive.',
+                );
+              }
+            },
           ),
-          if (_can('page.properties.archive') && _archivedPropertyIds.contains(p.id))
-            PopupMenuItem<String>(
-              value: 'unarchive',
-              child: Row(
-                children: [
-                  Icon(Icons.unarchive_outlined,
-                      size: 18, color: CRMColors.primaryOf(context)),
-                  const SizedBox(width: 8),
-                  const Text('Unarchive Property'),
-                ],
-              ),
-            )
-          else if (_can('page.properties.archive'))
-            PopupMenuItem<String>(
-              value: 'archive',
-              child: Row(
-                children: [
-                  Icon(Icons.archive_outlined,
-                      size: 18, color: CRMColors.textSecondaryOf(context)),
-                  const SizedBox(width: 8),
-                  const Text('Archive Property'),
-                ],
-              ),
-            ),
-        ],
-      ],
+        );
+      }
+      if (isMine && _can('page.properties.delete')) {
+        items.add(
+          PvMoreMenuItem(
+            value: 'delete',
+            label: 'Delete',
+            icon: Icons.delete_outline_rounded,
+            isDanger: true,
+            onTap: () => _showDeleteConfirmDialog(context, p),
+          ),
+        );
+      }
+    }
+
+    return PvPropertyMoreMenu(
+      items: items,
+      tooltip: 'More actions',
     );
   }
 
   void _showSharePropertiesDialogForSingleProperty(PropertyModel p) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        bool isGeneratingLink = false;
-        bool isSharingPdf = false;
-        String? error;
-        String? generatedLink;
-
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            if (generatedLink != null) {
-              return AlertDialog(
-                backgroundColor: CRMColors.cardBgOf(context),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(CRMBorderRadius.m)),
-                title: Text("Share Link Created",
-                    style: CRMTypography.sectionTitle
-                        .copyWith(color: CRMColors.textOf(context))),
-                content: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(CRMSpacing.s),
-                      decoration: BoxDecoration(
-                        color: CRMColors.backgroundOf(context),
-                        borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-                        border: Border.all(color: CRMColors.borderOf(context)),
-                      ),
-                      child: SelectableText(
-                        generatedLink!,
-                        style: CRMTypography.caption
-                            .copyWith(color: CRMColors.primaryOf(context)),
-                      ),
-                    ),
-                    const SizedBox(height: CRMSpacing.m),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            icon: const Icon(Icons.copy_rounded, size: 16),
-                            label: const Text("Copy"),
-                            onPressed: () {
-                              Clipboard.setData(
-                                  ClipboardData(text: generatedLink!));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: Text("Link copied to clipboard!")),
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: CRMSpacing.s),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF25D366),
-                                foregroundColor: Colors.white),
-                            icon: const Icon(Icons.chat_bubble_outline_rounded,
-                                size: 16),
-                            label: const Text("WhatsApp"),
-                            onPressed: () async {
-                              final text = Uri.encodeComponent(
-                                  "Hello, here is the property details link: $generatedLink");
-                              final url = "https://wa.me/?text=$text";
-                              final uri = Uri.parse(url);
-                              if (await canLaunchUrl(uri)) {
-                                await launchUrl(uri,
-                                    mode: LaunchMode.externalApplication);
-                              }
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: CRMSpacing.s),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.share_rounded, size: 16),
-                      label: const Text("Share"),
-                      onPressed: () async {
-                        try {
-                          await Share.share(generatedLink!);
-                        } catch (e) {
-                          await Clipboard.setData(
-                              ClipboardData(text: generatedLink!));
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text("Link copied to clipboard!")),
-                            );
-                          }
-                        }
-                      },
-                    ),
-                  ],
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text("Close"),
-                  ),
-                ],
-              );
-            }
-
-            final bhk = p.configurationName ?? "${p.bedrooms} BHK";
-            final price = '₹${BudgetFormatter.format(p.price)}';
-            final titleText = "$bhk in ${p.areaName} – $price (${p.propertyCode})";
-            final isMobile = MediaQuery.sizeOf(context).width < 500;
-
-            Widget buildCancelButton() => TextButton(
-                  onPressed: (isGeneratingLink || isSharingPdf)
-                      ? null
-                      : () => Navigator.pop(context),
-                  child: const Text("Cancel"),
-                );
-
-            Widget buildSharePdfButton({bool expand = false}) {
-              final btn = OutlinedButton(
-                onPressed: (isGeneratingLink || isSharingPdf)
-                    ? null
-                    : () async {
-                        await PropertyPdfContentSelectionDialog.show(
-                          context,
-                          properties: [p],
-                          recipientPhone: p.ownerMobile,
-                        );
-                      },
-                child: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text("Share PDF"),
-                ),
-              );
-              return expand ? Expanded(child: btn) : btn;
-            }
-
-            Widget buildGenerateLinkButton({bool expand = false}) {
-              final btn = ElevatedButton(
-                onPressed: (isGeneratingLink || isSharingPdf)
-                    ? null
-                    : () async {
-                        setDialogState(() => isGeneratingLink = true);
-                        try {
-                          final response = await DioClient.dio.post(
-                            '/share-sessions',
-                            data: {
-                              'property_ids': [p.id],
-                              'expiry_days': 7
-                            },
-                          );
-                          if (response.data != null &&
-                              response.data['success'] == true) {
-                            final sessionId =
-                                response.data['data']['session']['id'];
-                            final authState =
-                                context.read<AuthBloc>().state;
-                            String? currentAgentName;
-                            String? currentAgentMobile;
-                            if (authState is Authenticated) {
-                              currentAgentName =
-                                  authState.user.fullName;
-                              currentAgentMobile =
-                                  authState.user.mobile;
-                            }
-
-                            setDialogState(() {
-                              var link =
-                                  "${AppConfig.publicShareBaseUrl}/$sessionId";
-                              final queryParams = <String>[];
-                              if (currentAgentName != null &&
-                                  currentAgentName.isNotEmpty) {
-                                queryParams.add(
-                                    "agentName=${Uri.encodeComponent(currentAgentName)}");
-                              }
-                              if (currentAgentMobile != null &&
-                                  currentAgentMobile.isNotEmpty) {
-                                queryParams.add(
-                                    "agentMobile=${Uri.encodeComponent(currentAgentMobile)}");
-                              }
-                              if (queryParams.isNotEmpty) {
-                                link += "?${queryParams.join('&')}";
-                              }
-                              generatedLink = link;
-                              isGeneratingLink = false;
-                            });
-                          } else {
-                            setDialogState(() {
-                              error = "Failed to generate link.";
-                              isGeneratingLink = false;
-                            });
-                          }
-                        } catch (e) {
-                          final authState =
-                              context.read<AuthBloc>().state;
-                          String? currentAgentName;
-                          String? currentAgentMobile;
-                          if (authState is Authenticated) {
-                            currentAgentName =
-                                authState.user.fullName;
-                            currentAgentMobile =
-                                authState.user.mobile;
-                          }
-                          setDialogState(() {
-                            var link =
-                                "${AppConfig.publicShareBaseUrl}/${p.id}";
-                            final queryParams = <String>[];
-                            if (currentAgentName != null &&
-                                currentAgentName.isNotEmpty) {
-                              queryParams.add(
-                                  "agentName=${Uri.encodeComponent(currentAgentName)}");
-                            }
-                            if (currentAgentMobile != null &&
-                                currentAgentMobile.isNotEmpty) {
-                              queryParams.add(
-                                  "agentMobile=${Uri.encodeComponent(currentAgentMobile)}");
-                            }
-                            if (queryParams.isNotEmpty) {
-                              link += "?${queryParams.join('&')}";
-                            }
-                            generatedLink = link;
-                            isGeneratingLink = false;
-                          });
-                        }
-                      },
-                child: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text("Generate Link"),
-                ),
-              );
-              return expand ? Expanded(child: btn) : btn;
-            }
-
-            return Stack(
-              children: [
-                AlertDialog(
-                  backgroundColor: CRMColors.cardBgOf(context),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(CRMBorderRadius.m)),
-                  insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-                  title: Text("Share Matching Properties",
-                      style: CRMTypography.sectionTitle
-                          .copyWith(color: CRMColors.textOf(context))),
-                  content: SizedBox(
-                    width: CRMBreakpoints.adaptiveWidth(context, 400),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (error != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8.0),
-                            child: Text(error!,
-                                style:
-                                    const TextStyle(color: CRMColors.danger)),
-                          ),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: CRMColors.backgroundOf(context),
-                            borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-                            border: Border.all(color: CRMColors.borderOf(context)),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.other_houses_outlined,
-                                  color: CRMColors.primaryOf(context), size: 20),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  titleText,
-                                  style: CRMTypography.body.copyWith(
-                                    color: CRMColors.textOf(context),
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  actionsAlignment: isMobile ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
-                  actions: isMobile
-                      ? [
-                          SizedBox(
-                            width: double.infinity,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    buildSharePdfButton(expand: true),
-                                    const SizedBox(width: CRMSpacing.s),
-                                    buildGenerateLinkButton(expand: true),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                buildCancelButton(),
-                              ],
-                            ),
-                          ),
-                        ]
-                      : [
-                          buildCancelButton(),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              buildSharePdfButton(),
-                              const SizedBox(width: CRMSpacing.s),
-                              buildGenerateLinkButton(),
-                            ],
-                          ),
-                        ],
-                ),
-                if (isGeneratingLink || isSharingPdf)
-                  const Positioned.fill(
-                    child: Center(
-                      child: CircularProgressIndicator(),
-                    ),
-                  ),
-              ],
-            );
-          },
-        );
+    PvSharePropertiesDialog.show(
+      context,
+      properties: [p],
+      headlineBuilder: (prop) {
+        final label = _sharedPropertyHeadline(prop);
+        return prop.areaName.trim().isNotEmpty
+            ? '$label in ${prop.areaName.trim()}'
+            : label;
       },
     );
   }
 
   Widget _buildBulkActionsToolbar(List<PropertyModel> allProperties) {
-    if (_selectedPropertyIds.isEmpty) return const SizedBox.shrink();
+    // Selection actions now render via the floating bottom dark bar (Image 3).
+    return const SizedBox.shrink();
+  }
 
+  Widget _buildFloatingBulkSelectionBar(List<PropertyModel> allProperties) {
     final selectedProps = allProperties
         .where((p) => _selectedPropertyIds.contains(p.id))
         .toList();
+    final count = selectedProps.isNotEmpty
+        ? selectedProps.length
+        : _selectedPropertyIds.length;
 
-    final screenWidth = MediaQuery.of(context).size.width;
-    final bool isMobile = screenWidth < 600 || MobileLayout.isMobileShell(screenWidth);
-    final isDark = Theme.of(context).brightness == Brightness.dark || ThemeManager().isDarkMode;
-
-    if (isMobile) {
-      return Container(
-        margin: const EdgeInsets.only(bottom: CRMSpacing.m),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E293B) : CRMColors.primaryOf(context).withOpacity(0.08),
-          borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-          border: Border.all(
-            color: isDark ? const Color(0xFF334155) : CRMColors.primaryOf(context).withOpacity(0.3),
-            width: 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: CRMColors.primaryOf(context),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '${selectedProps.length} Selected',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      _selectedPropertyIds.clear();
-                    });
-                  },
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(
-                    'Deselect All',
-                    style: TextStyle(
-                      color: isDark ? const Color(0xFF38BDF8) : CRMColors.primaryOf(context),
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (_can('page.properties.share')) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: CRMColors.primaryOf(context),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        minimumSize: const Size(0, 36),
-                      ),
-                      icon: const Icon(Icons.share_outlined, size: 15),
-                      label: const Text(
-                        'Share Property',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onPressed: () {
-                        _showSharePropertiesDialogForSelectedProperties(selectedProps);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF1E88E5),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        minimumSize: const Size(0, 36),
-                      ),
-                      icon: const Icon(Icons.compare_arrows_rounded, size: 15, color: Colors.white),
-                      label: const Text(
-                        'Compare Property',
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onPressed: () {
-                        _showComparePropertiesDialog(selectedProps);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: CRMColors.danger,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    minimumSize: const Size(0, 36),
-                  ),
-                  icon: const Icon(Icons.delete_outline_rounded, size: 15),
-                  label: const Text(
-                    'Move to Bin',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onPressed: () {
-                    _showBulkDeleteConfirmDialog(selectedProps);
-                  },
-                ),
-              ),
-            ] else ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF1E88E5),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        minimumSize: const Size(0, 36),
-                      ),
-                      icon: const Icon(Icons.compare_arrows_rounded, size: 15, color: Colors.white),
-                      label: const Text(
-                        'Compare Property',
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onPressed: () {
-                        _showComparePropertiesDialog(selectedProps);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: CRMColors.danger,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        minimumSize: const Size(0, 36),
-                      ),
-                      icon: const Icon(Icons.delete_outline_rounded, size: 15),
-                      label: const Text(
-                        'Move to Bin',
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onPressed: () {
-                        _showBulkDeleteConfirmDialog(selectedProps);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: CRMSpacing.m),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : CRMColors.primaryOf(context).withOpacity(0.08),
-        borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-        border: Border.all(
-          color: isDark ? const Color(0xFF334155) : CRMColors.primaryOf(context).withOpacity(0.3),
-          width: 1,
-        ),
-      ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 8,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: CRMColors.primaryOf(context),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '${selectedProps.length} Selected',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              TextButton(
-                onPressed: () {
-                  setState(() {
-                    _selectedPropertyIds.clear();
-                  });
-                },
-                child: Text(
-                  'Deselect All',
-                  style: TextStyle(
-                    color: isDark ? const Color(0xFF38BDF8) : CRMColors.primaryOf(context),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (_can('page.properties.share'))
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: CRMColors.primaryOf(context),
-                  foregroundColor: Colors.white,
-                ),
-                icon: const Icon(Icons.share_outlined, size: 16),
-                label: const Text('Share Property'),
-                onPressed: () {
-                  _showSharePropertiesDialogForSelectedProperties(selectedProps);
-                },
-              ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E88E5),
-                  foregroundColor: Colors.white,
-                  elevation: 2,
-                ),
-                icon: const Icon(Icons.compare_arrows_rounded, size: 16, color: Colors.white),
-                label: const Text('Compare Property', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                onPressed: () {
-                  _showComparePropertiesDialog(selectedProps);
-                },
-              ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: CRMColors.danger,
-                  foregroundColor: Colors.white,
-                ),
-                icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                label: const Text('Move to Bin'),
-                onPressed: () {
-                  _showBulkDeleteConfirmDialog(selectedProps);
-                },
-              ),
-            ],
-          ),
-        ],
-      ),
+    return PvFloatingBulkBar(
+      selectedCount: count,
+      onShare: _can('page.properties.share') && selectedProps.isNotEmpty
+          ? () => _showSharePropertiesDialogForSelectedProperties(selectedProps)
+          : null,
+      onCompare: () {
+        if (selectedProps.length < 2) {
+          showPvToast(
+            context,
+            'Pick at least 2 properties to compare',
+            isWarning: true,
+          );
+          return;
+        }
+        if (selectedProps.length > 4) {
+          showPvToast(
+            context,
+            'You can compare up to 4 properties at a time',
+            isWarning: true,
+          );
+          return;
+        }
+        _showComparePropertiesDialog(selectedProps);
+      },
+      onMoveToBin: selectedProps.isNotEmpty
+          ? () => _showBulkDeleteConfirmDialog(selectedProps)
+          : () => setState(() => _selectedPropertyIds.clear()),
+      onArchiveSelected: _can('page.properties.archive') &&
+              selectedProps.isNotEmpty
+          ? () {
+              final n = selectedProps.length;
+              setState(() {
+                for (final p in selectedProps) {
+                  _archivedPropertyIds.add(p.id);
+                }
+                _saveArchivedPropertyIds();
+                _selectedPropertyIds.clear();
+              });
+              _lastComputedPropertyFilterKey = null;
+              _recomputeFilteredProperties();
+              showPvToast(
+                context,
+                '$n ${n == 1 ? 'property' : 'properties'} moved to Archive',
+              );
+            }
+          : null,
+      onExportPdf: selectedProps.isNotEmpty
+          ? () => _exportPropertiesToPdf(selectedProps)
+          : null,
+      onExportExcel: selectedProps.isNotEmpty
+          ? () => _exportPropertiesToXlsx(selectedProps)
+          : null,
+      onExportCsv: selectedProps.isNotEmpty
+          ? () {
+              final authState = context.read<AuthBloc>().state;
+              final currentUser =
+                  authState is Authenticated ? authState.user : null;
+              _exportPropertiesToCsv(selectedProps, currentUser);
+            }
+          : null,
+      onClear: () => setState(() => _selectedPropertyIds.clear()),
     );
   }
 
   void _showSharePropertiesDialogForSelectedProperties(
       List<PropertyModel> initialSelectedProps) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        List<PropertyModel> currentlySelected = List.from(initialSelectedProps);
-        bool isGeneratingLink = false;
-        bool isSharingPdf = false;
-        String? error;
-        String? generatedLink;
-
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            if (generatedLink != null) {
-              return AlertDialog(
-                backgroundColor: CRMColors.cardBgOf(context),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(CRMBorderRadius.m)),
-                title: Text("Share Link Created",
-                    style: CRMTypography.sectionTitle
-                        .copyWith(color: CRMColors.textOf(context))),
-                content: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(CRMSpacing.s),
-                      decoration: BoxDecoration(
-                        color: CRMColors.backgroundOf(context),
-                        borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-                        border: Border.all(color: CRMColors.borderOf(context)),
-                      ),
-                      child: SelectableText(
-                        generatedLink!,
-                        style: CRMTypography.caption
-                            .copyWith(color: CRMColors.primaryOf(context)),
-                      ),
-                    ),
-                    const SizedBox(height: CRMSpacing.m),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            icon: const Icon(Icons.copy_rounded, size: 16),
-                            label: const Text("Copy"),
-                            onPressed: () {
-                              Clipboard.setData(
-                                  ClipboardData(text: generatedLink!));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: Text("Link copied to clipboard!")),
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: CRMSpacing.s),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF25D366),
-                                foregroundColor: Colors.white),
-                            icon: const Icon(Icons.chat_bubble_outline_rounded,
-                                size: 16),
-                            label: const Text("WhatsApp"),
-                            onPressed: () async {
-                              final text = Uri.encodeComponent(
-                                  "Hello, here is the property details link: $generatedLink");
-                              final url = "https://wa.me/?text=$text";
-                              final uri = Uri.parse(url);
-                              if (await canLaunchUrl(uri)) {
-                                await launchUrl(uri,
-                                    mode: LaunchMode.externalApplication);
-                              }
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: CRMSpacing.s),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.share_rounded, size: 16),
-                      label: const Text("Share"),
-                      onPressed: () async {
-                        try {
-                          await Share.share(generatedLink!);
-                        } catch (e) {
-                          await Clipboard.setData(
-                              ClipboardData(text: generatedLink!));
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text("Link copied to clipboard!")),
-                            );
-                          }
-                        }
-                      },
-                    ),
-                  ],
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text("Close"),
-                  ),
-                ],
-              );
-            }
-
-            final isMobile = MediaQuery.sizeOf(context).width < 500;
-
-            Widget buildCancelButton() => TextButton(
-                  onPressed: (isGeneratingLink || isSharingPdf)
-                      ? null
-                      : () => Navigator.pop(context),
-                  child: const Text("Cancel"),
-                );
-
-            Widget buildSharePdfButton({bool expand = false}) {
-              final btn = OutlinedButton(
-                onPressed: currentlySelected.isEmpty ||
-                        isGeneratingLink ||
-                        isSharingPdf
-                    ? null
-                    : () async {
-                        await PropertyPdfContentSelectionDialog.show(
-                          context,
-                          properties: currentlySelected,
-                        );
-                      },
-                child: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text("Share PDF"),
-                ),
-              );
-              return expand ? Expanded(child: btn) : btn;
-            }
-
-            Widget buildGenerateLinkButton({bool expand = false}) {
-              final btn = ElevatedButton(
-                onPressed: currentlySelected.isEmpty ||
-                        isGeneratingLink ||
-                        isSharingPdf
-                    ? null
-                    : () async {
-                        setDialogState(() => isGeneratingLink = true);
-                        try {
-                          final response = await DioClient.dio.post(
-                            '/share-sessions',
-                            data: {
-                              'property_ids': currentlySelected
-                                  .map((p) => p.id)
-                                  .toList(),
-                              'expiry_days': 7
-                            },
-                          );
-                          if (response.data != null &&
-                              response.data['success'] == true) {
-                            final sessionId =
-                                response.data['data']['session']['id'];
-                            final authState =
-                                context.read<AuthBloc>().state;
-                            String? currentAgentName;
-                            String? currentAgentMobile;
-                            if (authState is Authenticated) {
-                              currentAgentName =
-                                  authState.user.fullName;
-                              currentAgentMobile =
-                                  authState.user.mobile;
-                            }
-
-                            setDialogState(() {
-                              var link =
-                                  "${AppConfig.publicShareBaseUrl}/$sessionId";
-                              final queryParams = <String>[];
-                              if (currentAgentName != null &&
-                                  currentAgentName.isNotEmpty) {
-                                queryParams.add(
-                                    "agentName=${Uri.encodeComponent(currentAgentName)}");
-                              }
-                              if (currentAgentMobile != null &&
-                                  currentAgentMobile.isNotEmpty) {
-                                queryParams.add(
-                                    "agentMobile=${Uri.encodeComponent(currentAgentMobile)}");
-                              }
-                              if (queryParams.isNotEmpty) {
-                                link += "?${queryParams.join('&')}";
-                              }
-                              generatedLink = link;
-                              isGeneratingLink = false;
-                            });
-                          } else {
-                            setDialogState(() {
-                              error = "Failed to generate link.";
-                              isGeneratingLink = false;
-                            });
-                          }
-                        } catch (e) {
-                          setDialogState(() {
-                            error = "Failed to generate link.";
-                            isGeneratingLink = false;
-                          });
-                        }
-                      },
-                child: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text("Generate Link"),
-                ),
-              );
-              return expand ? Expanded(child: btn) : btn;
-            }
-
-            return Stack(
-              children: [
-                AlertDialog(
-                  backgroundColor: CRMColors.cardBgOf(context),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(CRMBorderRadius.m)),
-                  insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-                  title: Text("Share Matching Properties",
-                      style: CRMTypography.sectionTitle
-                          .copyWith(color: CRMColors.textOf(context))),
-                  content: SizedBox(
-                    width: CRMBreakpoints.adaptiveWidth(context, 450),
-                    height: 320,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (error != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8.0),
-                            child: Text(error!,
-                                style:
-                                    const TextStyle(color: CRMColors.danger)),
-                          ),
-                        Text(
-                          "Selected ${currentlySelected.length} properties to share:",
-                          style: CRMTypography.body
-                              .copyWith(color: CRMColors.textSecondaryOf(context)),
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: ListView.builder(
-                            itemCount: initialSelectedProps.length,
-                            itemBuilder: (context, idx) {
-                              final p = initialSelectedProps[idx];
-                              final isSelected = currentlySelected.contains(p);
-                              final bhk =
-                                  p.configurationName ?? "${p.bedrooms} BHK";
-                              final price =
-                                  '₹${BudgetFormatter.format(p.price)}';
-                              final title =
-                                  "$bhk in ${p.areaName} - $price (${p.propertyCode})";
-
-                              return CheckboxListTile(
-                                title: Text(title,
-                                    style: CRMTypography.body.copyWith(
-                                        color: CRMColors.textOf(context))),
-                                value: isSelected,
-                                activeColor: CRMColors.primaryOf(context),
-                                onChanged:
-                                    (isGeneratingLink || isSharingPdf)
-                                        ? null
-                                        : (val) {
-                                            setDialogState(() {
-                                              if (val == true) {
-                                                currentlySelected.add(p);
-                                              } else {
-                                                currentlySelected.remove(p);
-                                              }
-                                            });
-                                          },
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  actionsAlignment: isMobile ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
-                  actions: isMobile
-                      ? [
-                          SizedBox(
-                            width: double.infinity,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    buildSharePdfButton(expand: true),
-                                    const SizedBox(width: CRMSpacing.s),
-                                    buildGenerateLinkButton(expand: true),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                buildCancelButton(),
-                              ],
-                            ),
-                          ),
-                        ]
-                      : [
-                          buildCancelButton(),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              buildSharePdfButton(),
-                              const SizedBox(width: CRMSpacing.s),
-                              buildGenerateLinkButton(),
-                            ],
-                          ),
-                        ],
-                ),
-                if (isGeneratingLink || isSharingPdf)
-                  const Positioned.fill(
-                    child: Center(
-                      child: CircularProgressIndicator(),
-                    ),
-                  ),
-              ],
-            );
-          },
-        );
+    PvSharePropertiesDialog.show(
+      context,
+      properties: initialSelectedProps,
+      headlineBuilder: (prop) {
+        final label = _sharedPropertyHeadline(prop);
+        return prop.areaName.trim().isNotEmpty
+            ? '$label in ${prop.areaName.trim()}'
+            : label;
       },
     );
   }
@@ -2179,119 +1313,115 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
     }
   }
 
+  String _canonicalPortalValue(String rawPortalText) {
+    final norm = rawPortalText.trim().toLowerCase();
+    if (norm.isEmpty || norm == 'none') return 'None';
+    if (norm == 'magicbricks') return 'MagicBricks';
+    if (norm == '99acres') return '99acres';
+    if (norm == 'housing.com') return 'housing.com';
+    return 'Other';
+  }
+
   Widget _buildCardPortalBadge(PropertyModel p) {
     final rawPortalText = (p.portalStatus != null && p.portalStatus!.isNotEmpty)
         ? p.portalStatus!
         : 'None';
     final isNone = rawPortalText.toLowerCase() == 'none';
-    final displayPortalText = "Listed On: $rawPortalText";
+    final displayPortalText = 'Listed On: $rawPortalText';
+    final dark = PvTokens.isDark(context);
 
     final badgeColor = isNone
-        ? CRMColors.primaryOf(context).withOpacity(0.08)
-        : CRMColors.primaryOf(context);
-
+        ? PvTokens.softBg(context)
+        : PvTokens.emeraldPillBg(context);
+    final borderColor = isNone
+        ? PvTokens.line(context)
+        : PvTokens.emeraldPillBorder(context);
     final textColor = isNone
-        ? CRMColors.primaryOf(context)
-        : Colors.white;
+        ? PvTokens.ink2(context)
+        : PvTokens.emeraldPillText(context);
 
-    return PopupMenuButton<String>(
-      tooltip: 'Listed On Portal',
-      onSelected: (String choice) {
-        if (choice == 'Other') {
-          _showOtherPortalDialog(context, p);
-        } else {
-          _updatePortalStatus(context, p, choice);
-        }
-      },
-      itemBuilder: (BuildContext context) {
-        return <PopupMenuEntry<String>>[
-          PopupMenuItem<String>(
-            value: 'None',
-            child: Row(
-              children: [
-                Icon(Icons.block_outlined, color: CRMColors.textMutedOf(context), size: 16),
-                const SizedBox(width: 8),
-                const Text('None'),
-              ],
-            ),
-          ),
-          PopupMenuItem<String>(
-            value: 'MagicBricks',
-            child: Row(
-              children: [
-                Icon(Icons.language_rounded, color: CRMColors.primaryOf(context), size: 16),
-                const SizedBox(width: 8),
-                const Text('MagicBricks'),
-              ],
-            ),
-          ),
-          PopupMenuItem<String>(
-            value: '99acres',
-            child: Row(
-              children: [
-                Icon(Icons.language_rounded, color: CRMColors.primaryOf(context), size: 16),
-                const SizedBox(width: 8),
-                const Text('99acres'),
-              ],
-            ),
-          ),
-          PopupMenuItem<String>(
-            value: 'housing.com',
-            child: Row(
-              children: [
-                Icon(Icons.language_rounded, color: CRMColors.primaryOf(context), size: 16),
-                const SizedBox(width: 8),
-                const Text('housing.com'),
-              ],
-            ),
-          ),
-          const PopupMenuDivider(),
-          PopupMenuItem<String>(
-            value: 'Other',
-            child: Row(
-              children: [
-                Icon(Icons.edit_note_rounded, color: CRMColors.primaryOf(context), size: 16),
-                const SizedBox(width: 8),
-                const Text('Other...'),
-              ],
-            ),
-          ),
-        ];
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: badgeColor,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: CRMColors.primaryOf(context).withOpacity(0.25),
-            width: 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.1),
-              blurRadius: 3,
-              offset: const Offset(0, 1),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              displayPortalText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: textColor,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 185),
+      child: PvFilterSelect<String>(
+        value: _canonicalPortalValue(rawPortalText),
+        menuMinWidth: 180,
+        accentWhenNonNull: false,
+        alwaysNotifyOnSelect: true,
+        options: const [
+          PvSelectOption(value: 'None', label: 'None'),
+          PvSelectOption(value: 'MagicBricks', label: 'MagicBricks'),
+          PvSelectOption(value: '99acres', label: '99acres'),
+          PvSelectOption(value: 'housing.com', label: 'housing.com'),
+          PvSelectOption(value: 'Other', label: 'Other...'),
+        ],
+        onChanged: (choice) {
+          if (choice == 'Other') {
+            _showOtherPortalDialog(context, p);
+          } else {
+            _updatePortalStatus(context, p, choice);
+          }
+        },
+        triggerBuilder: (ctx, isOpen, isHovered) {
+          final bg = isHovered && !isOpen
+              ? (isNone
+                  ? (dark ? const Color(0xFF1E293B) : const Color(0xFFF3F4F6))
+                  : badgeColor)
+              : badgeColor;
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: isOpen ? AppShellTokens.emerald : borderColor,
+                width: isOpen ? 1.3 : 1,
               ),
+              boxShadow: isOpen
+                  ? [
+                      BoxShadow(
+                        color: PvTokens.greenBright.withValues(alpha: 0.18),
+                        spreadRadius: 3,
+                      ),
+                    ]
+                  : null,
             ),
-            const SizedBox(width: 4),
-            Icon(Icons.arrow_drop_down, color: textColor, size: 14),
-          ],
-        ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    displayPortalText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppShellTokens.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: textColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: isOpen ? 0.5 : 0.0,
+                  duration: const Duration(milliseconds: 140),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 15,
+                    color: isOpen
+                        ? (dark
+                            ? AppShellTokens.emeraldLightText
+                            : PvTokens.green)
+                        : textColor,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -2353,132 +1483,190 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
     );
   }
 
+  String _canonicalPropertyStatus(String raw) {
+    final norm = raw.trim().toLowerCase();
+    if (norm.contains('to be available')) return 'To Be Available';
+    if (norm.contains('rented')) return 'Rented Out';
+    if (norm.contains('sold')) return 'Sold Out';
+    return 'Available';
+  }
+
   Widget _buildCardStatusBadge(
       PropertyModel p, PropertyMetadataModel? metadata) {
     final isRent = p.listingTypeName.toLowerCase().contains('rent');
-    final statusColor = p.isStatusAvailable
-        ? CRMColors.success
-        : (p.propertyStatusName?.toLowerCase().contains('rented') == true ||
-                p.propertyStatusName?.toLowerCase().contains('sold') == true)
-            ? CRMColors.warning
-            : CRMColors.info;
+    final dark = PvTokens.isDark(context);
+    final norm = p.statusDisplayName.trim().toLowerCase();
+    final isAvail = p.isStatusAvailable || norm == 'available';
+    final isToBe = norm.contains('to be');
 
-    return PopupMenuButton<String>(
-      tooltip: 'Change Status',
-      onSelected: (String statusName) {
-        _onPropertyStatusChanged(context, p, statusName, metadata);
-      },
-      itemBuilder: (BuildContext context) {
-        return <PopupMenuEntry<String>>[
-          const PopupMenuItem<String>(
-            value: 'Available',
+    final Color bg;
+    final Color border;
+    final Color fg;
+    if (isAvail) {
+      bg = dark ? const Color(0xFF1F6E4A) : const Color(0xFF2F6B4F);
+      border = bg;
+      fg = Colors.white;
+    } else if (isToBe) {
+      bg = dark ? PvTokens.amberBgDark : const Color(0xFFFFFBEB);
+      border = dark ? PvTokens.amberBorder : const Color(0xFFFDE68A);
+      fg = dark ? const Color(0xFFFCD34D) : const Color(0xFFB45309);
+    } else {
+      bg = dark ? const Color(0xFF3D2C10) : const Color(0xFFFEF3C7);
+      border = dark ? PvTokens.amberBorder : const Color(0xFFF59E0B);
+      fg = dark ? const Color(0xFFFCD34D) : const Color(0xFF92400E);
+    }
+
+    final rawStatus = p.statusDisplayName.trim();
+    final dateMatch = RegExp(
+      r'^(To Be Available)\s*\(([^)]+)\)$',
+      caseSensitive: false,
+    ).firstMatch(rawStatus);
+    final hasTwoLines = dateMatch != null;
+    final primaryStatusLabel = dateMatch != null ? dateMatch.group(1)! : rawStatus;
+    final dateSubLabel = dateMatch?.group(2);
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: hasTwoLines ? 190 : 150),
+      child: PvFilterSelect<String>(
+        value: _canonicalPropertyStatus(p.statusDisplayName),
+        menuMinWidth: 180,
+        accentWhenNonNull: false,
+        options: [
+          const PvSelectOption(value: 'Available', label: 'Available'),
+          const PvSelectOption(
+            value: 'To Be Available',
+            label: 'To Be Available',
+          ),
+          if (isRent)
+            const PvSelectOption(value: 'Rented Out', label: 'Rented Out')
+          else
+            const PvSelectOption(value: 'Sold Out', label: 'Sold Out'),
+        ],
+        onChanged: (statusName) =>
+            _onPropertyStatusChanged(context, p, statusName, metadata),
+        triggerBuilder: (ctx, isOpen, isHovered) {
+          final effectiveBg = isAvail && isHovered && !isOpen
+              ? (dark ? const Color(0xFF18583B) : const Color(0xFF265740))
+              : bg;
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            constraints: const BoxConstraints(minHeight: 32),
+            padding: EdgeInsets.symmetric(
+              horizontal: 11,
+              vertical: hasTwoLines ? 4 : 6,
+            ),
+            decoration: BoxDecoration(
+              color: effectiveBg,
+              borderRadius: BorderRadius.circular(hasTwoLines ? 12 : 999),
+              border: Border.all(
+                color: isOpen ? AppShellTokens.emerald : border,
+                width: isOpen ? 1.3 : 1,
+              ),
+              boxShadow: isOpen
+                  ? [
+                      BoxShadow(
+                        color: PvTokens.greenBright.withValues(alpha: 0.22),
+                        spreadRadius: 3,
+                      ),
+                    ]
+                  : null,
+            ),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.check_circle_outline,
-                    color: CRMColors.success, size: 16),
-                SizedBox(width: 8),
-                Text('Available'),
+                if (hasTwoLines)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        primaryStatusLabel,
+                        style: AppShellTokens.inter(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: fg,
+                          height: 1.15,
+                        ),
+                      ),
+                      Text(
+                        dateSubLabel!,
+                        style: AppShellTokens.inter(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: fg.withValues(alpha: 0.88),
+                          height: 1.15,
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Flexible(
+                    child: Text(
+                      rawStatus,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppShellTokens.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: isOpen ? 0.5 : 0.0,
+                  duration: const Duration(milliseconds: 140),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 15,
+                    color: fg,
+                  ),
+                ),
               ],
             ),
-          ),
-          if (isRent) ...[
-            const PopupMenuItem<String>(
-              value: 'Rented Out',
-              child: Row(
-                children: [
-                  Icon(Icons.house_outlined,
-                      color: CRMColors.warning, size: 16),
-                  SizedBox(width: 8),
-                  Text('Rented Out'),
-                ],
-              ),
-            ),
-            const PopupMenuItem<String>(
-              value: 'To Be Available',
-              child: Row(
-                children: [
-                  Icon(Icons.schedule_outlined,
-                      color: CRMColors.info, size: 16),
-                  SizedBox(width: 8),
-                  Text('To Be Available'),
-                ],
-              ),
-            ),
-          ] else ...[
-            const PopupMenuItem<String>(
-              value: 'Sold Out',
-              child: Row(
-                children: [
-                  Icon(Icons.sell_outlined,
-                      color: CRMColors.danger, size: 16),
-                  SizedBox(width: 8),
-                  Text('Sold Out'),
-                ],
-              ),
-            ),
-          ],
-        ];
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: statusColor,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.3),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              p.statusDisplayName,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(width: 4),
-            const Icon(Icons.arrow_drop_down, color: Colors.white, size: 14),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
   Widget _buildStaticStatusPill(PropertyModel p) {
-    final statusColor = p.isStatusAvailable
-        ? CRMColors.success
-        : (p.propertyStatusName?.toLowerCase().contains('rented') == true ||
-                p.propertyStatusName?.toLowerCase().contains('sold') == true)
-            ? CRMColors.warning
-            : CRMColors.info;
+    final style = PvTokens.statusColors(
+      context,
+      p.statusDisplayName,
+      isAvailable: p.isStatusAvailable,
+    );
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: statusColor,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.3),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
+        color: const Color(0xD8111827),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: style.dot,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            p.statusDisplayName,
+            style: AppShellTokens.inter(
+              color: Colors.white,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
-      ),
-      child: Text(
-        p.statusDisplayName,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 11,
-          fontWeight: FontWeight.bold,
-        ),
       ),
     );
   }
@@ -2503,13 +1691,12 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
     final listingText = _activeListingTab == 'Rent' ? 'Rent' : 'Re-Sale';
 
     return Container(
-      margin: const EdgeInsets.only(bottom: CRMSpacing.m),
-      padding: const EdgeInsets.symmetric(horizontal: CRMSpacing.m, vertical: CRMSpacing.m),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: CRMColors.cardBgOf(context),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: CRMColors.borderOf(context).withOpacity(0.5)),
-        boxShadow: CRMShadows.small,
+        color: PvTokens.panelBg(context),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: PvTokens.line(context)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -2519,49 +1706,49 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
             children: [
               Text(
                 'Showing ${pageStart + (totalCount > 0 ? 1 : 0)}-$pageEnd of $totalCount properties',
-                style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context), fontSize: 12.5, fontWeight: FontWeight.w600),
+                style: AppShellTokens.inter(
+                  color: PvTokens.muted(context),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              const SizedBox(height: 3),
+              const SizedBox(height: 2),
               Text(
                 '${categoryText}Property for $listingText $locationTitle',
-                style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context), fontSize: 17, fontWeight: FontWeight.bold),
+                style: AppShellTokens.inter(
+                  color: PvTokens.ink(context),
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ],
           );
 
-          final sortWidget = Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Sort by: ', style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context), fontSize: 13, fontWeight: FontWeight.w600)),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: CRMColors.backgroundOf(context),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: CRMColors.borderOf(context).withOpacity(0.6)),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String?>(
-                    value: (_selectedPriceSortOrRange == 'l2h' || _selectedPriceSortOrRange == 'h2l') ? _selectedPriceSortOrRange : null,
-                    isDense: true,
-                    style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context), fontSize: 13),
-                    items: const [
-                      DropdownMenuItem(value: null, child: Text('Relevance / Newest')),
-                      DropdownMenuItem(value: 'l2h', child: Text('Price: Low to High')),
-                      DropdownMenuItem(value: 'h2l', child: Text('Price: High to Low')),
-                    ],
-                    onChanged: (val) {
-                      setState(() {
-                        _selectedPriceSortOrRange = val;
-                        _currentPage = 0;
-                      });
-                      _recomputeFilteredProperties();
-                    },
-                  ),
-                ),
-              ),
+          final sortValue = (_selectedPriceSortOrRange == 'l2h' ||
+                  _selectedPriceSortOrRange == 'h2l')
+              ? _selectedPriceSortOrRange
+              : null;
+
+          final sortWidget = PvFilterSelect<String?>(
+            inlineLabel: 'Sort',
+            value: sortValue,
+            width: 215,
+            height: 34,
+            compact: true,
+            accentWhenNonNull: false,
+            options: const [
+              PvSelectOption(value: null, label: 'Relevance / Newest'),
+              PvSelectOption(value: 'l2h', label: 'Price: Low to High'),
+              PvSelectOption(value: 'h2l', label: 'Price: High to Low'),
             ],
+            onChanged: (val) {
+              setState(() {
+                _selectedPriceSortOrRange = val;
+                _currentPage = 0;
+              });
+              _lastComputedPropertyFilterKey = null;
+              _recomputeFilteredProperties();
+            },
           );
 
           if (isMobile) {
@@ -2570,10 +1757,7 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
               children: [
                 titleWidget,
                 const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: sortWidget,
-                ),
+                sortWidget,
               ],
             );
           }
@@ -2583,6 +1767,7 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(child: titleWidget),
+              const SizedBox(width: 12),
               sortWidget,
             ],
           );
@@ -2626,6 +1811,9 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
     final formattedDateText = _formatPropertyDate(p.createdAt);
     final bool isHighlighted = p.id == _highlightedPropertyId;
 
+    final bool isSelected = _selectedPropertyIds.contains(p.id);
+    final bool isBookmarked = bookmarkedIds.contains(p.id);
+
     return AuditHoverDwell(
       targetType: 'PropertyCard',
       targetId: p.id,
@@ -2639,23 +1827,21 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
         'price': p.price,
       },
       child: Padding(
-        padding: const EdgeInsets.only(bottom: CRMSpacing.m),
-        child: CRMCard(
-        borderColor: isHighlighted ? CRMColors.primaryOf(context) : null,
-        backgroundColor: isHighlighted ? CRMColors.primaryOf(context).withOpacity(0.08) : null,
-        padding: const EdgeInsets.all(16),
-        child: LayoutBuilder(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: PvPropertyCardShell(
+          selected: isSelected || isHighlighted,
+          padding: const EdgeInsets.all(14),
+          child: LayoutBuilder(
           builder: (context, constraints) {
             final isNarrow = constraints.maxWidth < 700;
 
             Widget imageSection = Container(
-              width: isNarrow ? double.infinity : 280,
-              height: isNarrow ? 220 : 210,
+              width: isNarrow ? double.infinity : 288,
+              height: isNarrow ? 220 : 204,
               decoration: BoxDecoration(
-                color: CRMColors.backgroundOf(context),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                    color: CRMColors.borderOf(context).withOpacity(0.5)),
+                color: PvTokens.softBg(context),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: PvTokens.line(context)),
               ),
               clipBehavior: Clip.antiAlias,
               child: Stack(
@@ -2665,7 +1851,7 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                     _MobilePropertyImageCarousel(
                       images: p.images,
                       videos: p.videos,
-                      height: isNarrow ? 220 : 210,
+                      height: isNarrow ? 220 : 204,
                       onTap: () => _openPropertyDetails(context, p),
                     ),
                   ] else ...[
@@ -2675,25 +1861,23 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                         children: [
                           Icon(
                             Icons.image_outlined,
-                            size: 44,
-                            color: CRMColors.primaryOf(context)
-                                .withOpacity(0.4),
+                            size: 40,
+                            color: PvTokens.muted(context).withValues(alpha: 0.45),
                           ),
                           const SizedBox(height: 4),
                           Text(
                             'NO PHOTOS',
-                            style: TextStyle(
-                              color: CRMColors.primaryOf(context)
-                                  .withOpacity(0.6),
+                            style: AppShellTokens.inter(
+                              color: PvTokens.muted(context).withValues(alpha: 0.75),
                               fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1.1,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.0,
                             ),
                           ),
                           const SizedBox(height: 6),
                           TextButton.icon(
                             style: TextButton.styleFrom(
-                              foregroundColor: CRMColors.primaryOf(context),
+                              foregroundColor: PvTokens.emeraldPillText(context),
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 8, vertical: 2),
                               minimumSize: Size.zero,
@@ -2701,10 +1885,11 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                             ),
                             icon: const Icon(Icons.add_a_photo_outlined,
                                 size: 13),
-                            label: const Text('+ Add Photos',
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold)),
+                            label: Text('+ Add Photos',
+                                style: AppShellTokens.inter(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: PvTokens.emeraldPillText(context))),
                             onPressed: () {
                               if (metadata != null) {
                                 _showAddEditPropertyDialog(
@@ -2724,34 +1909,46 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                     child: _buildStaticStatusPill(p),
                   ),
 
-                  // Selection Checkbox
+                  // Crisp white selection checkbox matching .pv-hph .chk
                   Positioned(
                     top: 8,
                     left: 8,
                     child: Container(
-                      height: 28,
-                      width: 28,
+                      height: 26,
+                      width: 26,
                       decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.6),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Theme(
-                        data: ThemeData(unselectedWidgetColor: Colors.white),
-                        child: Checkbox(
-                          value: _selectedPropertyIds.contains(p.id),
-                          activeColor: CRMColors.primaryOf(context),
-                          side: const BorderSide(
-                              color: Colors.white, width: 1.5),
-                          onChanged: (bool? checked) {
-                            setState(() {
-                              if (checked == true) {
-                                _selectedPropertyIds.add(p.id);
-                              } else {
-                                _selectedPropertyIds.remove(p.id);
-                              }
-                            });
-                          },
+                        color: Colors.white.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: isSelected
+                              ? AppShellTokens.emerald
+                              : Colors.black.withValues(alpha: 0.2),
+                          width: 1.2,
                         ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.14),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: Checkbox(
+                        value: isSelected,
+                        activeColor: AppShellTokens.emerald,
+                        checkColor: Colors.white,
+                        side: BorderSide.none,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                        onChanged: (bool? checked) {
+                          setState(() {
+                            if (checked == true) {
+                              _selectedPropertyIds.add(p.id);
+                            } else {
+                              _selectedPropertyIds.remove(p.id);
+                            }
+                          });
+                        },
                       ),
                     ),
                   ),
@@ -2788,10 +1985,11 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                           children: [
                             Text(
                               propertyTitle,
-                              style: CRMTypography.sectionTitle.copyWith(
-                                color: CRMColors.textOf(context),
-                                fontSize: 17,
-                                fontWeight: FontWeight.bold,
+                              style: AppShellTokens.inter(
+                                color: PvTokens.ink(context),
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w700,
+                                height: 1.25,
                               ),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -2800,8 +1998,8 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                               const SizedBox(height: 2),
                               Text(
                                 p.title,
-                                style: TextStyle(
-                                  color: CRMColors.primaryOf(context),
+                                style: AppShellTokens.inter(
+                                  color: PvTokens.emeraldPillText(context),
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -2809,16 +2007,16 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ],
-                            const SizedBox(height: 3),
+                            const SizedBox(height: 4),
                             Row(
                               children: [
-                                Icon(Icons.location_on_outlined, size: 14, color: CRMColors.primaryOf(context)),
+                                Icon(Icons.location_on_outlined, size: 14, color: PvTokens.greenBright),
                                 const SizedBox(width: 3),
                                 Expanded(
                                   child: Text(
                                     locationFullText.isNotEmpty ? locationFullText : addressText,
-                                    style: CRMTypography.caption.copyWith(
-                                      color: CRMColors.textMutedOf(context),
+                                    style: AppShellTokens.inter(
+                                      color: PvTokens.muted(context),
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w500,
                                     ),
@@ -2855,44 +2053,33 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                               _buildCardStatusBadge(p, metadata),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 5),
+                                  horizontal: 9, vertical: 4.5),
                               decoration: BoxDecoration(
-                                color:
-                                    CRMColors.primaryOf(context).withOpacity(0.08),
+                                color: PvTokens.emeraldPillBg(context),
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(
-                                  color: CRMColors.primaryOf(context)
-                                      .withOpacity(0.25),
-                                  width: 1,
+                                  color: PvTokens.emeraldPillBorder(context),
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: CRMColors.primaryOf(context)
-                                        .withOpacity(0.04),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 1),
-                                  ),
-                                ],
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    "ID : ",
-                                    style: TextStyle(
-                                      color: CRMColors.primaryOf(context),
-                                      fontSize: 12,
+                                    'ID : ',
+                                    style: AppShellTokens.inter(
+                                      color: PvTokens.emeraldPillText(context),
+                                      fontSize: 11.5,
                                       fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.5,
+                                      letterSpacing: 0.3,
                                     ),
                                   ),
                                   Text(
                                     p.propertyCode,
-                                    style: TextStyle(
-                                      color: CRMColors.primaryOf(context),
-                                      fontSize: 12,
+                                    style: AppShellTokens.inter(
+                                      color: PvTokens.emeraldPillText(context),
+                                      fontSize: 11.5,
                                       fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.5,
+                                      letterSpacing: 0.3,
                                     ),
                                   ),
                                 ],
@@ -2951,32 +2138,46 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                     const SizedBox(height: 10),
 
                     Wrap(
-                      spacing: 12,
+                      spacing: 10,
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text(
-                          isRent ? "$priceText / month" : priceText,
-                          style: TextStyle(
-                            color: CRMColors.primaryOf(context),
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
+                        RichText(
+                          text: TextSpan(
+                            children: [
+                              TextSpan(
+                                text: priceText,
+                                style: AppShellTokens.inter(
+                                  color: PvTokens.ink(context),
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                              if (isRent)
+                                TextSpan(
+                                  text: ' / month',
+                                  style: AppShellTokens.inter(
+                                    color: PvTokens.muted(context),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
+                              horizontal: 8, vertical: 3.5),
                           decoration: BoxDecoration(
-                            color: CRMColors.sidebarBgOf(context),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                                color: CRMColors.borderOf(context)
-                                    .withOpacity(0.5)),
+                            color: PvTokens.softBg(context),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(color: PvTokens.line(context)),
                           ),
                           child: Text(
                             _getPropertyBhkOrAreaValue(p),
-                            style: TextStyle(
-                              color: CRMColors.textSecondaryOf(context),
+                            style: AppShellTokens.inter(
+                              color: PvTokens.ink2(context),
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                             ),
@@ -2985,15 +2186,18 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                         if (areaSpecsText.isNotEmpty)
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
+                                horizontal: 8, vertical: 3.5),
                             decoration: BoxDecoration(
-                              color: CRMColors.primaryOf(context).withOpacity(0.06),
-                              borderRadius: BorderRadius.circular(6),
+                              color: PvTokens.emeraldPillBg(context),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: PvTokens.emeraldPillBorder(context),
+                              ),
                             ),
                             child: Text(
                               areaSpecsText,
-                              style: TextStyle(
-                                color: CRMColors.primaryOf(context),
+                              style: AppShellTokens.inter(
+                                color: PvTokens.emeraldPillText(context),
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -3031,38 +2235,85 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-
-                Row(
-                  children: [
-                    Flexible(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        backgroundColor:
-                            CRMColors.primaryOf(context).withOpacity(0.08),
-                        foregroundColor: CRMColors.primaryOf(context),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(6)),
-                      ),
-                      onPressed: () => _openPropertyDetails(context, p),
-                      icon: const Icon(Icons.visibility_outlined, size: 15),
-                      label: const Text('View Details',
-                          style: TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.bold)),
+                Container(
+                  padding: const EdgeInsets.only(top: 10),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: PvTokens.line(context)),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: PvHeaderButton(
+                            label: 'View Details',
+                            icon: Icons.visibility_outlined,
+                            small: true,
+                            onPressed: () => _openPropertyDetails(context, p),
+                          ),
                         ),
                       ),
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _buildPropertyActionsMenu(
-                            context, p, metadata, isMine),
-                      ],
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PvCardIconAction(
+                            icon: isBookmarked
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            tooltip: isBookmarked
+                                ? 'Remove from Shortlisted'
+                                : 'Add to Shortlisted',
+                            active: isBookmarked,
+                            activeColor: PvTokens.rose,
+                            activeBg: PvTokens.isDark(context)
+                                ? PvTokens.redBgDark
+                                : const Color(0xFFFFF1F2),
+                            activeBorder: PvTokens.rose.withValues(alpha: 0.45),
+                            onTap: () {
+                              context.read<PropertiesBloc>().add(
+                                    ToggleBookmarkEvent(p.id,
+                                        activeTab: _activeTab),
+                                  );
+                              showPvToast(
+                                context,
+                                isBookmarked
+                                    ? 'Removed ${p.propertyCode} from Shortlisted'
+                                    : 'Shortlisted ${p.propertyCode}',
+                              );
+                            },
+                          ),
+                          if (isMine &&
+                              _can('page.properties.edit') &&
+                              metadata != null &&
+                              _activeTab != 'My Deleted') ...[
+                            const SizedBox(width: 6),
+                            PvCardIconAction(
+                              icon: Icons.edit_outlined,
+                              tooltip: 'Edit property',
+                              onTap: () =>
+                                  _showAddEditPropertyDialog(context, metadata, p),
+                            ),
+                          ],
+                          if (_can('page.properties.share') &&
+                              _activeTab != 'My Deleted') ...[
+                            const SizedBox(width: 6),
+                            PvCardIconAction(
+                              icon: Icons.share_outlined,
+                              tooltip: 'Share property',
+                              onTap: () =>
+                                  _showSharePropertiesDialogForSingleProperty(p),
+                            ),
+                          ],
+                          const SizedBox(width: 6),
+                          _buildPropertyActionsMenu(
+                              context, p, metadata, isMine),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             );
@@ -3475,12 +2726,21 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
       return state is Authenticated ? state.user : null;
     });
     final currentUserId = currentUser?.id;
+    if (currentUser != null) {
+      PropertySharingController.instance.ensureLoaded();
+      if (currentUser.role == 'Admin' && _sharedPropertiesPollTimer == null) {
+        _sharedPropertiesPollTimer = Timer.periodic(
+          const Duration(seconds: 30),
+          (_) => PropertySharingController.instance.load(force: true),
+        );
+      }
+    }
     final bool isUserAdminOrSuperAdmin = currentUser != null &&
         (currentUser.role?.toLowerCase() == 'admin' || currentUser.role?.toLowerCase() == 'super admin' || currentUser.role?.toLowerCase() == 'telecaller');
     final double screenWidth = MediaQuery.of(context).size.width;
 
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: PvTokens.pageBg(context),
       body: BlocConsumer<PropertiesBloc, PropertiesState>(
         buildWhen: (previous, current) =>
             current is PropertiesLoaded ||
@@ -3595,7 +2855,7 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
               _lastAutoOpenedActionKey = actionKey;
               _hasAutoOpenedAdd = true;
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                _showAddEditPropertyDialog(context, metadata!);
+                _showAddEditPropertyDialog(context, metadata!, null, widget.prefillData);
               });
             }
 
@@ -3650,502 +2910,817 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
               ? properties
               : properties.sublist(pageStart, pageEnd);
 
-          return CustomScrollView(
-            controller: _scrollController,
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.only(
-                  left: CRMSpacing.m,
-                  right: CRMSpacing.m,
-                  top: CRMSpacing.l,
-                  bottom: CRMSpacing.s,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // 1. Responsive Page Header
-                      _buildPageHeader(_cachedMetadata),
-                      const SizedBox(height: CRMSpacing.m),
-
-                      // Rent vs Re-Sale Toggle Tabs
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Container(
-                            height: 36,
-                            width: screenWidth < 600 ? 170 : 210,
-                            padding: const EdgeInsets.all(3),
-                            decoration: BoxDecoration(
-                              color: CRMColors.backgroundOf(context),
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(color: CRMColors.borderOf(context).withValues(alpha: 0.6), width: 1.0),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                    child: _buildPropertyListingTabButton('Rent')),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                    child: _buildPropertyListingTabButton('Re-Sale')),
-                              ],
-                            ),
-                          ),
-                          _buildMyAddedToggle(),
-                          if (_can('page.properties.archive')) _buildArchiveToggle(),
-                        ],
+          return AppShellTokens.applyHeaderTypography(
+            context,
+            Stack(
+              children: [
+                CustomScrollView(
+                  controller: _scrollController,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.only(
+                        left: 22,
+                        right: 22,
+                        top: 18,
+                        bottom: CRMSpacing.s,
                       ),
-                      const SizedBox(height: CRMSpacing.l),
+                      sliver: SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // 1. Page Header matching .pm-head (Image 2)
+                            PvEntranceItem(
+                              index: 0,
+                              child: _buildPageHeader(
+                                _cachedMetadata,
+                                totalCount: properties.length,
+                                filteredProperties: properties,
+                                currentUser: currentUser,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
 
-                      // 2. Statistics Row (High-Density KPIs & Category Tabs)
-                      _buildStatisticsRow(_cachedProperties.isNotEmpty ? _cachedProperties : rawLoadedList),
-                      const SizedBox(height: CRMSpacing.l),
+                            // Tabs + Category Pills + Network Share Pill matching .pv-tabsrow (Image 2)
+                            PvEntranceItem(
+                              index: 1,
+                              child: Builder(
+                                builder: (context) {
+                                  final sourceProps = _cachedProperties.isNotEmpty
+                                      ? _cachedProperties
+                                      : rawLoadedList;
+                                  final listingScoped = sourceProps
+                                      .where((p) =>
+                                          PropertyFilterEngine.matchesListingTab(
+                                            p.listingTypeName,
+                                            _activeListingTab,
+                                            metadata: metadata,
+                                          ))
+                                      .toList();
+                                  final allListingsCount = listingScoped
+                                      .where((p) =>
+                                          !_archivedPropertyIds.contains(p.id))
+                                      .length;
+                                  final archiveCount = listingScoped
+                                      .where((p) =>
+                                          _archivedPropertyIds.contains(p.id))
+                                      .length;
+                                  final shortlistedCount = listingScoped
+                                      .where(
+                                          (p) => bookmarkedIds.contains(p.id))
+                                      .length;
+                                  return _buildTabsAndCategoriesRow(
+                                    totalPortfolioCount: allListingsCount,
+                                    archiveCount: archiveCount,
+                                    bookmarkedCount: shortlistedCount,
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 12),
 
-                      // 3. Search & 4. Advanced Filters
-                      _buildSearchAndFilters(metadata, rawLoadedList, currentUserId),
-                      const SizedBox(height: CRMSpacing.l),
+                            if (!_isMapView) ...[
+                              // 2. Clean 6-Card KPI Strip matching .pv-stats (Image 2)
+                              PvEntranceItem(
+                                index: 2,
+                                child: _buildDesktopStatsRow(
+                                  _cachedProperties.isNotEmpty
+                                      ? _cachedProperties
+                                      : rawLoadedList,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
 
-                      // 5. Action Toolbar (Responsive choice chips)
-                      _buildActionToolbar(properties, pagedProperties),
-                      const SizedBox(height: CRMSpacing.m),
+                              // 3. Search & Filter Card matching .panel.pv-filters (Image 2)
+                              PvEntranceItem(
+                                index: 3,
+                                child: _buildSearchAndFilters(
+                                    metadata, rawLoadedList, currentUserId),
+                              ),
+                              const SizedBox(height: 14),
+                            ],
 
-                      // Bulk Actions Toolbar (When properties are selected)
-                      _buildBulkActionsToolbar(properties),
+                            // 4. List Toolbar: Select All + Media Chips + Cards|Table|Map + Sort
+                            _buildActionToolbar(properties, pagedProperties),
+                            const SizedBox(height: 12),
 
-                      // 6. Property Cards View / Table View & 7. Pagination
-                      if (!_isTableView) ...[
-                        if (isInitialLoad)
-                          const Center(
-                              child: Padding(
-                                  padding: EdgeInsets.all(32),
-                                  child: CircularProgressIndicator()))
-                        else ...[
-                          _buildHousingStyleResultsHeader(context, properties.length, pageStart, pageEnd),
-                          if (pagedProperties.isEmpty)
-                            SizedBox(
-                              width: double.infinity,
-                              child: CRMCard(
-                                child: Container(
+                            // Empty / Loading State (for Cards mode)
+                            if (_viewMode == _PropertiesViewMode.cards) ...[
+                              if (isInitialLoad)
+                                const Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.all(32),
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                )
+                              else if (pagedProperties.isEmpty)
+                                Container(
                                   width: double.infinity,
-                                  padding: const EdgeInsets.all(CRMSpacing.xl),
-                                  alignment: Alignment.center,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 24, vertical: 48),
+                                  decoration: BoxDecoration(
+                                    color: PvTokens.panelBg(context),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border:
+                                        Border.all(color: PvTokens.line(context)),
+                                  ),
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.center,
                                     children: [
+                                      if (_shortlistedOnly)
+                                        Icon(
+                                          Icons.favorite_border_rounded,
+                                          size: 28,
+                                          color: PvTokens.rose,
+                                        )
+                                      else
+                                        Icon(
+                                          Icons.home_work_outlined,
+                                          size: 28,
+                                          color: PvTokens.muted(context),
+                                        ),
+                                      const SizedBox(height: 8),
                                       Text(
-                                        'No Properties Found',
-                                        style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context)),
-                                        textAlign: TextAlign.center,
+                                        _shortlistedOnly
+                                            ? 'No shortlisted properties yet'
+                                            : 'No properties match',
+                                        style: AppShellTokens.inter(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: PvTokens.ink(context),
+                                        ),
                                       ),
-                                      const SizedBox(height: CRMSpacing.s),
+                                      const SizedBox(height: 4),
                                       Text(
-                                        _noImagesOnly
-                                            ? 'No properties without images found.'
-                                            : 'No records match your active search terms.',
-                                        style: CRMTypography.body.copyWith(color: CRMColors.textSecondaryOf(context)),
+                                        _shortlistedOnly
+                                            ? 'Tap the ♡ icon on any property card to add it to Shortlisted Properties.'
+                                            : (_noImagesOnly
+                                                ? 'No properties without images found.'
+                                                : 'Clear a filter or try another area.'),
+                                        style: AppShellTokens.inter(
+                                          fontSize: 12.5,
+                                          color: PvTokens.muted(context),
+                                        ),
                                         textAlign: TextAlign.center,
                                       ),
                                     ],
                                   ),
                                 ),
-                              ),
-                            ),
-                        ],
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              if (!_isTableView && !isInitialLoad && pagedProperties.isNotEmpty)
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: CRMSpacing.m),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final p = pagedProperties[index];
-                        return KeyedSubtree(
-                          key: ValueKey(p.id),
-                          child: _buildRichPropertyCard(
-                              p, currentUser, bookmarkedIds, metadata),
-                        );
-                      },
-                      childCount: pagedProperties.length,
-                    ),
-                  ),
-                ),
-              if (_isTableView)
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: CRMSpacing.m),
-                  sliver: SliverToBoxAdapter(
-                    child: CRMDataTable(
-                    isLoading: isInitialLoad,
-                    emptyTitle: 'No Properties Found',
-                    emptyDescription:
-                        'No records match your active search terms.',
-                    showCheckboxColumn: false,
-                    dataRowMinHeight: 72.0,
-                    dataRowMaxHeight: 80.0,
-                    columns: [
-                      DataColumn(
-                        label: Checkbox(
-                          value: pagedProperties.isNotEmpty &&
-                              pagedProperties.every((p) => _selectedPropertyIds.contains(p.id)),
-                          tristate: pagedProperties.any((p) => _selectedPropertyIds.contains(p.id)) &&
-                              !pagedProperties.every((p) => _selectedPropertyIds.contains(p.id)),
-                          onChanged: (bool? checked) {
-                            setState(() {
-                              if (checked == true) {
-                                for (final p in pagedProperties) {
-                                  _selectedPropertyIds.add(p.id);
-                                }
-                              } else {
-                                for (final p in pagedProperties) {
-                                  _selectedPropertyIds.remove(p.id);
-                                }
-                              }
-                            });
-                          },
+                            ],
+                          ],
                         ),
                       ),
-                      const DataColumn(label: Text('Code')),
-                      if (isUserAdminOrSuperAdmin)
-                        const DataColumn(label: Text('Added By')),
-                      const DataColumn(label: Text('Property Name')),
-                      const DataColumn(label: Text('Owner')),
-                      const DataColumn(label: Text('Area')),
-                      DataColumn(label: Text(_getBhkColumnHeader(metadata))),
-                      const DataColumn(label: Text('Price')),
-                      const DataColumn(label: Text('Date')),
-                      const DataColumn(label: Text('Status')),
-                      const DataColumn(label: Text('Photos')),
-                      const DataColumn(label: Text('Actions')),
-                    ],
-                    rows: pagedProperties.map((p) {
-                      final isMine = _hasEditAccess(p, currentUser);
-                      final isBookmarked = bookmarkedIds.contains(p.id);
-                      return DataRow(
-                        color:
-                            WidgetStateProperty.resolveWith<Color?>((states) {
-                          if (p.id == _highlightedPropertyId) {
-                            return CRMColors.primaryOf(context).withOpacity(0.08);
-                          }
-                          return null;
-                        }),
-                        onSelectChanged: (_) =>
-                            _openPropertyDetails(context, p),
-                        cells: [
-                          DataCell(
-                            Checkbox(
-                              value: _selectedPropertyIds.contains(p.id),
-                              onChanged: (bool? checked) {
-                                setState(() {
-                                  if (checked == true) {
-                                    _selectedPropertyIds.add(p.id);
-                                  } else {
-                                    _selectedPropertyIds.remove(p.id);
-                                  }
-                                });
-                              },
-                            ),
+                    ),
+                    if (_viewMode == _PropertiesViewMode.cards &&
+                        !isInitialLoad &&
+                        pagedProperties.isNotEmpty)
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 22),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) {
+                              final p = pagedProperties[index];
+                              return KeyedSubtree(
+                                key: ValueKey(p.id),
+                                child: _buildRichPropertyCard(
+                                    p, currentUser, bookmarkedIds, metadata),
+                              );
+                            },
+                            childCount: pagedProperties.length,
                           ),
-                          DataCell(Text(p.propertyCode,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold))),
-                          if (isUserAdminOrSuperAdmin)
-                            DataCell(Text(
-                              p.showsAddedBy ? p.createdByName : '-',
-                            )),
-                          DataCell(
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(p.title ?? 'No Title', maxLines: 1, overflow: TextOverflow.ellipsis),
-                                const SizedBox(height: 2),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      p.availableFromFormatted != null 
-                                          ? Icons.event_available_rounded 
-                                          : Icons.event_busy_rounded,
-                                      size: 12,
-                                      color: p.availableFromFormatted != null 
-                                          ? CRMColors.success 
-                                          : CRMColors.textSecondaryOf(context),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      p.availableFromFormatted != null 
-                                          ? 'Available: ${p.availableFromFormatted}' 
-                                          : 'Not Available',
-                                      style: TextStyle(
-                                        color: p.availableFromFormatted != null 
-                                            ? CRMColors.success 
-                                            : CRMColors.textSecondaryOf(context),
-                                        fontSize: 10.5,
-                                        fontWeight: p.availableFromFormatted != null 
-                                            ? FontWeight.bold 
-                                            : FontWeight.normal,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          DataCell(
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 4.0),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(p.ownerName,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w600)),
-                                  Text(p.ownerMobile,
-                                      style: TextStyle(
-                                          color: CRMColors.textMutedOf(context),
-                                          fontSize: 11)),
-                                ],
-                              ),
-                            ),
-                          ),
-                          DataCell(Text(p.areaName)),
-                          DataCell(Text(_getPropertyBhkOrAreaValue(p))),
-                          DataCell(Text(CRMCurrencyFormatter.formatShort(p.price),
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w600))),
-                          DataCell(Text(
-                              DateFormat('dd-MM-yyyy').format(p.createdAt))),
-                          DataCell(
-                            PopupMenuButton<String>(
-                              tooltip: 'Change Status',
-                              onSelected: (String statusName) {
-                                _onPropertyStatusChanged(
-                                    context, p, statusName, metadata);
-                              },
-                              itemBuilder: (BuildContext context) {
-                                final isRent = p.listingTypeName
-                                    .toLowerCase()
-                                    .contains('rent');
-                                return <PopupMenuEntry<String>>[
-                                  const PopupMenuItem<String>(
-                                    value: 'Available',
-                                    child: Text('Available'),
+                        ),
+                      ),
+                    if (_isTableView)
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 22),
+                        sliver: SliverToBoxAdapter(
+                          child: isInitialLoad
+                              ? const Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.all(32),
+                                    child: CircularProgressIndicator(),
                                   ),
-                                  if (isRent) ...[
-                                    const PopupMenuItem<String>(
-                                      value: 'Rented Out',
-                                      child: Text('Rented Out'),
-                                    ),
-                                    const PopupMenuItem<String>(
-                                      value: 'To Be Available',
-                                      child: Text('To Be Available'),
-                                    ),
-                                  ] else ...[
-                                    const PopupMenuItem<String>(
-                                      value: 'Sold Out',
-                                      child: Text('Sold Out'),
-                                    ),
-                                  ],
-                                ];
-                              },
-                              child: MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: p.isStatusAvailable
-                                        ? CRMColors.success
-                                            .withValues(alpha: 0.12)
-                                        : CRMColors.warning
-                                            .withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(
-                                        CRMBorderRadius.xs),
-                                    border: Border.all(
-                                      color: (p.isStatusAvailable
-                                              ? CRMColors.success
-                                              : CRMColors.warning)
-                                          .withValues(alpha: 0.3),
-                                    ),
-                                  ),
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          p.statusDisplayName,
-                                          style: TextStyle(
-                                            color: p.isStatusAvailable
-                                                ? CRMColors.success
-                                                : CRMColors.warning,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 2),
-                                        Icon(
-                                          Icons.arrow_drop_down_rounded,
-                                          size: 16,
-                                          color: p.isStatusAvailable
-                                              ? CRMColors.success
-                                              : CRMColors.warning,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          DataCell(
-                            Builder(
-                              builder: (context) {
-                                final hasImages = p.images.isNotEmpty;
-                                return InkWell(
-                                  onTap: hasImages
-                                      ? () {
-                                          showDialog(
-                                            context: context,
-                                            builder: (_) => CRMImageZoomViewer(
-                                              images: p.images,
-                                              initialIndex: 0,
-                                            ),
-                                          );
+                                )
+                              : PvPropertiesTableView(
+                                  properties: pagedProperties,
+                                  selectedIds: _selectedPropertyIds,
+                                  bookmarkedIds: bookmarkedIds,
+                                  highlightedPropertyId: _highlightedPropertyId,
+                                  isRent: _activeListingTab == 'Rent',
+                                  canEdit: _can('page.properties.edit'),
+                                  canShare: _can('page.properties.share'),
+                                  hasEditAccess: (p) =>
+                                      _hasEditAccess(p, currentUser),
+                                  onToggleSelectAll: () {
+                                    setState(() {
+                                      final allSel = pagedProperties.isNotEmpty &&
+                                          pagedProperties.every((p) =>
+                                              _selectedPropertyIds
+                                                  .contains(p.id));
+                                      if (!allSel) {
+                                        for (final p in pagedProperties) {
+                                          _selectedPropertyIds.add(p.id);
                                         }
-                                      : null,
-                                  borderRadius:
-                                      BorderRadius.circular(CRMBorderRadius.xs),
-                                  child: Container(
-                                    width: 36,
-                                    height: 36,
-                                    decoration: BoxDecoration(
-                                      color: CRMColors.backgroundOf(context),
-                                      borderRadius: BorderRadius.circular(
-                                          CRMBorderRadius.xs),
-                                      border: Border.all(
-                                        color: hasImages
-                                            ? CRMColors.primaryOf(context).withOpacity(0.3)
-                                            : CRMColors.borderOf(context).withOpacity(0.6),
-                                        width: 0.5,
+                                      } else {
+                                        for (final p in pagedProperties) {
+                                          _selectedPropertyIds.remove(p.id);
+                                        }
+                                      }
+                                    });
+                                  },
+                                  onToggleSelect: (p) {
+                                    setState(() {
+                                      if (_selectedPropertyIds.contains(p.id)) {
+                                        _selectedPropertyIds.remove(p.id);
+                                      } else {
+                                        _selectedPropertyIds.add(p.id);
+                                      }
+                                    });
+                                  },
+                                  onOpenDetails: (p) =>
+                                      _openPropertyDetails(context, p),
+                                  onOpenPortals: (p) {
+                                    _showOtherPortalDialog(context, p);
+                                  },
+                                  onStatusChanged: (p, statusName) =>
+                                      _onPropertyStatusChanged(
+                                          context, p, statusName, metadata),
+                                  onToggleBookmark: (p) {
+                                    final wasSaved =
+                                        bookmarkedIds.contains(p.id);
+                                    context.read<PropertiesBloc>().add(
+                                          ToggleBookmarkEvent(p.id,
+                                              activeTab: _activeTab),
+                                        );
+                                    showPvToast(
+                                      context,
+                                      wasSaved
+                                          ? 'Removed ${p.propertyCode} from Shortlisted'
+                                          : 'Shortlisted ${p.propertyCode}',
+                                    );
+                                  },
+                                  onEdit: (p) {
+                                    if (metadata != null) {
+                                      _showAddEditPropertyDialog(
+                                          context, metadata, p);
+                                    }
+                                  },
+                                  onShare: (p) =>
+                                      _showSharePropertiesDialogForSingleProperty(
+                                          p),
+                                  onZoomImages: (p) {
+                                    showDialog(
+                                      context: context,
+                                      builder: (_) => CRMImageZoomViewer(
+                                        images: p.images,
+                                        initialIndex: 0,
                                       ),
-                                    ),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: hasImages
-                                        ? Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              _buildPropertyThumbnail(
-                                                  p.images.first),
-                                              if (p.images.length > 1)
-                                                Positioned(
-                                                  right: 0,
-                                                  bottom: 0,
-                                                  child: Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                        horizontal: 3,
-                                                        vertical: 1),
-                                                    decoration:
-                                                        const BoxDecoration(
-                                                      color: Color(0xB3000000),
-                                                      borderRadius:
-                                                          BorderRadius.only(
-                                                              topLeft: Radius
-                                                                  .circular(4)),
-                                                    ),
-                                                    child: Text(
-                                                      '+${p.images.length - 1}',
-                                                      style: const TextStyle(
-                                                        color: Colors.white,
-                                                        fontSize: 9,
-                                                        fontWeight:
-                                                            FontWeight.bold,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          )
-                                        : Icon(
-                                            p.videos.isNotEmpty
-                                                ? Icons.play_circle_outline_rounded
-                                                : Icons.image_not_supported_outlined,
-                                            size: 18,
-                                            color: p.videos.isNotEmpty
-                                                ? CRMColors.primaryOf(context)
-                                                : CRMColors.textMutedOf(context),
-                                          ),
-                                  ),
-                                );
-                              },
-                            ),
+                                    );
+                                  },
+                                  moreMenuBuilder: (p) =>
+                                      _buildPropertyActionsMenu(
+                                          context,
+                                          p,
+                                          metadata,
+                                          _hasEditAccess(p, currentUser)),
+                                ),
+                        ),
+                      ),
+                    if (_isMapView)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          22,
+                          0,
+                          22,
+                          _selectedPropertyIds.isNotEmpty ? 84 : 24,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: PvPropertiesMapView(
+                            properties: properties,
+                            onOpenDetails: (p) =>
+                                _openPropertyDetails(context, p),
+                            onShare: _can('page.properties.share')
+                                ? (p) =>
+                                    _showSharePropertiesDialogForSingleProperty(
+                                        p)
+                                : null,
+                            onCallOwner: (p) => _launchWhatsApp(p),
                           ),
-                          DataCell(
-                            _buildPropertyActionsMenu(context, p, metadata, isMine),
-                          ),
-                        ],
-                      );
-                    }).toList(),
+                        ),
+                      ),
+                    if (!_isMapView && properties.isNotEmpty)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          22,
+                          4,
+                          22,
+                          _selectedPropertyIds.isNotEmpty ? 84 : 24,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: _buildPagination(
+                              properties.length, totalPages, safePage),
+                        ),
+                      ),
+                  ],
+                ),
+                if (_selectedPropertyIds.isNotEmpty)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 18,
+                    child: Center(
+                      child: _buildFloatingBulkSelectionBar(properties),
+                    ),
                   ),
-                ),
-              ),
-            if (properties.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CRMSpacing.m,
-                  vertical: CRMSpacing.m,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: _buildPagination(properties.length, totalPages, safePage),
-                ),
-              ),
-          ],
-        );
+              ],
+            ),
+          );
         },
       ),
     );
   }
 
-  Widget _buildPageHeader(PropertyMetadataModel? metadata) {
-    return CRMPageHeader(
-      title: 'Properties',
-      trailing: Row(
+  Widget _buildPageHeader(
+    PropertyMetadataModel? metadata, {
+    int totalCount = 0,
+    List<PropertyModel> filteredProperties = const [],
+    UserModel? currentUser,
+  }) {
+    final controls = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        PvSegmentedToggle<_PropertiesViewMode>(
+          value: _viewMode,
+          options: const [
+            PvSegmentOption(
+              value: _PropertiesViewMode.cards,
+              label: 'Cards',
+              icon: Icons.view_agenda_outlined,
+            ),
+            PvSegmentOption(
+              value: _PropertiesViewMode.table,
+              label: 'Table',
+              icon: Icons.table_chart_outlined,
+            ),
+            PvSegmentOption(
+              value: _PropertiesViewMode.map,
+              label: 'Map',
+              icon: Icons.map_outlined,
+            ),
+          ],
+          onChanged: (mode) {
+            if (_viewMode != mode) {
+              setState(() {
+                _viewMode = mode;
+                if (mode == _PropertiesViewMode.map) {
+                  _selectedPropertyIds.clear();
+                }
+              });
+            }
+          },
+        ),
+        Builder(
+          builder: (context) {
+            final listingOptions = _listingToggleOptions(metadata);
+            final currentTab = listingOptions.any((o) => o.value == _activeListingTab)
+                ? _activeListingTab
+                : 'Rent';
+            return PvSegmentedToggle<String>(
+              value: currentTab,
+              options: listingOptions,
+              onChanged: (val) {
+                if (_activeListingTab == val) return;
+                setState(() {
+                  _activeListingTab = val;
+                  _currentPage = 0;
+                  _selectedStatusFilter = null;
+                });
+                _lastComputedPropertyFilterKey = null;
+                _recomputeFilteredProperties();
+              },
+            );
+          },
+        ),
+        PvExportMenuButton(
+          rowCount: filteredProperties.length,
+          enabled: filteredProperties.isNotEmpty,
+          onExportPdf: () => _exportPropertiesToPdf(filteredProperties),
+          onExportExcel: () => _exportPropertiesToXlsx(filteredProperties),
+          onExportCsv: () =>
+              _exportPropertiesToCsv(filteredProperties, currentUser),
+        ),
+        if (_can('page.properties.add')) _buildAddPropertyHeaderButton(metadata),
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 760;
+        final heading = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Properties',
+              style: AppShellTokens.inter(
+                fontSize: 23,
+                fontWeight: FontWeight.w700,
+                color: PvTokens.ink(context),
+                letterSpacing: -0.4,
+                height: 1.15,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              '$totalCount listings in $_activeListingTab${_activeCategoryTab == 'All' ? '' : ' · $_activeCategoryTab'}',
+              style: AppShellTokens.inter(
+                fontSize: 13,
+                color: PvTokens.muted(context),
+              ),
+            ),
+          ],
+        );
+
+        if (compact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              heading,
+              const SizedBox(height: 10),
+              controls,
+            ],
+          );
+        }
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: heading),
+            const SizedBox(width: 16),
+            controls,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildTabsAndCategoriesRow({
+    required int totalPortfolioCount,
+    required int archiveCount,
+    required int bookmarkedCount,
+  }) {
+    final categories = [
+      'All',
+      'Residential',
+      'Commercial',
+      'Industrial',
+      'Land & Plot',
+    ];
+
+    final tabsWidget = Wrap(
+      spacing: 18,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        PvTabButton(
+          label: 'All Listings',
+          count: totalPortfolioCount,
+          selected: !_myAddedOnly && !_archiveTabOnly && !_shortlistedOnly,
+          onTap: () {
+            setState(() {
+              _myAddedOnly = false;
+              _archiveTabOnly = false;
+              _shortlistedOnly = false;
+              _currentPage = 0;
+            });
+            _lastComputedPropertyFilterKey = null;
+            _recomputeFilteredProperties();
+          },
+        ),
+        PvTabButton(
+          label: 'My Added',
+          selected: _myAddedOnly,
+          onTap: () {
+            setState(() {
+              _myAddedOnly = true;
+              _archiveTabOnly = false;
+              _shortlistedOnly = false;
+              _currentPage = 0;
+            });
+            _lastComputedPropertyFilterKey = null;
+            _recomputeFilteredProperties();
+          },
+        ),
+        if (_can('page.properties.archive'))
+          PvTabButton(
+            label: 'Archive',
+            count: archiveCount,
+            badgeTone: PvBadgeTone.gray,
+            selected: _archiveTabOnly,
+            onTap: () {
+              setState(() {
+                _archiveTabOnly = true;
+                _myAddedOnly = false;
+                _shortlistedOnly = false;
+                _currentPage = 0;
+              });
+              _lastComputedPropertyFilterKey = null;
+              _recomputeFilteredProperties();
+            },
+          ),
+        PvTabButton(
+          label: 'Shortlisted Properties',
+          leadingIcon: Icons.favorite_rounded,
+          leadingColor: PvTokens.rose,
+          count: bookmarkedCount,
+          badgeTone: PvBadgeTone.rose,
+          selected: _shortlistedOnly,
+          onTap: () {
+            setState(() {
+              _shortlistedOnly = !_shortlistedOnly;
+              if (_shortlistedOnly) {
+                _myAddedOnly = false;
+                _archiveTabOnly = false;
+              }
+              _currentPage = 0;
+            });
+            _lastComputedPropertyFilterKey = null;
+            _recomputeFilteredProperties();
+          },
+        ),
+      ],
+    );
+
+    final rightStrip = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ShareMyPropertiesToggle(isRent: _activeListingTab == 'Rent'),
-          if (_can('page.properties.add')) ...[
-            const SizedBox(width: 12),
-            _buildAddPropertyHeaderButton(metadata),
+          for (int i = 0; i < categories.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            PvCategoryPill(
+              label: categories[i],
+              selected: _activeCategoryTab == categories[i],
+              onTap: () {
+                setState(() {
+                  _activeCategoryTab = categories[i];
+                  _currentPage = 0;
+                });
+                _lastComputedPropertyFilterKey = null;
+                _recomputeFilteredProperties();
+              },
+            ),
           ],
+          const SizedBox(width: 8),
+          ShareMyPropertiesToggle(isRent: _activeListingTab == 'Rent'),
         ],
       ),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: PvTokens.line(context))),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 1080) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                tabsWidget,
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: rightStrip,
+                ),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              tabsWidget,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: rightStrip,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildDesktopStatsRow(List<PropertyModel> allProperties) {
+    final isRent = _activeListingTab == 'Rent';
+    final now = DateTime.now();
+    final sevenDaysAgo = now.subtract(const Duration(days: 7));
+    final authState = context.read<AuthBloc>().state;
+    final currentUser = authState is Authenticated ? authState.user : null;
+
+    // Count over active listing type, archive/myAdded/shortlist tab & category
+    final scoped = allProperties.where((p) {
+      final isArchived = _archivedPropertyIds.contains(p.id);
+      if (_archiveTabOnly && !isArchived) return false;
+      if (!_archiveTabOnly && !_shortlistedOnly && isArchived) return false;
+
+      if (!PropertyFilterEngine.matchesListingTab(
+        p.listingTypeName,
+        _activeListingTab,
+        metadata: _cachedMetadata,
+      )) {
+        return false;
+      }
+
+      if (_myAddedOnly && currentUser != null) {
+        final uid = currentUser.id.trim().toLowerCase();
+        if (p.createdBy.trim().toLowerCase() != uid) return false;
+      }
+      if (_shortlistedOnly && !_cachedBookmarkedIds.contains(p.id)) {
+        return false;
+      }
+      if (!_matchesActiveCategory(p)) return false;
+      return true;
+    }).toList();
+
+    int availableCount = 0;
+    int toBeAvailCount = 0;
+    int rentedOrSoldCount = 0;
+    int weekCount = 0;
+    int withoutPhotosCount = 0;
+
+    for (final p in scoped) {
+      final st = p.propertyStatusName.trim().toLowerCase();
+      if (st == 'available' || st.isEmpty) {
+        availableCount++;
+      } else if (st.contains('to be') || st.contains('upcoming')) {
+        toBeAvailCount++;
+      } else if (st.contains('rented') || st.contains('sold')) {
+        rentedOrSoldCount++;
+      }
+      if (p.createdAt.isAfter(sevenDaysAgo)) weekCount++;
+      if (p.images.isEmpty) withoutPhotosCount++;
+    }
+
+    final tiles = <Widget>[
+      PvStatTile(
+        label: 'Total listings',
+        count: scoped.length,
+        tone: PvStatTone.neutral,
+        active: _selectedStatusFilter == null &&
+            _imageFilter == null &&
+            !_noImagesOnly &&
+            _selectedPropertyDateFilter == PropertyDateFilterPreset.allTime,
+        onTap: () {
+          setState(() {
+            _selectedStatusFilter = null;
+            _imageFilter = null;
+            _noImagesOnly = false;
+            _selectedPropertyDateFilter = PropertyDateFilterPreset.allTime;
+            _currentPage = 0;
+          });
+          _lastComputedPropertyFilterKey = null;
+          _recomputeFilteredProperties();
+        },
+      ),
+      PvStatTile(
+        label: 'Available',
+        count: availableCount,
+        tone: PvStatTone.green,
+        active: _selectedStatusFilter == 'Available',
+        onTap: () {
+          setState(() {
+            _selectedStatusFilter =
+                _selectedStatusFilter == 'Available' ? null : 'Available';
+            _currentPage = 0;
+          });
+          _lastComputedPropertyFilterKey = null;
+          _recomputeFilteredProperties();
+        },
+      ),
+      PvStatTile(
+        label: isRent ? 'To be available' : 'With photos',
+        count: isRent ? toBeAvailCount : (scoped.length - withoutPhotosCount),
+        tone: PvStatTone.blue,
+        active: isRent
+            ? _selectedStatusFilter == 'To Be Available'
+            : _imageFilter == 'with_images',
+        onTap: () {
+          setState(() {
+            if (isRent) {
+              _selectedStatusFilter =
+                  _selectedStatusFilter == 'To Be Available'
+                      ? null
+                      : 'To Be Available';
+            } else {
+              _imageFilter =
+                  _imageFilter == 'with_images' ? null : 'with_images';
+              _noImagesOnly = false;
+            }
+            _currentPage = 0;
+          });
+          _lastComputedPropertyFilterKey = null;
+          _recomputeFilteredProperties();
+        },
+      ),
+      PvStatTile(
+        label: isRent ? 'Rented out' : 'Sold out',
+        count: rentedOrSoldCount,
+        tone: PvStatTone.neutral,
+        active: _selectedStatusFilter == (isRent ? 'Rented Out' : 'Sold Out'),
+        onTap: () {
+          final target = isRent ? 'Rented Out' : 'Sold Out';
+          setState(() {
+            _selectedStatusFilter =
+                _selectedStatusFilter == target ? null : target;
+            _currentPage = 0;
+          });
+          _lastComputedPropertyFilterKey = null;
+          _recomputeFilteredProperties();
+        },
+      ),
+      PvStatTile(
+        label: 'Added this week',
+        count: weekCount,
+        tone: PvStatTone.green,
+        active:
+            _selectedPropertyDateFilter == PropertyDateFilterPreset.last7Days,
+        onTap: () {
+          setState(() {
+            _selectedPropertyDateFilter =
+                _selectedPropertyDateFilter == PropertyDateFilterPreset.last7Days
+                    ? PropertyDateFilterPreset.allTime
+                    : PropertyDateFilterPreset.last7Days;
+            _currentPage = 0;
+          });
+          _lastComputedPropertyFilterKey = null;
+          _recomputeFilteredProperties();
+        },
+      ),
+      PvStatTile(
+        label: 'Without photos',
+        count: withoutPhotosCount,
+        tone: PvStatTone.amber,
+        active: _imageFilter == 'no_images' || _noImagesOnly,
+        onTap: () {
+          final already = _imageFilter == 'no_images' || _noImagesOnly;
+          setState(() {
+            _imageFilter = already ? null : 'no_images';
+            _noImagesOnly = !already;
+            _currentPage = 0;
+          });
+          _lastComputedPropertyFilterKey = null;
+          _recomputeFilteredProperties();
+        },
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 960) {
+          final w = (constraints.maxWidth - 20) / 3;
+          return Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final t in tiles) SizedBox(width: w, child: t),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            for (int i = 0; i < tiles.length; i++)
+              Expanded(
+                child: Padding(
+                  padding:
+                      EdgeInsets.only(right: i == tiles.length - 1 ? 0 : 10),
+                  child: tiles[i],
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
   Widget _buildAddPropertyHeaderButton(PropertyMetadataModel? metadata) {
     return CrmControlGuard(
-        controlKey: 'action.properties.create',
-        child: CRMButton(
+      controlKey: 'action.properties.create',
+      child: PvHeaderButton(
         label: 'Add Property',
-        prefixIcon: Icons.add_rounded,
-        height: 40,
+        icon: Icons.add_rounded,
+        primary: true,
         onPressed: () {
           if (metadata == null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                  content:
-                      Text('Loading details, please wait...')),
-            );
+            showPvToast(context, 'Loading details, please wait...');
             return;
           }
           _showAddEditPropertyDialog(context, metadata);
@@ -4160,80 +3735,32 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
     final role = currentUser?.role?.toLowerCase() ?? '';
     final isSalesOrTelecaller = role == 'sales' || role == 'telecaller';
 
-    final categories = ['Residential', 'Commercial', 'Industrial', 'Land & Plot'];
-    final categorySelector = Container(
-      margin: const EdgeInsets.only(top: CRMSpacing.m),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        child: Row(
-          children: categories.map((cat) {
-            final isSelected = _activeCategoryTab == cat;
-            final isDark = Theme.of(context).brightness == Brightness.dark || ThemeManager().isDarkMode;
-            return Padding(
-              padding: const EdgeInsets.only(right: CRMSpacing.s),
-              child: ChoiceChip(
-                showCheckmark: false,
-                label: Text(
-                  cat,
-                  style: TextStyle(
-                    color: isSelected
-                        ? Colors.white
-                        : (isDark ? const Color(0xFFE2E8F0) : CRMColors.textSecondaryOf(context)),
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                    fontSize: 13,
-                  ),
-                ),
-                selected: isSelected,
-                selectedColor: CRMColors.primary,
-                backgroundColor: isDark
-                    ? const Color(0xFF1E293B)
-                    : CRMColors.backgroundOf(context).withOpacity(0.5),
-                onSelected: (selected) {
-                  if (selected) {
-                    setState(() {
-                      _activeCategoryTab = cat;
-                      _currentPage = 0;
-                    });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                  }
-                },
-              ),
-            );
-          }).toList(),
-        ),
-      ),
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        PropertyKpiSummaryBar(
-          properties: properties,
-          activeListingTab: _activeListingTab,
-          onListingTabChanged: (tab) {
-            setState(() {
-              _activeListingTab = tab;
-              _currentPage = 0;
-            });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-          },
-          myAddedOnly: _myAddedOnly,
-          onToggleMyAdded: () {
-            setState(() {
-              _myAddedOnly = !_myAddedOnly;
-              _currentPage = 0;
-            });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-          },
-          currentUserId: currentUser?.id,
-          isSalesOrTelecaller: isSalesOrTelecaller,
-        ),
-        categorySelector,
-      ],
+    return PropertyKpiSummaryBar(
+      properties: properties,
+      activeListingTab: _activeListingTab,
+      onListingTabChanged: (tab) {
+        setState(() {
+          _activeListingTab = tab;
+          _currentPage = 0;
+        });
+        _lastComputedPropertyFilterKey = null;
+        _recomputeFilteredProperties();
+      },
+      myAddedOnly: _myAddedOnly,
+      onToggleMyAdded: () {
+        setState(() {
+          _myAddedOnly = !_myAddedOnly;
+          if (_myAddedOnly) {
+            _archiveTabOnly = false;
+            _shortlistedOnly = false;
+          }
+          _currentPage = 0;
+        });
+        _lastComputedPropertyFilterKey = null;
+        _recomputeFilteredProperties();
+      },
+      currentUserId: currentUser?.id,
+      isSalesOrTelecaller: isSalesOrTelecaller,
     );
   }
 
@@ -4250,105 +3777,116 @@ _recomputeFilteredProperties();
     final double screenWidth = MediaQuery.of(context).size.width;
     final bool isMobile = screenWidth < 600 || MobileLayout.isMobileShell(screenWidth);
 
-    return CRMCard(
-      title: 'Search Filter',
-      headerAction: isMobile
-          ? InkWell(
-              onTap: () {
-                setState(() {
-                  _isMobileFiltersExpanded = false;
-                });
-              },
-              borderRadius: BorderRadius.circular(6),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.filter_list_rounded,
-                      size: 16,
-                      color: CRMColors.primaryOf(context),
+    final dark = PvTokens.isDark(context);
+    final activeFiltersCount = _countActivePropertyFilters();
+    final hasAnySearchOrDate = activeFiltersCount > 0 ||
+        _searchController.text.trim().isNotEmpty ||
+        _selectedPropertyDateFilter != PropertyDateFilterPreset.allTime;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: PvTokens.panelBg(context),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: PvTokens.line(context)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.16 : 0.025),
+            blurRadius: 8,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (isMobile) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                InkWell(
+                  onTap: () {
+                    setState(() {
+                      _isMobileFiltersExpanded = false;
+                    });
+                  },
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.filter_list_rounded,
+                          size: 15,
+                          color: PvTokens.emeraldPillText(context),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Hide',
+                          style: AppShellTokens.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: PvTokens.emeraldPillText(context),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Hide',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: CRMColors.primaryOf(context),
-                      ),
-                    ),
-                  ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+          ],
+          // Search Input Row matching Image 2 (clean full-width box, live filter + Enter)
+          SizedBox(
+            height: 40,
+            child: TextField(
+              controller: _searchController,
+              style: AppShellTokens.inter(
+                fontSize: 13.5,
+                color: PvTokens.ink(context),
+              ),
+              decoration: InputDecoration(
+                hintText: 'ID, society, area, owner or mobile',
+                hintStyle: AppShellTokens.inter(
+                  fontSize: 13,
+                  color: PvTokens.muted(context),
+                ),
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  size: 18,
+                  color: PvTokens.muted(context),
+                ),
+                filled: true,
+                fillColor: PvTokens.panelBg(context),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide(color: PvTokens.line(context)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide(color: PvTokens.line(context)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide:
+                      BorderSide(color: AppShellTokens.emerald, width: 1.4),
                 ),
               ),
-            )
-          : null,
-      child: Padding(
-        padding: const EdgeInsets.only(top: CRMSpacing.s),
-        child: Column(
-          children: [
-            // Search Input Row
-            LayoutBuilder(
-              builder: (context, searchConstraints) {
-                final isCompactSearch = searchConstraints.maxWidth < 500;
-
-                final searchField = TextField(
-                  controller: _searchController,
-                  style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-                  decoration: InputDecoration(
-                    hintText: 'Search property code, title, owner mobile...',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    filled: true,
-                    fillColor: CRMColors.backgroundOf(context),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-                        borderSide: BorderSide.none),
-                  ),
-                  onChanged: (val) {
-                    AuditTelemetryService.instance.trackSearch(
-                      query: val,
-                      module: 'Properties',
-                    );
-                  },
-                  onSubmitted: (_) {
-                    _recomputeFilteredProperties();
-                  },
-                );
-
-                final searchButton = CRMButton(
-                  label: 'Search',
-                  onPressed: () {
-                    AuditTelemetryService.instance.trackButtonClick(
-                      buttonId: 'btn_search_properties',
-                      buttonLabel: 'Search Properties',
-                      page: '/properties',
-                      extra: {'query': _searchController.text.trim()},
-                    );
-                    _recomputeFilteredProperties();
-                  },
-                );
-
-                if (isCompactSearch) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      searchField,
-                      const SizedBox(height: CRMSpacing.s),
-                      searchButton,
-                    ],
-                  );
-                }
-
-                return Row(
-                  children: [
-                    Expanded(child: searchField),
-                    const SizedBox(width: CRMSpacing.s),
-                    searchButton,
-                  ],
+              onChanged: (val) {
+                AuditTelemetryService.instance.trackSearch(
+                  query: val,
+                  module: 'Properties',
                 );
               },
+              onSubmitted: (_) {
+                _recomputeFilteredProperties();
+              },
             ),
+          ),
             if (_propertySearchStale)
               Padding(
                 padding: const EdgeInsets.only(top: CRMSpacing.s),
@@ -4456,291 +3994,369 @@ _recomputeFilteredProperties();
                   }
                 }
 
-                final bool isWide = width >= 1100;
                 final isRent = _activeListingTab == 'Rent';
                 final statusItems = isRent
                     ? ['Available', 'Rented Out', 'To Be Available']
-                    : ['Available', 'Sold Out'];
-                const furnishedItems = ['Unfurnished', 'Semi Furnished', 'Fully Furnished'];
+                    : ['Available', 'Sold Out', 'To Be Available'];
+                const furnishedItems = [
+                  'Unfurnished',
+                  'Semi Furnished',
+                  'Fully Furnished',
+                ];
+                final typeNames = <String>{
+                  if (metadata != null)
+                    ...metadata.types
+                        .map((t) => t.name.trim())
+                        .where((n) => n.isNotEmpty),
+                }.toList()
+                  ..sort();
+                final creatorNames = <String>{
+                  for (final item in rawLoadedList)
+                    if (item.createdByName.trim().isNotEmpty)
+                      item.createdByName.trim(),
+                }.toList()
+                  ..sort();
 
-                if (isWide) {
+                final configOptions = configurations
+                    .map((c) => PvMultiOption(id: c.id, label: c.name))
+                    .toList();
+                final areaOptions = areas
+                    .map((a) => PvMultiOption(id: a.id, label: a.name))
+                    .toList();
+                final bhkLabel = (activeCategoryName.contains('commercial') ||
+                        activeCategoryName.contains('industrial') ||
+                        activeCategoryName.contains('land') ||
+                        activeCategoryName.contains('plot'))
+                    ? 'Property Type'
+                    : 'BHK';
+
+                final categoryField = PvFilterSelect<String>(
+                  label: 'Category',
+                  value: _activeCategoryTab,
+                  height: 40,
+                  accentWhenNonNull: true,
+                  neutralValue: 'All',
+                  options: const [
+                    PvSelectOption(value: 'All', label: 'All'),
+                    PvSelectOption(value: 'Residential', label: 'Residential'),
+                    PvSelectOption(value: 'Commercial', label: 'Commercial'),
+                    PvSelectOption(value: 'Industrial', label: 'Industrial'),
+                    PvSelectOption(value: 'Land & Plot', label: 'Land & Plot'),
+                  ],
+                  onChanged: (val) {
+                    setState(() {
+                      _activeCategoryTab = val;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
+                );
+
+                final propTypeField = PvFilterSelect<String?>(
+                  label: 'Property type',
+                  value: (_selectedPropertyTypeFilter != null &&
+                          typeNames.contains(_selectedPropertyTypeFilter))
+                      ? _selectedPropertyTypeFilter
+                      : null,
+                  height: 40,
+                  options: [
+                    const PvSelectOption<String?>(value: null, label: 'All types'),
+                    for (final t in typeNames)
+                      PvSelectOption<String?>(value: t, label: t),
+                  ],
+                  onChanged: (val) {
+                    setState(() {
+                      _selectedPropertyTypeFilter = val;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
+                );
+
+                final bhkField = PvMultiFilterSelect(
+                  label: bhkLabel,
+                  emptyLabel: 'All $bhkLabel',
+                  selectedIds: _selectedConfigurations,
+                  options: configOptions,
+                  height: 40,
+                  onChanged: (vals) {
+                    setState(() {
+                      _selectedConfigurations.clear();
+                      _selectedConfigurations.addAll(vals);
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
+                );
+
+                final statusField = _buildDropdown(
+                  label: 'Status',
+                  value: _selectedStatusFilter,
+                  items: statusItems
+                      .map((val) =>
+                          DropdownMenuItem<String>(value: val, child: Text(val)))
+                      .toList(),
+                  onChanged: (val) {
+                    setState(() {
+                      _selectedStatusFilter =
+                          (val == null || val == 'All' || val == 'All Status')
+                              ? null
+                              : val;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
+                  width: double.infinity,
+                );
+
+                final areaField = PvMultiFilterSelect(
+                  label: 'Area',
+                  emptyLabel: 'All areas',
+                  selectedIds: _selectedAreas,
+                  options: areaOptions,
+                  height: 40,
+                  searchable: true,
+                  searchHint: 'Search area...',
+                  onChanged: (vals) {
+                    setState(() {
+                      _selectedAreas.clear();
+                      _selectedAreas.addAll(vals);
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
+                );
+
+                final furnishingField = _buildDropdown(
+                  label: 'Furnished',
+                  value: _selectedFurnishingFilter,
+                  items: furnishedItems
+                      .map((val) =>
+                          DropdownMenuItem<String>(value: val, child: Text(val)))
+                      .toList(),
+                  onChanged: (val) {
+                    setState(() {
+                      _selectedFurnishingFilter = (val == null ||
+                              val == 'All' ||
+                              val == 'All Furnished')
+                          ? null
+                          : val;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
+                  width: double.infinity,
+                );
+
+                final priceField = _buildDropdown(
+                  label: 'Price Range',
+                  value: _selectedPriceSortOrRange,
+                  items: [
+                    const DropdownMenuItem<String>(
+                      value: 'l2h',
+                      child: Text('Low to High'),
+                    ),
+                    const DropdownMenuItem<String>(
+                      value: 'h2l',
+                      child: Text('High to Low'),
+                    ),
+                    DropdownMenuItem<String>(
+                      value: 'custom',
+                      child: Text(
+                        _minPrice != null || _maxPrice != null
+                            ? 'Custom: ₹${_minPrice != null ? BudgetFormatter.format(_minPrice!) : '0'} - ₹${_maxPrice != null ? BudgetFormatter.format(_maxPrice!) : 'Max'}'
+                            : 'Custom Range...',
+                      ),
+                    ),
+                  ],
+                  onChanged: (val) {
+                    if (val == 'custom') {
+                      _showCustomPriceRangeDialog();
+                    } else {
+                      setState(() {
+                        _selectedPriceSortOrRange =
+                            (val == null || val == 'All' || val == 'all')
+                                ? null
+                                : val;
+                        _minPrice = null;
+                        _maxPrice = null;
+                        _currentPage = 0;
+                      });
+                      _lastComputedPropertyFilterKey = null;
+                      _recomputeFilteredProperties();
+                    }
+                  },
+                  width: double.infinity,
+                );
+
+                final listedByField = PvFilterSelect<String?>(
+                  label: 'Listed by',
+                  value: (_selectedCreatorFilter != null &&
+                          creatorNames.contains(_selectedCreatorFilter))
+                      ? _selectedCreatorFilter
+                      : null,
+                  height: 40,
+                  options: [
+                    const PvSelectOption<String?>(value: null, label: 'Anyone'),
+                    for (final c in creatorNames)
+                      PvSelectOption<String?>(value: c, label: c),
+                  ],
+                  onChanged: (val) {
+                    setState(() {
+                      _selectedCreatorFilter = val;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
+                );
+
+                final filterFields = [
+                  (categoryField, 1.0),
+                  (propTypeField, 1.0),
+                  (bhkField, 1.0),
+                  (statusField, 1.0),
+                  (areaField, 1.0),
+                  (furnishingField, 1.0),
+                  (priceField, 1.2),
+                  (listedByField, 1.0),
+                ];
+
+                if (width >= 1060) {
                   return Row(
                     children: [
-                      Expanded(
-                        child: _buildDropdown(
-                          label: 'Status',
-                          value: _selectedStatusFilter,
-                          items: statusItems
-                              .map((val) => DropdownMenuItem<String>(
-                                  value: val, child: Text(val)))
-                              .toList(),
-                          onChanged: (val) {
-                            setState(() {
-                              _selectedStatusFilter = (val == null || val == 'All' || val == 'All Status') ? null : val;
-                              _currentPage = 0;
-                            });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                          },
-                          width: double.infinity,
+                      for (int i = 0; i < filterFields.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        Expanded(
+                          flex: (filterFields[i].$2 * 10).round(),
+                          child: filterFields[i].$1,
                         ),
-                      ),
-                      const SizedBox(width: CRMSpacing.m),
-                      Expanded(
-                        child: CRMMultiSelectDropdown(
-                          label: (activeCategoryName.contains('commercial') ||
-                                  activeCategoryName.contains('industrial') ||
-                                  activeCategoryName.contains('land') ||
-                                  activeCategoryName.contains('plot'))
-                              ? 'Property Type'
-                              : 'BHK',
-                          selectedIds: _selectedConfigurations,
-                          items: configurations,
-                          onChanged: (vals) {
-                            setState(() {
-                              _selectedConfigurations.clear();
-                              _selectedConfigurations.addAll(vals);
-                              _currentPage = 0;
-                            });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: CRMSpacing.m),
-                      Expanded(
-                        child: _buildDropdown(
-                          label: 'Furnished',
-                          value: _selectedFurnishingFilter,
-                          items: furnishedItems
-                              .map((val) => DropdownMenuItem<String>(
-                                  value: val, child: Text(val)))
-                              .toList(),
-                          onChanged: (val) {
-                            setState(() {
-                              _selectedFurnishingFilter = (val == null || val == 'All' || val == 'All Furnished') ? null : val;
-                              _currentPage = 0;
-                            });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                          },
-                          width: double.infinity,
-                        ),
-                      ),
-                      const SizedBox(width: CRMSpacing.m),
-                      Expanded(
-                        child: CRMMultiSelectDropdown(
-                          label: 'Area',
-                          selectedIds: _selectedAreas,
-                          items: areas,
-                          onChanged: (vals) {
-                            setState(() {
-                              _selectedAreas.clear();
-                              _selectedAreas.addAll(vals);
-                              _currentPage = 0;
-                            });
-                            _lastComputedPropertyFilterKey = null;
-                            _recomputeFilteredProperties();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: CRMSpacing.m),
-                      Expanded(
-                        child: _buildDropdown(
-                          label: 'Price Range',
-                          value: _selectedPriceSortOrRange,
-                          items: [
-                            const DropdownMenuItem<String>(
-                              value: 'l2h',
-                              child: Text('Low to High'),
-                            ),
-                            const DropdownMenuItem<String>(
-                              value: 'h2l',
-                              child: Text('High to Low'),
-                            ),
-                            DropdownMenuItem<String>(
-                              value: 'custom',
-                              child: Text(
-                                _minPrice != null || _maxPrice != null
-                                    ? 'Custom: ₹${_minPrice != null ? BudgetFormatter.format(_minPrice!) : '0'} - ₹${_maxPrice != null ? BudgetFormatter.format(_maxPrice!) : 'Max'}'
-                                    : 'Custom Range...',
-                              ),
-                            ),
-                          ],
-                          onChanged: (val) {
-                            if (val == 'custom') {
-                              _showCustomPriceRangeDialog();
-                            } else {
-                              setState(() {
-                                _selectedPriceSortOrRange = (val == null || val == 'All' || val == 'all') ? null : val;
-                                _minPrice = null;
-                                _maxPrice = null;
-                                _currentPage = 0;
-                              });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                            }
-                          },
-                          width: double.infinity,
-                        ),
-                      ),
-                      const SizedBox(width: CRMSpacing.m),
-                      Expanded(
-                        child: SizedBox(
-                          height: 48,
-                          child: CRMButton(
-                            label: 'Clear Filters',
-                            variant: CRMButtonVariant.outline,
-                            onPressed: _clearFilters,
-                          ),
-                        ),
-                      ),
+                      ],
                     ],
                   );
-                } else {
-                  final double columnWidth = width < 500
-                      ? width
-                      : (width < 800
-                          ? (width - CRMSpacing.m) / 2
-                          : (width - CRMSpacing.m * 2) / 3);
-                  return Wrap(
-                    spacing: CRMSpacing.m,
-                    runSpacing: CRMSpacing.m,
+                }
+
+                final double colWidth = width < 500
+                    ? width
+                    : (width < 820 ? (width - 10) / 2 : (width - 30) / 4);
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final f in filterFields)
+                      SizedBox(width: colWidth, child: f.$1),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 10),
+            LayoutBuilder(
+              builder: (context, barConstraints) {
+                final statusBadge = Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: hasAnySearchOrDate
+                        ? (dark ? PvTokens.amberBgDark : PvTokens.amberBg)
+                        : PvTokens.emeraldPillBg(context),
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(
+                      color: hasAnySearchOrDate
+                          ? PvTokens.amber.withValues(alpha: 0.45)
+                          : PvTokens.emeraldPillBorder(context),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      _buildDropdown(
-                        label: 'Status',
-                        value: _selectedStatusFilter,
-                        items: statusItems
-                            .map((val) => DropdownMenuItem<String>(
-                                value: val, child: Text(val)))
-                            .toList(),
-                        onChanged: (val) {
-                          setState(() {
-                            _selectedStatusFilter = (val == null || val == 'All' || val == 'All Status') ? null : val;
-                            _currentPage = 0;
-                          });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                        },
-                        width: columnWidth,
-                      ),
-                      SizedBox(
-                        width: columnWidth,
-                        child: CRMMultiSelectDropdown(
-                          label: (activeCategoryName.contains('commercial') ||
-                                  activeCategoryName.contains('industrial') ||
-                                  activeCategoryName.contains('land') ||
-                                  activeCategoryName.contains('plot'))
-                              ? 'Property Type'
-                              : 'BHK',
-                          selectedIds: _selectedConfigurations,
-                          items: configurations,
-                          onChanged: (vals) {
-                            setState(() {
-                              _selectedConfigurations.clear();
-                              _selectedConfigurations.addAll(vals);
-                              _currentPage = 0;
-                            });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                          },
+                      Text(
+                        hasAnySearchOrDate
+                            ? 'Filters active'
+                            : 'Showing everything',
+                        style: AppShellTokens.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: hasAnySearchOrDate
+                              ? (dark
+                                  ? const Color(0xFFFCD34D)
+                                  : PvTokens.amberInk)
+                              : PvTokens.emeraldPillText(context),
                         ),
                       ),
-                      _buildDropdown(
-                        label: 'Furnished',
-                        value: _selectedFurnishingFilter,
-                        items: furnishedItems
-                            .map((val) => DropdownMenuItem<String>(
-                                value: val, child: Text(val)))
-                            .toList(),
-                        onChanged: (val) {
-                          setState(() {
-                            _selectedFurnishingFilter = (val == null || val == 'All' || val == 'All Furnished') ? null : val;
-                            _currentPage = 0;
-                          });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                        },
-                        width: columnWidth,
+                      const SizedBox(width: 4),
+                      Icon(
+                        hasAnySearchOrDate
+                            ? Icons.filter_alt_rounded
+                            : Icons.check_rounded,
+                        size: 13,
+                        color: hasAnySearchOrDate
+                            ? (dark
+                                ? const Color(0xFFFCD34D)
+                                : PvTokens.amberInk)
+                            : PvTokens.emeraldPillText(context),
                       ),
-                      SizedBox(
-                        width: columnWidth,
-                        child: CRMMultiSelectDropdown(
-                          label: 'Area',
-                          selectedIds: _selectedAreas,
-                          items: areas,
-                          onChanged: (vals) {
-                            setState(() {
-                              _selectedAreas.clear();
-                              _selectedAreas.addAll(vals);
-                              _currentPage = 0;
-                            });
-                            _lastComputedPropertyFilterKey = null;
-                            _recomputeFilteredProperties();
-                          },
+                    ],
+                  ),
+                );
+
+                final clearBtn = MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: _clearFilters,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 5),
+                      child: Text(
+                        'Clear Filters',
+                        style: AppShellTokens.inter(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: PvTokens.emeraldPillText(context),
                         ),
                       ),
-                      _buildDropdown(
-                        label: 'Price Range',
-                        value: _selectedPriceSortOrRange,
-                        items: [
-                          const DropdownMenuItem<String>(
-                            value: 'l2h',
-                            child: Text('Low to High'),
-                          ),
-                          const DropdownMenuItem<String>(
-                            value: 'h2l',
-                            child: Text('High to Low'),
-                          ),
-                          DropdownMenuItem<String>(
-                            value: 'custom',
-                            child: Text(
-                              _minPrice != null || _maxPrice != null
-                                  ? 'Custom: ₹${_minPrice != null ? BudgetFormatter.format(_minPrice!) : '0'} - ₹${_maxPrice != null ? BudgetFormatter.format(_maxPrice!) : 'Max'}'
-                                  : 'Custom Range...',
-                            ),
-                          ),
+                    ),
+                  ),
+                );
+
+                final dateBar = _buildPropertyDateFilterBar(
+                    context, rawLoadedList, metadata, currentUserId);
+
+                if (barConstraints.maxWidth < 760) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      dateBar,
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          statusBadge,
+                          const SizedBox(width: 10),
+                          clearBtn,
                         ],
-                        onChanged: (val) {
-                          if (val == 'custom') {
-                            _showCustomPriceRangeDialog();
-                          } else {
-                            setState(() {
-                              _selectedPriceSortOrRange = (val == null || val == 'All' || val == 'all') ? null : val;
-                              _minPrice = null;
-                              _maxPrice = null;
-                              _currentPage = 0;
-                            });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                          }
-                        },
-                        width: columnWidth,
-                      ),
-                      SizedBox(
-                        width: columnWidth,
-                        height: 48,
-                        child: CRMButton(
-                          label: 'Clear Filters',
-                          variant: CRMButtonVariant.outline,
-                          onPressed: _clearFilters,
-                        ),
                       ),
                     ],
                   );
                 }
+
+                return Row(
+                  children: [
+                    Expanded(child: dateBar),
+                    const SizedBox(width: 12),
+                    statusBadge,
+                    const SizedBox(width: 8),
+                    clearBtn,
+                  ],
+                );
               },
             ),
-            const SizedBox(height: CRMSpacing.m),
-            Divider(
-              height: 1,
-              color: ThemeManager().isDarkMode ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-            ),
-            const SizedBox(height: CRMSpacing.m),
-            _buildPropertyDateFilterBar(context, rawLoadedList, metadata, currentUserId),
           ],
         ),
-      ),
     );
   }
 
@@ -4982,7 +4598,11 @@ _recomputeFilteredProperties();
       _maxPrice = null;
       _currentPage = 0;
       _myAddedOnly = false;
+      _archiveTabOnly = false;
+      _shortlistedOnly = false;
       _selectedStatusFilter = null;
+      _selectedCreatorFilter = null;
+      _selectedPropertyTypeFilter = null;
       _selectedPropertyDateFilter = PropertyDateFilterPreset.allTime;
       _propertyCustomStartDate = null;
       _propertyCustomEndDate = null;
@@ -5026,7 +4646,7 @@ _recomputeFilteredProperties();
     final status = params['status'] ?? '';
     final statuses = _activeListingTab == 'Rent'
         ? const ['Available', 'Rented Out', 'To Be Available']
-        : const ['Available', 'Sold Out'];
+        : const ['Available', 'Sold Out', 'To Be Available'];
     _selectedStatusFilter = statuses.contains(status) ? status : null;
 
     _selectedConfigurations.clear();
@@ -5276,72 +4896,20 @@ _recomputeFilteredProperties();
 
 
   Widget _buildPagination(int totalItems, int totalPages, int currentPage) {
-    final from = currentPage * _pageSize + 1;
-    final to = ((currentPage + 1) * _pageSize).clamp(0, totalItems);
-    final double screenWidth = MediaQuery.of(context).size.width;
-    final isMobile = screenWidth < 500;
-
-    final infoText = Text(
-      'Showing $from–$to of $totalItems',
-      style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-    );
-
-    final controls = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('Rows:',
-            style:
-                CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context))),
-        const SizedBox(width: CRMSpacing.xs),
-        DropdownButton<int>(
-          value: _pageSize,
-          underline: const SizedBox.shrink(),
-          items: _pageSizeOptions
-              .map(
-                  (size) => DropdownMenuItem(value: size, child: Text('$size')))
-              .toList(),
-          onChanged: (val) {
-            if (val == null) return;
-            setState(() {
-              _pageSize = val;
-              _currentPage = 0;
-            });
-          },
-        ),
-        IconButton(
-          icon: const Icon(Icons.chevron_left_rounded),
-          onPressed:
-              currentPage > 0 ? () => setState(() => _currentPage--) : null,
-        ),
-        Text(
-          '${currentPage + 1} / $totalPages',
-          style: CRMTypography.captionBold.copyWith(color: CRMColors.textOf(context)),
-        ),
-        IconButton(
-          icon: const Icon(Icons.chevron_right_rounded),
-          onPressed: currentPage < totalPages - 1
-              ? () => setState(() => _currentPage++)
-              : null,
-        ),
-      ],
-    );
-
-    if (isMobile) {
-      return Column(
-        children: [
-          infoText,
-          const SizedBox(height: CRMSpacing.s),
-          controls,
-        ],
-      );
-    }
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        infoText,
-        controls,
-      ],
+    return PvPagerBar(
+      totalItems: totalItems,
+      currentPageZeroBased: currentPage,
+      pageSize: _pageSize,
+      pageSizeOptions: _pageSizeOptions,
+      onPageChanged: (page) {
+        setState(() => _currentPage = page);
+      },
+      onPageSizeChanged: (val) {
+        setState(() {
+          _pageSize = val;
+          _currentPage = 0;
+        });
+      },
     );
   }
 
@@ -5352,52 +4920,29 @@ _recomputeFilteredProperties();
     required ValueChanged<String?> onChanged,
     required double width,
   }) {
-    final Map<String, DropdownMenuItem<String>> uniqueItemsMap = {};
-    for (final item in items) {
-      if (item.value != null && !uniqueItemsMap.containsKey(item.value)) {
-        uniqueItemsMap[item.value!] = item;
-      }
-    }
-    final List<DropdownMenuItem<String>> uniqueItems = uniqueItemsMap.values.toList();
-
-    final bool hasValue = value != null && uniqueItemsMap.containsKey(value);
-    final String? safeValue = hasValue ? value : null;
-
-    final List<DropdownMenuItem<String>> allItems = [
-      DropdownMenuItem<String>(
-        value: null,
-        child: Text('All $label', overflow: TextOverflow.ellipsis),
-      ),
-      ...uniqueItems,
+    final options = <PvSelectOption<String?>>[
+      PvSelectOption<String?>(value: null, label: 'All $label'),
     ];
+    final seen = <String>{};
+    for (final item in items) {
+      final v = item.value;
+      if (v == null || !seen.add(v)) continue;
+      final itemText = item.child is Text
+          ? ((item.child as Text).data ?? v)
+          : v;
+      options.add(PvSelectOption<String?>(value: v, label: itemText));
+    }
 
-    return SizedBox(
-      width: width,
-      child: DropdownButtonFormField<String>(
-        value: safeValue,
-        isExpanded: true,
-        dropdownColor: CRMColors.cardBgOf(context),
-        style: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-          filled: true,
-          fillColor: CRMColors.backgroundOf(context),
-          contentPadding: const EdgeInsets.symmetric(
-              horizontal: CRMSpacing.m, vertical: 10),
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-              borderSide: BorderSide(color: CRMColors.borderOf(context).withOpacity(0.6))),
-          enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-              borderSide: BorderSide(color: CRMColors.borderOf(context).withOpacity(0.6))),
-          focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-              borderSide: BorderSide(color: CRMColors.primaryOf(context), width: 1.5)),
-        ),
-        items: allItems,
-        onChanged: onChanged,
-      ),
+    final safeValue = (value != null && seen.contains(value)) ? value : null;
+
+    return PvFilterSelect<String?>(
+      label: label,
+      value: safeValue,
+      options: options,
+      width: width == double.infinity ? null : width,
+      height: 40,
+      alwaysNotifyOnSelect: label == 'Price Range',
+      onChanged: onChanged,
     );
   }
 
@@ -5425,7 +4970,7 @@ _recomputeFilteredProperties();
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (pagedProperties.isNotEmpty)
+                if (allProperties.isNotEmpty)
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -5434,18 +4979,18 @@ _recomputeFilteredProperties();
                           unselectedWidgetColor: CRMColors.textSecondaryOf(context),
                         ),
                         child: Checkbox(
-                          value: pagedProperties.every((p) => _selectedPropertyIds.contains(p.id)),
-                          tristate: pagedProperties.any((p) => _selectedPropertyIds.contains(p.id)) &&
-                              !pagedProperties.every((p) => _selectedPropertyIds.contains(p.id)),
+                          value: allProperties.every((p) => _selectedPropertyIds.contains(p.id)),
+                          tristate: allProperties.any((p) => _selectedPropertyIds.contains(p.id)) &&
+                              !allProperties.every((p) => _selectedPropertyIds.contains(p.id)),
                           activeColor: CRMColors.primaryOf(context),
                           onChanged: (bool? checked) {
                             setState(() {
                               if (checked == true) {
-                                for (final p in pagedProperties) {
+                                for (final p in allProperties) {
                                   _selectedPropertyIds.add(p.id);
                                 }
                               } else {
-                                for (final p in pagedProperties) {
+                                for (final p in allProperties) {
                                   _selectedPropertyIds.remove(p.id);
                                 }
                               }
@@ -5456,20 +5001,20 @@ _recomputeFilteredProperties();
                       InkWell(
                         onTap: () {
                           setState(() {
-                            final allSel = pagedProperties.every((p) => _selectedPropertyIds.contains(p.id));
+                            final allSel = allProperties.every((p) => _selectedPropertyIds.contains(p.id));
                             if (!allSel) {
-                              for (final p in pagedProperties) {
+                              for (final p in allProperties) {
                                 _selectedPropertyIds.add(p.id);
                               }
                             } else {
-                              for (final p in pagedProperties) {
+                              for (final p in allProperties) {
                                 _selectedPropertyIds.remove(p.id);
                               }
                             }
                           });
                         },
                         child: Text(
-                          'Select All (${pagedProperties.length})',
+                          'Select All (${allProperties.length})',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
@@ -5504,66 +5049,30 @@ _recomputeFilteredProperties();
             Row(
               children: [
                 Expanded(
-                  child: InkWell(
+                  child: PvMediaChip(
+                    label: 'With Photos',
+                    icon: Icons.photo_camera_outlined,
+                    count: withImagesCount,
+                    selected: _imageFilter == 'with_images',
                     onTap: () {
                       setState(() {
                         _imageFilter = _imageFilter == 'with_images' ? null : 'with_images';
                         _noImagesOnly = false;
                         _currentPage = 0;
                       });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
+                      _lastComputedPropertyFilterKey = null;
+                      _recomputeFilteredProperties();
                     },
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      height: 38,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _imageFilter == 'with_images'
-                            ? const Color(0xFF2E7D32)
-                            : const Color(0xFF2E7D32).withOpacity(0.08),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: _imageFilter == 'with_images'
-                              ? const Color(0xFF2E7D32)
-                              : CRMColors.borderOf(context).withOpacity(0.6),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.image_rounded,
-                            size: 16,
-                            color: _imageFilter == 'with_images'
-                                ? Colors.white
-                                : const Color(0xFF2E7D32),
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'With Photos ($withImagesCount)',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: _imageFilter == 'with_images'
-                                    ? Colors.white
-                                    : CRMColors.textOf(context),
-                                fontWeight: _imageFilter == 'with_images'
-                                    ? FontWeight.bold
-                                    : FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: InkWell(
+                  child: PvMediaChip(
+                    label: 'No Photos',
+                    icon: Icons.hide_image_outlined,
+                    count: noImagesCount,
+                    selected: _imageFilter == 'no_images' || _noImagesOnly,
+                    destructiveTone: true,
                     onTap: () {
                       setState(() {
                         final isCurrentlySelected = _imageFilter == 'no_images' || _noImagesOnly;
@@ -5571,54 +5080,9 @@ _recomputeFilteredProperties();
                         _noImagesOnly = !isCurrentlySelected;
                         _currentPage = 0;
                       });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
+                      _lastComputedPropertyFilterKey = null;
+                      _recomputeFilteredProperties();
                     },
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      height: 38,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: (_imageFilter == 'no_images' || _noImagesOnly)
-                            ? CRMColors.primaryOf(context)
-                            : CRMColors.primaryOf(context).withOpacity(0.08),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: (_imageFilter == 'no_images' || _noImagesOnly)
-                              ? CRMColors.primaryOf(context)
-                              : CRMColors.borderOf(context).withOpacity(0.6),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.no_photography_rounded,
-                            size: 16,
-                            color: (_imageFilter == 'no_images' || _noImagesOnly)
-                                ? Colors.white
-                                : CRMColors.primaryOf(context),
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'No Photos ($noImagesCount)',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: (_imageFilter == 'no_images' || _noImagesOnly)
-                                    ? Colors.white
-                                    : CRMColors.textOf(context),
-                                fontWeight: (_imageFilter == 'no_images' || _noImagesOnly)
-                                    ? FontWeight.bold
-                                    : FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ),
               ],
@@ -5629,7 +5093,7 @@ _recomputeFilteredProperties();
     }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8.0),
+      padding: const EdgeInsets.only(bottom: 4.0),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -5641,136 +5105,106 @@ _recomputeFilteredProperties();
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (!_isTableView && pagedProperties.isNotEmpty) ...[
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Theme(
-                      data: ThemeData(unselectedWidgetColor: CRMColors.textSecondaryOf(context)),
-                      child: Checkbox(
-                        value: pagedProperties.every((p) => _selectedPropertyIds.contains(p.id)),
-                        tristate: pagedProperties.any((p) => _selectedPropertyIds.contains(p.id)) &&
-                            !pagedProperties.every((p) => _selectedPropertyIds.contains(p.id)),
-                        activeColor: CRMColors.primaryOf(context),
-                        onChanged: (bool? checked) {
+              if (!_isMapView && allProperties.isNotEmpty)
+                Container(
+                  height: 34,
+                  padding: const EdgeInsets.only(left: 4, right: 10),
+                  decoration: BoxDecoration(
+                    color: PvTokens.panelBg(context),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: PvTokens.line(context)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: Checkbox(
+                          value: allProperties.every((p) => _selectedPropertyIds.contains(p.id)),
+                          tristate: allProperties.any((p) => _selectedPropertyIds.contains(p.id)) &&
+                              !allProperties.every((p) => _selectedPropertyIds.contains(p.id)),
+                          activeColor: AppShellTokens.emerald,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          visualDensity: VisualDensity.compact,
+                          onChanged: (bool? checked) {
+                            setState(() {
+                              if (checked == true) {
+                                for (final p in allProperties) {
+                                  _selectedPropertyIds.add(p.id);
+                                }
+                              } else {
+                                for (final p in allProperties) {
+                                  _selectedPropertyIds.remove(p.id);
+                                }
+                              }
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () {
                           setState(() {
-                            if (checked == true) {
-                              for (final p in pagedProperties) {
+                            final allSel = allProperties.every((p) => _selectedPropertyIds.contains(p.id));
+                            if (!allSel) {
+                              for (final p in allProperties) {
                                 _selectedPropertyIds.add(p.id);
                               }
                             } else {
-                              for (final p in pagedProperties) {
+                              for (final p in allProperties) {
                                 _selectedPropertyIds.remove(p.id);
                               }
                             }
                           });
                         },
-                      ),
-                    ),
-                    InkWell(
-                      onTap: () {
-                        setState(() {
-                          final allSel = pagedProperties.every((p) => _selectedPropertyIds.contains(p.id));
-                          if (!allSel) {
-                            for (final p in pagedProperties) {
-                              _selectedPropertyIds.add(p.id);
-                            }
-                          } else {
-                            for (final p in pagedProperties) {
-                              _selectedPropertyIds.remove(p.id);
-                            }
-                          }
-                        });
-                      },
-                      child: Text(
-                        'Select All (${pagedProperties.length})',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: CRMColors.textOf(context),
+                        child: Text(
+                          'Select All',
+                          style: AppShellTokens.inter(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: PvTokens.ink(context),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+                ),
+              if (!_isMapView) ...[
+                PvMediaChip(
+                  label: 'With Photos',
+                  icon: Icons.photo_camera_outlined,
+                  count: withImagesCount,
+                  selected: _imageFilter == 'with_images',
+                  onTap: () {
+                    setState(() {
+                      _imageFilter = _imageFilter == 'with_images' ? null : 'with_images';
+                      _noImagesOnly = false;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
+                ),
+                PvMediaChip(
+                  label: 'No Photos',
+                  icon: Icons.hide_image_outlined,
+                  count: noImagesCount,
+                  selected: _imageFilter == 'no_images' || _noImagesOnly,
+                  destructiveTone: true,
+                  onTap: () {
+                    setState(() {
+                      final isCurrentlySelected = _imageFilter == 'no_images' || _noImagesOnly;
+                      _imageFilter = isCurrentlySelected ? null : 'no_images';
+                      _noImagesOnly = !isCurrentlySelected;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
                 ),
               ],
-              FilterChip(
-                avatar: Icon(
-                  Icons.image_rounded,
-                  size: 16,
-                  color: _imageFilter == 'with_images'
-                      ? Colors.white
-                      : const Color(0xFF2E7D32),
-                ),
-                label: Text(
-                  'With Photos ($withImagesCount)',
-                  style: TextStyle(
-                    color: _imageFilter == 'with_images'
-                        ? Colors.white
-                        : CRMColors.textOf(context),
-                    fontWeight:
-                        _imageFilter == 'with_images' ? FontWeight.bold : FontWeight.normal,
-                    fontSize: 12,
-                  ),
-                ),
-                selected: _imageFilter == 'with_images',
-                selectedColor: const Color(0xFF2E7D32),
-                backgroundColor:
-                    const Color(0xFF2E7D32).withOpacity(0.08),
-                side: BorderSide(
-                  color: _imageFilter == 'with_images'
-                      ? const Color(0xFF2E7D32)
-                      : CRMColors.borderOf(context).withOpacity(0.6),
-                ),
-                onSelected: (bool selected) {
-                  setState(() {
-                    _imageFilter = selected ? 'with_images' : null;
-                    _noImagesOnly = false;
-                    _currentPage = 0;
-                  });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                },
-              ),
-              const SizedBox(width: 8),
-              FilterChip(
-                avatar: Icon(
-                  Icons.no_photography_rounded,
-                  size: 16,
-                  color: (_imageFilter == 'no_images' || _noImagesOnly)
-                      ? Colors.white
-                      : CRMColors.primaryOf(context),
-                ),
-                label: Text(
-                  'No Photos ($noImagesCount)',
-                  style: TextStyle(
-                    color: (_imageFilter == 'no_images' || _noImagesOnly)
-                        ? Colors.white
-                        : CRMColors.textOf(context),
-                    fontWeight:
-                        (_imageFilter == 'no_images' || _noImagesOnly) ? FontWeight.bold : FontWeight.normal,
-                    fontSize: 12,
-                  ),
-                ),
-                selected: _imageFilter == 'no_images' || _noImagesOnly,
-                selectedColor: CRMColors.primaryOf(context),
-                backgroundColor:
-                    CRMColors.primaryOf(context).withOpacity(0.08),
-                side: BorderSide(
-                  color: (_imageFilter == 'no_images' || _noImagesOnly)
-                      ? CRMColors.primaryOf(context)
-                      : CRMColors.borderOf(context).withOpacity(0.6),
-                ),
-                onSelected: (bool selected) {
-                  setState(() {
-                    _imageFilter = selected ? 'no_images' : null;
-                    _noImagesOnly = selected;
-                    _currentPage = 0;
-                  });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                },
-              ),
             ],
           ),
           Wrap(
@@ -5778,124 +5212,31 @@ _recomputeFilteredProperties();
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (canExport) ...[
-                ElevatedButton.icon(
-                  onPressed: () => _exportPropertiesToExcel(allProperties, currentUser),
-                  icon: const Icon(Icons.download_rounded, size: 16),
-                  label: const Text(
-                    'Export Properties',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF217346),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    elevation: 1,
-                  ),
-                ),
-              ],
-              Container(
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  color: CRMColors.sidebarBgOf(context),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                      color: CRMColors.borderOf(context).withOpacity(0.6),
-                      width: 0.5),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    InkWell(
-                      onTap: () {
-                        if (_isTableView) {
-                          setState(() => _isTableView = false);
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: !_isTableView
-                              ? CRMColors.cardBgOf(context)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(6),
-                          boxShadow: !_isTableView ? CRMShadows.small : null,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.view_stream_rounded,
-                              size: 16,
-                              color: !_isTableView
-                                  ? CRMColors.primaryOf(context)
-                                  : CRMColors.textMutedOf(context),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Cards',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: !_isTableView
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
-                                color: !_isTableView
-                                    ? CRMColors.primaryOf(context)
-                                    : CRMColors.textMutedOf(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    InkWell(
-                      onTap: () {
-                        if (!_isTableView) {
-                          setState(() => _isTableView = true);
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: _isTableView
-                              ? CRMColors.cardBgOf(context)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(6),
-                          boxShadow: _isTableView ? CRMShadows.small : null,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.table_chart_outlined,
-                              size: 16,
-                              color: _isTableView
-                                  ? CRMColors.primaryOf(context)
-                                  : CRMColors.textMutedOf(context),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Table',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: _isTableView
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
-                                color: _isTableView
-                                    ? CRMColors.primaryOf(context)
-                                    : CRMColors.textMutedOf(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+              if (!_isMapView)
+                PvFilterSelect<String?>(
+                  inlineLabel: 'Sort',
+                  value: (_selectedPriceSortOrRange == 'l2h' ||
+                          _selectedPriceSortOrRange == 'h2l')
+                      ? _selectedPriceSortOrRange
+                      : null,
+                  width: 195,
+                  height: 34,
+                  compact: true,
+                  accentWhenNonNull: false,
+                  options: const [
+                    PvSelectOption(value: null, label: 'Newest first'),
+                    PvSelectOption(value: 'l2h', label: 'Price: Low to High'),
+                    PvSelectOption(value: 'h2l', label: 'Price: High to Low'),
                   ],
+                  onChanged: (val) {
+                    setState(() {
+                      _selectedPriceSortOrRange = val;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  },
                 ),
-              ),
             ],
           ),
         ],
@@ -5903,14 +5244,15 @@ _recomputeFilteredProperties();
     );
   }
 
-  Future<void> _exportPropertiesToExcel(List<PropertyModel> properties, UserModel? currentUser) async {
+  Future<void> _exportPropertiesToExcel(
+      List<PropertyModel> properties, UserModel? currentUser) async {
+    await _exportPropertiesToXlsx(properties);
+  }
+
+  Future<void> _exportPropertiesToCsv(
+      List<PropertyModel> properties, UserModel? currentUser) async {
     if (properties.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No properties available to export.'),
-          backgroundColor: CRMColors.warning,
-        ),
-      );
+      showPvToast(context, 'No properties available to export.');
       return;
     }
 
@@ -5920,20 +5262,16 @@ _recomputeFilteredProperties();
         options: Options(responseType: ResponseType.bytes),
       );
       if (response.data != null && response.data!.isNotEmpty) {
-        final filename = 'Properties_Export_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.csv';
+        final filename =
+            'propkart-properties-${DateFormat('yyyyMMdd-HHmm').format(DateTime.now())}.csv';
         await FileDownloader.download(response.data!, filename);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('All properties exported successfully from server!'),
-              backgroundColor: CRMColors.success,
-            ),
-          );
+          showPvToast(context, '✓ Downloaded $filename');
         }
         return;
       }
     } catch (_) {
-      // Fallback to client-side export
+      // Fallback to client-side CSV export
     }
 
     final List<String> headers = [
@@ -5943,7 +5281,7 @@ _recomputeFilteredProperties();
       'Property Type',
       'Listing Type',
       'Configuration',
-      'Price / Rent (₹)',
+      'Price / Rent (INR)',
       'Area (sq.ft)',
       'Furnishing',
       'Facing',
@@ -5958,9 +5296,9 @@ _recomputeFilteredProperties();
     ];
 
     final StringBuffer csvBuffer = StringBuffer();
-    // UTF-8 BOM so Excel opens with UTF-8 encoding and auto column split
     csvBuffer.write('\uFEFF');
-    csvBuffer.writeln(headers.map((h) => '"${h.replaceAll('"', '""')}"').join(','));
+    csvBuffer
+        .writeln(headers.map((h) => '"${h.replaceAll('"', '""')}"').join(','));
 
     for (final p in properties) {
       final areaVal = p.superBuiltupArea ?? p.carpetArea ?? p.plotArea;
@@ -5980,78 +5318,257 @@ _recomputeFilteredProperties();
         p.address,
         p.ownerName,
         p.ownerMobile,
-        p.propertyStatusName,
+        p.statusDisplayName,
         p.showsAddedBy ? p.createdByName : '',
         DateFormat('dd/MM/yyyy hh:mm a').format(p.createdAt.toLocal()),
       ];
 
-      csvBuffer.writeln(row.map((val) => '"${CsvSanitizer.sanitize(val)}"').join(','));
+      csvBuffer.writeln(
+          row.map((val) => '"${CsvSanitizer.sanitize(val)}"').join(','));
     }
 
     final bytes = utf8.encode(csvBuffer.toString());
-    final filename = 'Properties_Export_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.csv';
-    FileDownloader.download(bytes, filename);
+    final filename =
+        'propkart-properties-${DateFormat('yyyyMMdd-HHmm').format(DateTime.now())}.csv';
+    await FileDownloader.download(bytes, filename);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('${properties.length} properties exported to Excel format successfully!'),
-        backgroundColor: CRMColors.success,
+    if (mounted) {
+      showPvToast(context, '✓ Downloaded $filename');
+    }
+  }
+
+  Future<void> _exportPropertiesToXlsx(List<PropertyModel> properties) async {
+    if (properties.isEmpty) {
+      showPvToast(context, 'No properties available to export.');
+      return;
+    }
+
+    final workbook = xl.Excel.createExcel();
+    final grouped = <String, List<PropertyModel>>{};
+    for (final p in properties) {
+      final rawCat = p.categoryName.trim().isNotEmpty ? p.categoryName.trim() : 'Properties';
+      final safeName = rawCat.replaceAll(RegExp(r'[\\/*?:\[\]]'), '-');
+      final sheetName = safeName.length > 31 ? safeName.substring(0, 31) : safeName;
+      grouped.putIfAbsent(sheetName, () => []).add(p);
+    }
+
+    const headers = [
+      'Property Code',
+      'Title',
+      'Category',
+      'Property Type',
+      'Listing Type',
+      'Configuration',
+      'Price / Rent (INR)',
+      'Area (sq.ft)',
+      'Furnishing',
+      'Facing',
+      'City',
+      'Area',
+      'Owner Name',
+      'Owner Mobile',
+      'Status',
+      'Added By',
+      'Created Date',
+    ];
+
+    void populateSheet(xl.Sheet sheet, List<PropertyModel> list) {
+      sheet.appendRow(headers.map((h) => xl.TextCellValue(h)).toList());
+      for (final p in list) {
+        final areaVal = p.superBuiltupArea ?? p.carpetArea ?? p.plotArea;
+        sheet.appendRow([
+          xl.TextCellValue(
+              CsvSanitizer.sanitize(p.propertyCode.isNotEmpty ? p.propertyCode : p.id)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.title)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.categoryName)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.propertyTypeName)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.listingTypeName)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.configurationName ?? '')),
+          xl.DoubleCellValue(p.price),
+          xl.TextCellValue(areaVal != null && areaVal > 0
+              ? areaVal.toStringAsFixed(0)
+              : ''),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.furnishingTypeName ?? '')),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.facingTypeName ?? '')),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.cityName)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.areaName)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.ownerName)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.ownerMobile)),
+          xl.TextCellValue(CsvSanitizer.sanitize(p.statusDisplayName)),
+          xl.TextCellValue(
+              CsvSanitizer.sanitize(p.showsAddedBy ? p.createdByName : '')),
+          xl.TextCellValue(
+              DateFormat('dd/MM/yyyy hh:mm a').format(p.createdAt.toLocal())),
+        ]);
+      }
+    }
+
+    for (final entry in grouped.entries) {
+      populateSheet(workbook[entry.key], entry.value);
+    }
+    try {
+      if (!grouped.containsKey('Sheet1')) {
+        workbook.delete('Sheet1');
+      }
+    } catch (_) {}
+
+    final bytes = workbook.save();
+    if (bytes == null) {
+      if (mounted) {
+        showPvToast(context, 'Export failed — please try again.', isError: true);
+      }
+      return;
+    }
+
+    final filename =
+        'propkart-properties-${DateFormat('yyyyMMdd-HHmm').format(DateTime.now())}.xlsx';
+    await FileDownloader.download(bytes, filename);
+    if (mounted) {
+      showPvToast(context, '✓ Downloaded $filename');
+    }
+  }
+
+  Future<void> _exportPropertiesToPdf(List<PropertyModel> properties) async {
+    if (properties.isEmpty) {
+      showPvToast(context, 'No properties available to export.');
+      return;
+    }
+
+    final doc = pw.Document();
+    final rows = properties.map((p) {
+      final areaVal = p.superBuiltupArea ?? p.carpetArea ?? p.plotArea;
+      final configOrType = (p.configurationName != null &&
+              p.configurationName!.trim().isNotEmpty)
+          ? p.configurationName!.trim()
+          : (p.propertyTypeName.isNotEmpty ? p.propertyTypeName : p.categoryName);
+      final priceFormatted =
+          CRMCurrencyFormatter.formatShort(p.price).replaceAll('₹', 'Rs.');
+      return <String>[
+        p.propertyCode.isNotEmpty ? p.propertyCode : p.id,
+        p.title,
+        p.areaName,
+        configOrType,
+        areaVal != null && areaVal > 0 ? '${areaVal.toStringAsFixed(0)} sq.ft' : '-',
+        priceFormatted,
+        p.furnishingTypeName ?? '-',
+        p.statusDisplayName,
+        p.ownerName,
+        p.showsAddedBy ? p.createdByName : '-',
+      ];
+    }).toList();
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(24),
+        build: (pw.Context ctx) => [
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'PropKart - Properties Report',
+                    style: pw.TextStyle(
+                      fontSize: 16,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                  pw.SizedBox(height: 2),
+                  pw.Text(
+                    '${properties.length} listings in $_activeListingTab${_activeCategoryTab == 'All' ? '' : ' - $_activeCategoryTab'}',
+                    style: const pw.TextStyle(
+                      fontSize: 10,
+                      color: PdfColors.grey700,
+                    ),
+                  ),
+                ],
+              ),
+              pw.Text(
+                DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now()),
+                style: const pw.TextStyle(
+                  fontSize: 9,
+                  color: PdfColors.grey600,
+                ),
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 14),
+          pw.TableHelper.fromTextArray(
+            headers: const [
+              'ID',
+              'Property',
+              'Area',
+              'Config / Type',
+              'Size',
+              'Price',
+              'Furnishing',
+              'Status',
+              'Owner',
+              'Listed By',
+            ],
+            data: rows,
+            headerStyle: pw.TextStyle(
+              fontSize: 8.5,
+              fontWeight: pw.FontWeight.bold,
+              color: PdfColors.white,
+            ),
+            headerDecoration: const pw.BoxDecoration(
+              color: PdfColor.fromInt(0xFF047857),
+            ),
+            cellStyle: const pw.TextStyle(fontSize: 8),
+            cellPadding: const pw.EdgeInsets.symmetric(
+              horizontal: 6,
+              vertical: 5,
+            ),
+            oddRowDecoration: const pw.BoxDecoration(
+              color: PdfColor.fromInt(0xFFF9FAFB),
+            ),
+          ),
+        ],
       ),
     );
+
+    final bytes = await doc.save();
+    final filename =
+        'propkart-properties-${DateFormat('yyyyMMdd-HHmm').format(DateTime.now())}.pdf';
+    await FileDownloader.download(bytes, filename);
+    if (mounted) {
+      showPvToast(context, '✓ Downloaded $filename');
+    }
   }
 
   void _showAddEditPropertyDialog(
       BuildContext context, PropertyMetadataModel metadata,
-      [PropertyModel? property]) {
+      [PropertyModel? property, Map<String, dynamic>? prefillData]) {
     final propertiesBloc = context.read<PropertiesBloc>();
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isMobile = screenWidth < 600;
-
-    if (property == null) {
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => BlocProvider.value(
-            value: propertiesBloc,
-            child: AddEditPropertyScreen(
-              metadata: metadata,
-              activeTab: _activeTab,
-              activeListingTab: _activeListingTab,
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        transitionDuration: CRMMotion.fast,
+        reverseTransitionDuration: CRMMotion.press,
+        pageBuilder: (_, _, _) => BlocProvider.value(
+          value: propertiesBloc,
+          child: AddEditPropertyScreen(
+            metadata: metadata,
+            property: property,
+            activeTab: _activeTab,
+            activeListingTab: prefillData?['listingType']?.toString() ?? _activeListingTab,
+            prefillData: prefillData,
+          ),
+        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+            return child;
+          }
+          return FadeTransition(
+            opacity: CurvedAnimation(
+              parent: animation,
+              curve: CRMMotion.easeOut,
             ),
-          ),
-        ),
-      );
-      return;
-    }
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: EdgeInsets.symmetric(
-          horizontal: isMobile ? 12.0 : 40.0,
-          vertical: isMobile ? 16.0 : 24.0,
-        ),
-        child: Container(
-          decoration: BoxDecoration(
-            color: CRMColors.cardBgOf(dialogContext),
-            borderRadius: BorderRadius.circular(CRMBorderRadius.dialog),
-            boxShadow: CRMShadows.modal,
-          ),
-          width: isMobile ? screenWidth - 24 : screenWidth * 0.95,
-          height: MediaQuery.of(context).size.height * 0.95,
-          constraints: const BoxConstraints(maxWidth: 1040, maxHeight: 880),
-          clipBehavior: Clip.antiAlias,
-          child: BlocProvider.value(
-            value: propertiesBloc,
-            child: AddEditPropertyScreen(
-              metadata: metadata,
-              property: property,
-              activeTab: _activeTab,
-              activeListingTab: _activeListingTab,
-            ),
-          ),
-        ),
+            child: child,
+          );
+        },
       ),
     );
   }
@@ -6070,6 +5587,10 @@ _recomputeFilteredProperties();
         'price': p.price,
       },
     );
+    if (!forceInAppDrawer && GoRouter.maybeOf(context) != null) {
+      context.push('/properties/${Uri.encodeComponent(p.id)}', extra: p);
+      return;
+    }
     showCRMPropertyDrawer(context, p);
   }
 
@@ -6091,6 +5612,7 @@ _recomputeFilteredProperties();
   }
 
   bool _matchesActiveCategory(PropertyModel p) {
+    if (_activeCategoryTab == 'All') return true;
     final cat = p.categoryName.toLowerCase();
     if (_activeCategoryTab == 'Residential') {
       return cat.contains('resident') ||
@@ -6155,19 +5677,40 @@ _recomputeFilteredProperties();
     }
   }
 
+  List<PvSegmentOption<String>> _listingToggleOptions(
+    PropertyMetadataModel? metadata,
+  ) {
+    final options = <PvSegmentOption<String>>[
+      const PvSegmentOption(value: 'Rent', label: 'Rent'),
+      const PvSegmentOption(value: 'Re-Sale', label: 'Re-Sale'),
+    ];
+    final seen = <String>{'rent', 're-sale', 'resale'};
+    for (final lt in metadata?.listingTypes ?? const <LookupItem>[]) {
+      final raw = lt.name.trim();
+      final lower = raw.toLowerCase();
+      if (raw.isEmpty || seen.contains(lower)) continue;
+      seen.add(lower);
+      final label = raw == raw.toUpperCase() && raw.length > 1
+          ? '${raw[0].toUpperCase()}${raw.substring(1).toLowerCase()}'
+          : raw;
+      options.add(PvSegmentOption(value: label, label: label));
+    }
+    return options;
+  }
+
   bool _matchesPropertyFilters(
     PropertyModel p,
     PropertyMetadataModel? metadata,
     String? currentUserId, {
     PropertyDateFilterPreset? datePresetOverride,
   }) {
-    final ltName = p.listingTypeName.toLowerCase();
-    final matchesListing = _activeListingTab == 'Rent'
-        ? ltName.contains('rent')
-        : (ltName.contains('sale') ||
-            ltName.contains('resale') ||
-            !ltName.contains('rent'));
-    if (!matchesListing) return false;
+    if (!PropertyFilterEngine.matchesListingTab(
+      p.listingTypeName,
+      _activeListingTab,
+      metadata: metadata,
+    )) {
+      return false;
+    }
 
     final matchesCategory = _selectedCategory == null ||
         p.categoryId == _selectedCategory;
@@ -6314,9 +5857,11 @@ _recomputeFilteredProperties();
             p.createdBy.trim().toLowerCase() == currentUserId.trim().toLowerCase());
     if (!matchesMyAdded) return false;
 
-    final matchesArchive = _archiveTabOnly
-        ? _archivedPropertyIds.contains(p.id)
-        : !_archivedPropertyIds.contains(p.id);
+    final matchesArchive = _shortlistedOnly
+        ? true
+        : (_archiveTabOnly
+            ? _archivedPropertyIds.contains(p.id)
+            : !_archivedPropertyIds.contains(p.id));
     if (!matchesArchive) return false;
 
     final matchesStatus = _selectedStatusFilter == null ||
@@ -6442,6 +5987,7 @@ _recomputeFilteredProperties();
       currentUserName: authUser?.fullName,
       currentUserEmail: authUser?.email,
       archiveTabOnly: _archiveTabOnly,
+      includeArchived: _shortlistedOnly,
       archivedPropertyIds: _archivedPropertyIds,
       selectedStatusFilter: _selectedStatusFilter,
       activeBhkFilter: _activeBhkFilter,
@@ -6505,9 +6051,6 @@ _recomputeFilteredProperties();
     PropertyMetadataModel? metadata,
     String? currentUserId,
   ) {
-    final isDark = ThemeManager().isDarkMode;
-    final primaryColor = CRMColors.primaryOf(context);
-
     final todayCount = _getPropertyDateFilterCount(baseList, metadata, currentUserId, PropertyDateFilterPreset.today);
     final yesterdayCount = _getPropertyDateFilterCount(baseList, metadata, currentUserId, PropertyDateFilterPreset.yesterday);
     final last7Count = _getPropertyDateFilterCount(baseList, metadata, currentUserId, PropertyDateFilterPreset.last7Days);
@@ -6533,117 +6076,68 @@ _recomputeFilteredProperties();
       (PropertyDateFilterPreset.allTime, 'All Time', allTimeCount, Icons.all_inclusive_rounded),
     ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(Icons.calendar_month_rounded, size: 16, color: primaryColor),
-            const SizedBox(width: 8),
-            Text(
-              'DATE FILTER:',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.5,
-                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: items.map((item) {
+          final filter = item.$1;
+          final label = item.$2;
+          final count = item.$3;
+          final isSelected = _selectedPropertyDateFilter == filter;
+          final chipText = count != null && filter == PropertyDateFilterPreset.customRange
+              ? '$label ($count)'
+              : label;
+
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: CrmCustomRangeAnchor(
+              builder: (chipCtx, link) => PvDateFilterChip(
+                label: chipText,
+                selected: isSelected,
+                onTap: () {
+                  if (filter == PropertyDateFilterPreset.customRange) {
+                    CrmInlineDateRangePicker.showPopover(
+                      anchorContext: chipCtx,
+                      layerLink: link,
+                      initialStartDate: _propertyCustomStartDate,
+                      initialEndDate: _propertyCustomEndDate,
+                      onApply: (start, end) {
+                        setState(() {
+                          _propertyCustomStartDate = start;
+                          _propertyCustomEndDate = end;
+                          _selectedPropertyDateFilter =
+                              PropertyDateFilterPreset.customRange;
+                          _currentPage = 0;
+                        });
+                        _lastComputedPropertyFilterKey = null;
+                        _recomputeFilteredProperties();
+                      },
+                      onClear: () {
+                        setState(() {
+                          _propertyCustomStartDate = null;
+                          _propertyCustomEndDate = null;
+                          _selectedPropertyDateFilter =
+                              PropertyDateFilterPreset.allTime;
+                          _currentPage = 0;
+                        });
+                        _lastComputedPropertyFilterKey = null;
+                        _recomputeFilteredProperties();
+                      },
+                    );
+                  } else {
+                    setState(() {
+                      _selectedPropertyDateFilter = filter;
+                      _currentPage = 0;
+                    });
+                    _lastComputedPropertyFilterKey = null;
+                    _recomputeFilteredProperties();
+                  }
+                },
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: items.map((item) {
-              final filter = item.$1;
-              final label = item.$2;
-              final count = item.$3;
-              final icon = item.$4;
-              final isSelected = _selectedPropertyDateFilter == filter;
-
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () {
-                    if (filter == PropertyDateFilterPreset.customRange) {
-                      _pickPropertyCustomDateRange(context);
-                    } else {
-                      setState(() {
-                        _selectedPropertyDateFilter = filter;
-                        _currentPage = 0;
-                      });
-_lastComputedPropertyFilterKey = null;
-_recomputeFilteredProperties();
-                    }
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? primaryColor
-                          : (isDark ? const Color(0xFF1E2430) : const Color(0xFFF1F5F9)),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: isSelected
-                            ? primaryColor
-                            : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          icon,
-                          size: 14,
-                          color: isSelected
-                              ? Colors.white
-                              : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          label,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                            color: isSelected
-                                ? Colors.white
-                                : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
-                          ),
-                        ),
-                        if (count != null) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? Colors.white.withValues(alpha: 0.25)
-                                  : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              '$count',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: isSelected
-                                    ? Colors.white
-                                    : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569)),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-      ],
+          );
+        }).toList(),
+      ),
     );
   }
 
@@ -6696,11 +6190,14 @@ _recomputeFilteredProperties();
 
   int _countActivePropertyFilters() {
     int count = 0;
+    if (_selectedStatusFilter != null && _selectedStatusFilter!.isNotEmpty) count++;
+    if (_selectedCreatorFilter != null && _selectedCreatorFilter!.isNotEmpty) count++;
+    if (_selectedPropertyTypeFilter != null && _selectedPropertyTypeFilter!.isNotEmpty) count++;
     if (_selectedAreas.isNotEmpty) count++;
     if (_selectedConfigurations.isNotEmpty) count++;
     if (_activeBhkFilter != null && _activeBhkFilter != 'All' && _activeBhkFilter!.isNotEmpty) count++;
     if (_selectedPriceSortOrRange != null && _selectedPriceSortOrRange != 'default') count++;
-    if (_selectedFurnishingFilter != null && _selectedFurnishingFilter != 'All' && _selectedFurnishingFilter!.isNotEmpty) count++;
+    if (_selectedFurnishingFilter != null && _selectedFurnishingFilter!.isNotEmpty && _selectedFurnishingFilter != 'All') count++;
     return count;
   }
 
@@ -6857,9 +6354,11 @@ _recomputeFilteredProperties();
     return MobileScreenScaffold(
       title: 'Properties',
       scrollable: false,
-      body: RefreshIndicator(
-        onRefresh: () async => _loadProperties(),
-        child: CustomScrollView(
+      body: Stack(
+        children: [
+          RefreshIndicator(
+            onRefresh: () async => _loadProperties(),
+            child: CustomScrollView(
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -6935,8 +6434,45 @@ _recomputeFilteredProperties();
                     ),
                     const SizedBox(height: CRMSpacing.m),
 
-                    // 2. Statistics Row (Category chips: Residential, Commercial, Industrial, Land & Plot + KPI Card + Donut Chart)
+                    // 2. Statistics Row + Category pills
                     _buildStatisticsRow(_cachedProperties.isNotEmpty ? _cachedProperties : rawLoadedList),
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: PvTokens.softBg(context),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: PvTokens.line(context)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final cat in const [
+                              'All',
+                              'Residential',
+                              'Commercial',
+                              'Industrial',
+                              'Land & Plot',
+                            ])
+                              PvCategoryPill(
+                                label: cat,
+                                selected: _activeCategoryTab == cat,
+                                onTap: () {
+                                  setState(() {
+                                    _activeCategoryTab = cat;
+                                    _currentPage = 0;
+                                  });
+                                  _lastComputedPropertyFilterKey = null;
+                                  _recomputeFilteredProperties();
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: CRMSpacing.m),
 
                     // 3. Search & Advanced Filters Card (Collapsible on mobile)
@@ -7023,9 +6559,11 @@ _recomputeFilteredProperties();
             // 8. Pagination Controls
             if (properties.isNotEmpty)
               SliverPadding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: MediaQuery.of(context).size.width <= 360 ? 10 : CRMSpacing.m,
-                  vertical: CRMSpacing.m,
+                padding: EdgeInsets.fromLTRB(
+                  MediaQuery.of(context).size.width <= 360 ? 10 : CRMSpacing.m,
+                  CRMSpacing.m,
+                  MediaQuery.of(context).size.width <= 360 ? 10 : CRMSpacing.m,
+                  _selectedPropertyIds.isNotEmpty ? 84 : CRMSpacing.m,
                 ),
                 sliver: SliverToBoxAdapter(
                   child: _buildPagination(properties.length, totalPages, safePage),
@@ -7033,6 +6571,17 @@ _recomputeFilteredProperties();
               ),
           ],
         ),
+      ),
+      if (_selectedPropertyIds.isNotEmpty)
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 14,
+          child: Center(
+            child: _buildFloatingBulkSelectionBar(properties),
+          ),
+        ),
+      ],
       ),
     );
   }
@@ -7688,6 +7237,7 @@ class _MobilePropertyImageCarouselState extends State<_MobilePropertyImageCarous
   late final PageController _pageController;
   Timer? _timer;
   int _currentPage = 0;
+  bool _hovered = false;
 
   List<_MediaItem> get _mediaItems {
     final list = <_MediaItem>[];
@@ -7831,109 +7381,156 @@ class _MobilePropertyImageCarouselState extends State<_MobilePropertyImageCarous
   Widget build(BuildContext context) {
     final media = _mediaItems;
     if (media.isEmpty) return const SizedBox.shrink();
+    final isCompactViewport = MediaQuery.sizeOf(context).width < 700;
+    final arrowOpacity = isCompactViewport ? 0.78 : (_hovered ? 1.0 : 0.0);
+    final dotCount = media.length.clamp(0, 7);
 
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        // PageView
-        GestureDetector(
-          onTap: widget.onTap,
-          child: Container(
-            height: widget.height ?? 300,
-            width: double.infinity,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-            ),
-            child: PageView.builder(
-              controller: _pageController,
-              onPageChanged: (page) {
-                setState(() {
-                  _currentPage = page;
-                });
-              },
-              itemCount: media.length,
-              itemBuilder: (context, index) {
-                final item = media[index];
-                return item.isVideo ? _buildVideoThumbnail(item.url) : _buildPropertyThumbnail(item.url);
-              },
-            ),
-          ),
-        ),
-        // Navigation Buttons (only if there are multiple media items)
-        if (media.length > 1) ...[
-          // Left Arrow
-          Positioned(
-            left: 8,
-            child: Material(
-              color: Colors.black.withOpacity(0.4),
-              shape: const CircleBorder(),
-              child: IconButton(
-                icon: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 20),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                onPressed: () {
-                  // Reset timer on manual action
-                  _startTimer();
-                  if (_pageController.hasClients) {
-                    final prevPage = (_currentPage - 1 + media.length) % media.length;
-                    _pageController.animateToPage(
-                      prevPage,
-                      duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeInOut,
-                    );
-                  }
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          GestureDetector(
+            onTap: widget.onTap,
+            child: Container(
+              height: widget.height ?? 300,
+              width: double.infinity,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: PageView.builder(
+                controller: _pageController,
+                onPageChanged: (page) {
+                  setState(() {
+                    _currentPage = page;
+                  });
+                },
+                itemCount: media.length,
+                itemBuilder: (context, index) {
+                  final item = media[index];
+                  return item.isVideo
+                      ? _buildVideoThumbnail(item.url)
+                      : _buildPropertyThumbnail(item.url);
                 },
               ),
             ),
           ),
-          // Right Arrow
+          // Hover-revealed circular arrows matching .pc-b
+          if (media.length > 1) ...[
+            Positioned(
+              left: 8,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 140),
+                opacity: arrowOpacity,
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.56),
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    icon: const Icon(Icons.chevron_left_rounded,
+                        color: Colors.white, size: 18),
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: () {
+                      _startTimer();
+                      if (_pageController.hasClients) {
+                        final prevPage =
+                            (_currentPage - 1 + media.length) % media.length;
+                        _pageController.animateToPage(
+                          prevPage,
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 8,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 140),
+                opacity: arrowOpacity,
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.56),
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    icon: const Icon(Icons.chevron_right_rounded,
+                        color: Colors.white, size: 18),
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: () {
+                      _startTimer();
+                      if (_pageController.hasClients) {
+                        final nextPage = (_currentPage + 1) % media.length;
+                        _pageController.animateToPage(
+                          nextPage,
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ),
+            // Centered pill dots matching .pc-dots
+            Positioned(
+              bottom: 10,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: List.generate(dotCount, (idx) {
+                  final active = (_currentPage % dotCount) == idx;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    margin: const EdgeInsets.symmetric(horizontal: 2),
+                    width: active ? 16 : 5.5,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: active
+                          ? Colors.white
+                          : Colors.white.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ],
+          // Media counter pill matching .cnt
           Positioned(
+            bottom: 8,
             right: 8,
-            child: Material(
-              color: Colors.black.withOpacity(0.4),
-              shape: const CircleBorder(),
-              child: IconButton(
-                icon: const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 20),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                onPressed: () {
-                  // Reset timer on manual action
-                  _startTimer();
-                  if (_pageController.hasClients) {
-                    final nextPage = (_currentPage + 1) % media.length;
-                    _pageController.animateToPage(
-                      nextPage,
-                      duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeInOut,
-                    );
-                  }
-                },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.68),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.photo_camera_outlined,
+                      size: 11, color: Colors.white),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${_currentPage + 1}/${media.length}',
+                    style: AppShellTokens.inter(
+                      color: Colors.white,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ],
-        // Indicator text (always shown)
-        Positioned(
-          bottom: 8,
-          right: 12,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.6),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              '${_currentPage + 1}/${media.length}',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -8009,4 +7606,32 @@ class PropertyDealClientStore {
       await prefs.remove('$_reqPrefix$requirementId');
     } catch (_) {}
   }
+}
+
+String? _sharedKindLabel(String text) {
+  final cat = text.toLowerCase();
+  if (cat.contains('industrial') || cat.contains('warehouse') || cat.contains('shed') || cat.contains('factory') || cat.contains('godown')) {
+    return 'Industrial';
+  }
+  if (cat.contains('land') || cat.contains('plot')) return 'Plot';
+  if (cat.contains('commercial') || cat.contains('office') || cat.contains('shop') || cat.contains('showroom')) {
+    return 'Commercial';
+  }
+  if (cat.contains('residential') || cat.contains('apartment') || cat.contains('villa') || cat.contains('bhk') || cat.contains('bedroom')) {
+    return 'Residential';
+  }
+  return null;
+}
+
+String _sharedPropertyHeadline(PropertyModel p) {
+  final kind = _sharedKindLabel('${p.categoryName} ${p.propertyTypeName}') ?? _sharedKindLabel(p.title);
+  final type = p.propertyTypeName.trim();
+  final typeOk = type.isNotEmpty && type.toUpperCase() != 'N/A' && !type.toLowerCase().contains('bhk') && !type.toLowerCase().contains('bedroom');
+  if (kind == 'Industrial') return typeOk ? type : 'Industrial';
+  if (kind == 'Plot') return typeOk ? type : 'Plot';
+  if (kind == 'Commercial') return typeOk ? type : 'Commercial';
+  final config = p.configurationName?.trim();
+  if (config != null && config.isNotEmpty) return config;
+  if (p.bedrooms > 0) return '${p.bedrooms} BHK';
+  return typeOk ? type : 'Property';
 }

@@ -1,25 +1,32 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../bloc/users_bloc.dart';
 import '../models/user_model.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../../auth/models/user_model.dart' as auth_model;
 import '../../../core/design_system/tokens/app_colors.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/design_system/tokens/app_spacing.dart';
 import '../../../core/design_system/tokens/app_typography.dart';
-import '../../../core/design_system/tokens/app_shadows.dart';
-import '../../../core/design_system/tokens/app_motion.dart';
 import '../../../core/design_system/widgets/cards.dart';
 import '../../../core/design_system/widgets/buttons.dart';
 import '../../../core/design_system/widgets/inputs.dart';
-import '../../../core/design_system/widgets/dialogs.dart';
 import '../../../core/design_system/widgets/crm_network_image.dart';
 import '../../../core/design_system/widgets/app_status_snackbar.dart';
+import '../../../core/api/api_constants.dart';
 import '../../../core/api/dio_client.dart';
 import '../../../core/search/search_request_gate.dart';
 import '../../../core/api/cloudinary_uploader.dart';
+import '../../properties/models/property_model.dart';
+import '../../properties/repository/properties_repository.dart';
+import '../../properties/services/properties_service.dart';
+import '../../requirements/models/requirement_model.dart';
+import '../../requirements/repository/requirements_repository.dart';
+import '../../requirements/services/requirements_service.dart';
+import '../utils/employee_activity.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:go_router/go_router.dart';
@@ -29,7 +36,12 @@ import '../widgets/employees_ui/employees_tokens.dart';
 import '../widgets/employees_ui/employees_widgets.dart';
 
 class UsersScreen extends StatefulWidget {
-  const UsersScreen({super.key});
+  final int initialTabIndex;
+
+  const UsersScreen({
+    super.key,
+    this.initialTabIndex = 0,
+  });
 
   @override
   State<UsersScreen> createState() => _UsersScreenState();
@@ -47,17 +59,36 @@ class _UsersScreenState extends State<UsersScreen> {
   bool _isUploadingPhoto = false;
 
   /// New_UI filter chips (employees.html). Role uses name match; login maps to status.
-  String _roleChip = ''; // '' | Sales | Telecaller | Admin
+  String _roleChip = ''; // '' | Sales | Telecaller
   String _loginChip = ''; // '' | 1 | 0
   String? _focusedUserId;
+
+  List<PropertyModel> _properties = const [];
+  List<RequirementModel> _requirements = const [];
+  List<Map<String, dynamic>> _followupRows = const [];
+  Map<String, Map<String, dynamic>> _monitorByUserId = const {};
+  bool _loadingWorkload = false;
 
   @override
   void initState() {
     super.initState();
+    _activeTabIndex = widget.initialTabIndex;
     _triggerFetch();
     _fetchPasswordResets();
+    _loadWorkloadMetrics();
     _employeeActionSignature = _currentEmployeeActionSignature();
     PermissionMatrixService.instance.addListener(_onEmployeeActionPermissionsChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant UsersScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTabIndex != oldWidget.initialTabIndex &&
+        widget.initialTabIndex != _activeTabIndex) {
+      setState(() {
+        _activeTabIndex = widget.initialTabIndex;
+      });
+    }
   }
 
   @override
@@ -82,6 +113,221 @@ class _UsersScreenState extends State<UsersScreen> {
     if (!mounted || signature == _employeeActionSignature) return;
     _employeeActionSignature = signature;
     setState(() {});
+  }
+
+  Future<void> _loadWorkloadMetrics() async {
+    final authState = context.read<AuthBloc>().state;
+    if (authState is! Authenticated) return;
+    if (!mounted) return;
+    setState(() => _loadingWorkload = true);
+
+    List<PropertyModel> props = const [];
+    List<RequirementModel> reqs = const [];
+    List<Map<String, dynamic>> followups = const [];
+    final Map<String, Map<String, dynamic>> monitorMap = {};
+
+    try {
+      final resp = await PropertiesService().getProperties(
+        includeDeleted: false,
+      );
+      final data = resp['data'] as Map<String, dynamic>? ?? const {};
+      final list = data['properties'] as List? ?? const [];
+      props = list
+          .whereType<Map>()
+          .map((e) => PropertyModel.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      try {
+        props = await PropertiesRepository().getProperties(
+          refreshFromServer: true,
+          includeDeleted: false,
+        );
+      } catch (_) {}
+    }
+
+    try {
+      final resp = await RequirementsService().getRequirements();
+      final data = resp['data'] as Map<String, dynamic>? ?? const {};
+      final list = data['requirements'] as List? ?? const [];
+      reqs = list
+          .whereType<Map>()
+          .map((e) => RequirementModel.fromJson(Map<String, dynamic>.from(e)))
+          .where((r) => r.status.trim().toLowerCase() != 'bin')
+          .toList();
+    } catch (_) {
+      try {
+        final local = await RequirementsRepository().getRequirements(
+          refreshFromServer: true,
+        );
+        reqs = local
+            .where((r) => r.status.trim().toLowerCase() != 'bin')
+            .toList();
+      } catch (_) {}
+    }
+
+    try {
+      final res = await DioClient.dio.get('/followups');
+      final body = res.data;
+      if (body is Map && body['data'] is Map) {
+        final list = body['data']['followups'] as List? ?? const [];
+        followups = list
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+
+    try {
+      final res = await DioClient.dio.get(ApiConstants.adminAllocationMonitor);
+      final body = res.data;
+      final data = body is Map ? body['data'] : null;
+      if (data is Map) {
+        for (final key in ['telecallers', 'salesTeam']) {
+          final rows = data[key];
+          if (rows is List) {
+            for (final item in rows.whereType<Map>()) {
+              final m = Map<String, dynamic>.from(item);
+              final uid = (m['id'] ?? m['userId'] ?? '').toString().trim();
+              if (uid.isNotEmpty) {
+                monitorMap[uid] = m;
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+    setState(() {
+      _properties = props;
+      _requirements = reqs;
+      _followupRows = followups;
+      _monitorByUserId = monitorMap;
+      _loadingWorkload = false;
+    });
+  }
+
+  EmWorkloadStats _workloadFor(UserModel user) {
+    final mon = _monitorByUserId[user.id];
+    int monInt(List<String> keys) {
+      if (mon == null) return 0;
+      for (final k in keys) {
+        final v = mon[k];
+        if (v is num) return v.toInt();
+        final p = int.tryParse(v?.toString() ?? '');
+        if (p != null) return p;
+      }
+      return 0;
+    }
+
+    final role = user.roleName.trim().toLowerCase();
+    final isSales = role == 'sales';
+    final propsAdded = _properties
+        .where(
+          (p) => isSales
+              ? EmployeeActivity.isPropertyAddedBy(p, user)
+              : EmployeeActivity.belongsToProperty(p, user),
+        )
+        .length;
+
+    bool isFollowupStatus(String statusStr) {
+      final s = statusStr.trim().toLowerCase();
+      return s == 'follow-up' ||
+          s == 'followup' ||
+          s == 're-followup' ||
+          s == 'refollowup' ||
+          s == 'pending';
+    }
+
+    int countOpenFollowups(List<RequirementModel> list) {
+      if (_followupRows.isNotEmpty) {
+        final fromRows = _followupRows.where((row) {
+          final status = (row['status'] ?? '').toString();
+          if (!EmployeeActivity.isOpenFollowupStatus(status)) return false;
+          final actorId =
+              (row['created_by'] ?? row['createdBy'] ?? '').toString();
+          final creator = row['creator'];
+          final actorName = creator is Map
+              ? (creator['full_name'] ?? creator['fullName'])?.toString()
+              : (row['creator_name'] ?? row['creatorName'])?.toString();
+          return EmployeeActivity.matchesActor(
+            user,
+            id: actorId,
+            name: actorName,
+          );
+        }).length;
+        if (fromRows > 0) return fromRows;
+      }
+      return list.where((r) {
+        if (EmployeeActivity.isWon(r) || EmployeeActivity.isRejected(r)) {
+          return false;
+        }
+        return isFollowupStatus(r.status) ||
+            EmployeeActivity.followupAt(r) != null;
+      }).length;
+    }
+
+    if (role == 'telecaller') {
+      final created = _requirements
+          .where((r) => EmployeeActivity.isCreatedBy(r, user))
+          .toList();
+      final passedFromReqs = created
+          .where(
+            (r) =>
+                (r.assignedTo ?? '').trim().isNotEmpty &&
+                r.assignedTo != user.id,
+          )
+          .length;
+
+      final calls = monInt([
+        'totalCalls',
+        'callsThisMonth',
+        'totalAssigned',
+        'allocatedLeads',
+        'currentWorkload',
+      ]);
+      final interested = monInt(['interested', 'callbacks', 'salesTransfers']);
+      final passed = monInt(['salesTransfers', 'passedToSales']);
+      final monCallbacks = monInt(['callbacks']);
+      final fuCount = countOpenFollowups(created);
+
+      return EmWorkloadStats(
+        primary: calls > created.length ? calls : created.length,
+        secondary: interested > 0 ? interested : passedFromReqs,
+        addedLeads: created.length,
+        propertiesAdded: propsAdded,
+        tertiary: fuCount > monCallbacks ? fuCount : monCallbacks,
+        quaternary: passed > 0 ? passed : passedFromReqs,
+      );
+    }
+
+    final owned = _requirements
+        .where(
+          (r) => isSales
+              ? EmployeeActivity.isSalesOwnedLead(r, user)
+              : EmployeeActivity.belongsToRequirement(r, user),
+        )
+        .toList();
+    final addedLeads = _requirements
+        .where((r) => EmployeeActivity.isCreatedBy(r, user))
+        .length;
+    final won = owned.where(EmployeeActivity.isWon).length;
+    final activeReqs = owned
+        .where((r) => !EmployeeActivity.isWon(r) && !EmployeeActivity.isRejected(r))
+        .length;
+    final followupsDue = countOpenFollowups(owned);
+
+    final monTotal = monInt(['totalAssigned', 'allocatedLeads', 'currentWorkload']);
+    final monAlloc = monInt(['currentWorkload', 'allocatedLeads', 'totalAssigned']);
+
+    return EmWorkloadStats(
+      primary: owned.length > monTotal ? owned.length : monTotal,
+      secondary: activeReqs > monAlloc ? activeReqs : monAlloc,
+      addedLeads: addedLeads,
+      propertiesAdded: propsAdded,
+      tertiary: followupsDue,
+      quaternary: won,
+    );
   }
 
   Future<void> _fetchPasswordResets() async {
@@ -126,7 +372,7 @@ class _UsersScreenState extends State<UsersScreen> {
     );
   }
 
-  void _showAddEditUserDialog([UserModel? user]) {
+  void _showAddEditUserDialog([UserModel? user, String? initialRoleName]) {
     final isEditing = user != null;
     final formKey = GlobalKey<FormState>();
 
@@ -171,464 +417,636 @@ class _UsersScreenState extends State<UsersScreen> {
         }
 
         if (localSelectedRoleId == null && roles.isNotEmpty) {
-          localSelectedRoleId = roles.any((r) => r.id == user?.roleId)
+          if (initialRoleName != null) {
+            final match = roles.where(
+              (r) => r.name.toLowerCase() == initialRoleName.toLowerCase(),
+            );
+            if (match.isNotEmpty) {
+              localSelectedRoleId = match.first.id;
+            }
+          }
+          localSelectedRoleId ??= roles.any((r) => r.id == user?.roleId)
               ? user?.roleId
               : roles.first.id;
         }
 
         return StatefulBuilder(
           builder: (context, setState) {
+            final isDark = EmTokens.isDark(context);
             final double screenWidth = MediaQuery.of(context).size.width;
             final bool isMobile = screenWidth < 600;
 
-            return Dialog(
-              backgroundColor: CRMColors.surfaceElevatedOf(context),
-              elevation: 8,
-              shadowColor: CRMColors.shadow,
-              insetPadding: isMobile
-                  ? const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24.0)
-                  : const EdgeInsets.symmetric(
-                      horizontal: 40.0,
-                      vertical: 24.0,
+            InputDecoration fieldDecoration({
+              String? hintText,
+              Widget? suffixIcon,
+            }) {
+              return InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: AppShellTokens.surface(isDark),
+                hintText: hintText,
+                hintStyle: AppShellTokens.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                  color: EmTokens.muted(context),
+                ),
+                suffixIcon: suffixIcon,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide(color: EmTokens.line(context)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide(color: EmTokens.line(context)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: const BorderSide(
+                    color: EmTokens.greenBright,
+                    width: 1.4,
+                  ),
+                ),
+                errorBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: const BorderSide(color: EmTokens.red),
+                ),
+              );
+            }
+
+            Widget labeledField({
+              required String label,
+              required Widget child,
+            }) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: AppShellTokens.inter(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: EmTokens.ink2(context),
                     ),
+                  ),
+                  const SizedBox(height: 5),
+                  child,
+                ],
+              );
+            }
+
+            Widget buildTwoColRow(Widget left, Widget right) {
+              if (isMobile) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    left,
+                    const SizedBox(height: 12),
+                    right,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: left),
+                  const SizedBox(width: 12),
+                  Expanded(child: right),
+                ],
+              );
+            }
+
+            return Dialog(
+              backgroundColor: AppShellTokens.surface(isDark),
+              elevation: 16,
+              shadowColor: Colors.black.withValues(alpha: 0.35),
+              insetPadding: isMobile
+                  ? const EdgeInsets.symmetric(horizontal: 14, vertical: 20)
+                  : const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(
-                  isMobile ? CRMBorderRadius.m : CRMBorderRadius.dialog,
-                ),
-                side: BorderSide(
-                  color: CRMColors.borderOf(context).withValues(alpha: 0.5),
-                  width: 0.5,
-                ),
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: EmTokens.line(context)),
               ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxWidth: isMobile ? double.infinity : 500,
+                  maxWidth: isMobile ? double.infinity : 540,
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(CRMSpacing.l),
-                  child: Form(
-                    key: formKey,
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Modal Header (.pkf-dh)
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(22, 20, 18, 14),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: EmTokens.line(context)),
+                        ),
+                      ),
+                      child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            isEditing
-                                ? "Edit User Account"
-                                : "Add User Account",
-                            style: CRMTypography.sectionTitle.copyWith(
-                              color: CRMColors.text,
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppShellTokens.emeraldBgDark
+                                  : AppShellTokens.emeraldBg,
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                            child: Icon(
+                              isEditing
+                                  ? Icons.edit_outlined
+                                  : Icons.person_outline_rounded,
+                              size: 20,
+                              color: isDark
+                                  ? AppShellTokens.emeraldLightText
+                                  : EmTokens.green,
                             ),
                           ),
-                          const SizedBox(height: CRMSpacing.xs),
-                          Text(
-                            isEditing
-                                ? "Modify the system credentials and role permissions."
-                                : "Create new employee logins for the NB Realty system.",
-                            style: CRMTypography.caption.copyWith(
-                              color: CRMColors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: CRMSpacing.l),
-
-                          // Profile Photo Picker Avatar
-                          Align(
-                            alignment: Alignment.center,
-                            child: Stack(
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Container(
-                                  width: 90,
-                                  height: 90,
-                                  decoration: BoxDecoration(
-                                    color: CRMColors.backgroundOf(context),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: CRMColors.borderOf(
-                                        context,
-                                      ).withValues(alpha: 0.6),
-                                      width: 2,
-                                    ),
-                                    boxShadow: CRMShadows.soft,
-                                  ),
-                                  child: ClipOval(
-                                    child: _isUploadingPhoto
-                                        ? Center(
-                                            child: SizedBox(
-                                              width: 24,
-                                              height: 24,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2.5,
-                                                color: CRMColors.primary,
-                                              ),
-                                            ),
-                                          )
-                                        : (uploadedPhotoUrl != null &&
-                                              uploadedPhotoUrl!.isNotEmpty)
-                                        ? CrmNetworkImage(
-                                            url: uploadedPhotoUrl!,
-                                            fit: BoxFit.cover,
-                                            width: 90,
-                                            height: 90,
-                                            cacheLogicalWidth: 90,
-                                            error: (context) => Icon(
-                                              Icons.person_rounded,
-                                              size: 48,
-                                              color: CRMColors.textMuted,
-                                            ),
-                                          )
-                                        : Icon(
-                                            Icons.person_rounded,
-                                            size: 48,
-                                            color: CRMColors.textMuted,
-                                          ),
+                                Text(
+                                  isEditing
+                                      ? 'Edit details · ${user.fullName}'
+                                      : 'Add employee',
+                                  style: AppShellTokens.inter(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: EmTokens.ink(context),
                                   ),
                                 ),
-                                Positioned(
-                                  bottom: 0,
-                                  right: 0,
-                                  child: MouseRegion(
-                                    cursor: SystemMouseCursors.click,
-                                    child: GestureDetector(
-                                      onTap: _isUploadingPhoto
-                                          ? null
-                                          : () => _pickAndUploadPhoto(
-                                              setState,
-                                              (url) {
-                                                setState(() {
-                                                  uploadedPhotoUrl = url;
-                                                });
-                                              },
-                                            ),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(6),
-                                        decoration: BoxDecoration(
-                                          color: CRMColors.primary,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(
-                                          Icons.camera_alt_rounded,
-                                          size: 14,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  isEditing
+                                      ? 'Modify their profile, role, and login credentials.'
+                                      : 'They get a login and start receiving work based on Lead Allocation rules.',
+                                  style: AppShellTokens.inter(
+                                    fontSize: 12.5,
+                                    height: 1.45,
+                                    color: EmTokens.muted(context),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: CRMSpacing.m),
-
-                          // Full Name Input
-                          CRMTextField(
-                            controller: nameController,
-                            labelText: 'Full Name *',
-                            hintText: 'Enter complete name',
-                            prefixIcon: Icons.person_rounded,
-                            validator: (val) =>
-                                val == null || val.trim().isEmpty
-                                ? "Full name required"
-                                : null,
-                          ),
-                          const SizedBox(height: CRMSpacing.m),
-
-                          // Email Input
-                          CRMTextField(
-                            controller: emailController,
-                            labelText: 'Email Address *',
-                            hintText: 'user@nbrealty.com',
-                            prefixIcon: Icons.email_rounded,
-                            keyboardType: TextInputType.emailAddress,
-                            validator: (val) =>
-                                val == null || val.trim().isEmpty
-                                ? "Email required"
-                                : null,
-                          ),
-                          const SizedBox(height: CRMSpacing.m),
-
-                          // Mobile Phone
-                          CRMTextField(
-                            controller: mobileController,
-                            labelText: 'Phone Number',
-                            hintText: 'e.g. 9876543210',
-                            prefixIcon: Icons.phone_rounded,
-                            keyboardType: TextInputType.phone,
-                            validator: (val) {
-                              final digits = (val ?? '').replaceAll(
-                                RegExp(r'\D'),
-                                '',
-                              );
-                              if (digits.isEmpty) {
-                                return 'Phone number required';
-                              }
-                              if (digits.length != 10) {
-                                return 'Enter a valid 10-digit mobile';
-                              }
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: CRMSpacing.m),
-
-                          // Password Input with Show/Hide Eye Toggle
-                          CRMTextField(
-                            controller: passwordController,
-                            labelText: isEditing
-                                ? "New Password (Optional)"
-                                : "Password *",
-                            hintText: 'Min 8 characters',
-                            prefixIcon: Icons.lock_rounded,
-                            obscureText: obscurePassword,
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                obscurePassword
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                                color: CRMColors.textMuted,
-                                size: 20,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  obscurePassword = !obscurePassword;
-                                });
-                              },
-                            ),
-                            validator: (val) {
-                              if (!isEditing && (val == null || val.isEmpty)) {
-                                return "Password required";
-                              }
-                              if (val != null &&
-                                  val.isNotEmpty &&
-                                  val.length < 6) {
-                                return "Password must be at least 6 characters";
-                              }
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: CRMSpacing.m),
-
-                          // Role Selector
-                          if (roles.isEmpty) ...[
-                            Text(
-                              'System Role *',
-                              style: CRMTypography.bodyMedium.copyWith(
-                                color: CRMColors.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: CRMSpacing.xs),
-                            Container(
-                              padding: const EdgeInsets.all(CRMSpacing.m),
+                          const SizedBox(width: 8),
+                          InkWell(
+                            onTap: () => Navigator.pop(dialogContext),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              width: 32,
+                              height: 32,
                               decoration: BoxDecoration(
-                                color: CRMColors.danger.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(
-                                  CRMBorderRadius.input,
-                                ),
-                                border: Border.all(
-                                  color: CRMColors.danger.withValues(
-                                    alpha: 0.5,
-                                  ),
-                                ),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: EmTokens.line(context)),
                               ),
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.error_outline_rounded,
-                                    color: CRMColors.danger,
-                                  ),
-                                  const SizedBox(width: CRMSpacing.s),
-                                  Expanded(
-                                    child: Text(
-                                      'No roles loaded. Please close and reopen this page.',
-                                      style: CRMTypography.body.copyWith(
-                                        color: CRMColors.danger,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                              child: Icon(
+                                Icons.close_rounded,
+                                size: 17,
+                                color: EmTokens.muted(context),
                               ),
                             ),
-                            const SizedBox(height: CRMSpacing.xl),
-                          ] else ...[
-                            Text(
-                              'System Role *',
-                              style: CRMTypography.bodyMedium.copyWith(
-                                color: CRMColors.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: CRMSpacing.xs),
-                            DropdownButtonFormField<String>(
-                              initialValue: localSelectedRoleId,
-                              dropdownColor: CRMColors.cardBgOf(context),
-                              style: CRMTypography.body.copyWith(
-                                color: CRMColors.textOf(context),
-                              ),
-                              decoration: InputDecoration(
-                                prefixIcon: Icon(
-                                  Icons.admin_panel_settings_rounded,
-                                  color: CRMColors.textMutedOf(context),
-                                ),
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: CRMSpacing.m,
-                                  vertical: CRMSpacing.s,
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(
-                                    CRMBorderRadius.input,
-                                  ),
-                                  borderSide: BorderSide(
-                                    color: CRMColors.borderOf(
-                                      context,
-                                    ).withValues(alpha: 0.6),
-                                  ),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(
-                                    CRMBorderRadius.input,
-                                  ),
-                                  borderSide: BorderSide(
-                                    color: CRMColors.borderOf(
-                                      context,
-                                    ).withValues(alpha: 0.6),
-                                  ),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(
-                                    CRMBorderRadius.input,
-                                  ),
-                                  borderSide: BorderSide(
-                                    color: CRMColors.primaryOf(context),
-                                    width: 1.5,
-                                  ),
-                                ),
-                              ),
-                              items: roles.map((r) {
-                                return DropdownMenuItem<String>(
-                                  value: r.id,
-                                  child: Text(r.name),
-                                );
-                              }).toList(),
-                              validator: (val) {
-                                if (val == null || val.isEmpty) {
-                                  return 'System role is required';
-                                }
-                                return null;
-                              },
-                              onChanged: (val) {
-                                setState(() {
-                                  localSelectedRoleId = val;
-                                });
-                              },
-                            ),
-                            const SizedBox(height: CRMSpacing.xl),
-                          ],
-
-                          // Action Buttons
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              CRMButton(
-                                label: 'Cancel',
-                                variant: CRMButtonVariant.outline,
-                                onPressed: () => Navigator.pop(dialogContext),
-                              ),
-                              const SizedBox(width: CRMSpacing.s),
-                              CRMButton(
-                                label: isEditing
-                                    ? 'Save Changes'
-                                    : 'Create Account',
-                                onPressed: roles.isEmpty
-                                    ? null
-                                    : () {
-                                        if (formKey.currentState?.validate() ??
-                                            false) {
-                                          final String inputMobile =
-                                              mobileController.text.trim();
-                                          final String cleanInputMobile =
-                                              inputMobile.replaceAll(
-                                                RegExp(r'\D'),
-                                                '',
-                                              );
-
-                                          if (!isEditing) {
-                                            final usersState = context
-                                                .read<UsersBloc>()
-                                                .state;
-                                            if (usersState is UsersLoaded) {
-                                              final exists = usersState.users
-                                                  .any((u) {
-                                                    final cleanUserMobile =
-                                                        (u.mobile ?? '')
-                                                            .replaceAll(
-                                                              RegExp(r'\D'),
-                                                              '',
-                                                            );
-                                                    return cleanUserMobile ==
-                                                        cleanInputMobile;
-                                                  });
-                                              if (exists) {
-                                                AppStatusSnackBar.show(
-                                                  context,
-                                                  message: 'A sales user with this mobile number already exists.',
-                                                  isSuccess: false,
-                                                );
-                                                return;
-                                              }
-
-                                              final emailExists = usersState.users
-                                                  .any((u) => u.email.trim().toLowerCase() == emailController.text.trim().toLowerCase());
-                                              if (emailExists) {
-                                                AppStatusSnackBar.show(
-                                                  context,
-                                                  message: 'A sales user with this email address already exists.',
-                                                  isSuccess: false,
-                                                );
-                                                return;
-                                              }
-                                            }
-                                          }
-
-                                          final userData = {
-                                            'full_name': nameController.text
-                                                .trim(),
-                                            'email': emailController.text
-                                                .trim(),
-                                            'mobile': inputMobile,
-                                            'role_id': localSelectedRoleId,
-                                            'profile_photo': uploadedPhotoUrl,
-                                          };
-
-                                          if (passwordController
-                                              .text
-                                              .isNotEmpty) {
-                                            userData['password'] =
-                                                passwordController.text;
-                                          }
-
-                                          if (isEditing) {
-                                            context.read<UsersBloc>().add(
-                                              UpdateUserRequested(
-                                                id: user.id,
-                                                userData: userData,
-                                              ),
-                                            );
-                                          } else {
-                                            context.read<UsersBloc>().add(
-                                              CreateUserRequested(
-                                                userData: userData,
-                                              ),
-                                            );
-                                          }
-
-                                          Navigator.pop(dialogContext);
-                                        }
-                                      },
-                              ),
-                            ],
                           ),
                         ],
                       ),
                     ),
-                  ),
+
+                    // Scrollable Form Body (.pkf-db)
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+                        child: Form(
+                          key: formKey,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Employee Profile Photo Add Option
+                              Center(
+                                child: Column(
+                                  children: [
+                                    Stack(
+                                      children: [
+                                        Container(
+                                          width: 82,
+                                          height: 82,
+                                          decoration: BoxDecoration(
+                                            color: EmTokens.headerRowBg(context),
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: EmTokens.line(context),
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: ClipOval(
+                                            child: _isUploadingPhoto
+                                                ? const Center(
+                                                    child: SizedBox(
+                                                      width: 22,
+                                                      height: 22,
+                                                      child: CircularProgressIndicator(
+                                                        strokeWidth: 2.2,
+                                                        color: EmTokens.green,
+                                                      ),
+                                                    ),
+                                                  )
+                                                : (uploadedPhotoUrl != null &&
+                                                        uploadedPhotoUrl!.isNotEmpty)
+                                                    ? CrmNetworkImage(
+                                                        url: uploadedPhotoUrl!,
+                                                        fit: BoxFit.cover,
+                                                        width: 82,
+                                                        height: 82,
+                                                        cacheLogicalWidth: 82,
+                                                        error: (context) => Icon(
+                                                          Icons.person_rounded,
+                                                          size: 42,
+                                                          color: EmTokens.muted(context),
+                                                        ),
+                                                      )
+                                                    : Icon(
+                                                        Icons.person_rounded,
+                                                        size: 42,
+                                                        color: EmTokens.muted(context),
+                                                      ),
+                                          ),
+                                        ),
+                                        Positioned(
+                                          bottom: 0,
+                                          right: 0,
+                                          child: MouseRegion(
+                                            cursor: SystemMouseCursors.click,
+                                            child: GestureDetector(
+                                              onTap: _isUploadingPhoto
+                                                  ? null
+                                                  : () => _pickAndUploadPhoto(
+                                                        setState,
+                                                        (url) {
+                                                          setState(() {
+                                                            uploadedPhotoUrl = url;
+                                                          });
+                                                        },
+                                                      ),
+                                              child: Container(
+                                                padding: const EdgeInsets.all(6),
+                                                decoration: BoxDecoration(
+                                                  color: EmTokens.green,
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: AppShellTokens.surface(isDark),
+                                                    width: 2,
+                                                  ),
+                                                ),
+                                                child: const Icon(
+                                                  Icons.camera_alt_rounded,
+                                                  size: 13,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Employee profile photo',
+                                      style: AppShellTokens.inter(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: EmTokens.muted(context),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+
+                              // Row 1: Full name * | Role *
+                              buildTwoColRow(
+                                labeledField(
+                                  label: 'Full name *',
+                                  child: TextFormField(
+                                    controller: nameController,
+                                    style: AppShellTokens.inter(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      color: EmTokens.ink(context),
+                                    ),
+                                    decoration: fieldDecoration(
+                                      hintText: 'Enter complete name',
+                                    ),
+                                    validator: (val) =>
+                                        val == null || val.trim().isEmpty
+                                            ? 'Full name required'
+                                            : null,
+                                  ),
+                                ),
+                                labeledField(
+                                  label: 'Role *',
+                                  child: roles.isEmpty
+                                      ? Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 10,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: EmTokens.redBg,
+                                            borderRadius: BorderRadius.circular(9),
+                                            border: Border.all(
+                                              color: EmTokens.red.withValues(alpha: 0.4),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'No roles loaded',
+                                            style: AppShellTokens.inter(
+                                              fontSize: 12.5,
+                                              color: EmTokens.redText,
+                                            ),
+                                          ),
+                                        )
+                                      : EmSelectDropdown<String>(
+                                          value: localSelectedRoleId,
+                                          hintText: 'Select role',
+                                          options: roles
+                                              .map(
+                                                (r) => EmSelectOption<String>(
+                                                  value: r.id,
+                                                  label: r.name,
+                                                ),
+                                              )
+                                              .toList(),
+                                          validator: (val) {
+                                            if (val == null || val.isEmpty) {
+                                              return 'System role is required';
+                                            }
+                                            return null;
+                                          },
+                                          onChanged: (val) {
+                                            setState(() {
+                                              localSelectedRoleId = val;
+                                            });
+                                          },
+                                        ),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+
+                              // Row 2: Email (login ID) * | Mobile *
+                              buildTwoColRow(
+                                labeledField(
+                                  label: 'Email (login ID) *',
+                                  child: TextFormField(
+                                    controller: emailController,
+                                    keyboardType: TextInputType.emailAddress,
+                                    style: AppShellTokens.inter(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      color: EmTokens.ink(context),
+                                    ),
+                                    decoration: fieldDecoration(
+                                      hintText: 'user@nbrealty.com',
+                                    ),
+                                    validator: (val) =>
+                                        val == null || val.trim().isEmpty
+                                            ? 'Email required'
+                                            : null,
+                                  ),
+                                ),
+                                labeledField(
+                                  label: 'Mobile *',
+                                  child: TextFormField(
+                                    controller: mobileController,
+                                    keyboardType: TextInputType.phone,
+                                    style: AppShellTokens.inter(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      color: EmTokens.ink(context),
+                                    ),
+                                    decoration: fieldDecoration(
+                                      hintText: 'e.g. 9876543210',
+                                    ),
+                                    validator: (val) {
+                                      final digits = (val ?? '').replaceAll(
+                                        RegExp(r'\D'),
+                                        '',
+                                      );
+                                      if (digits.isEmpty) {
+                                        return 'Phone number required';
+                                      }
+                                      if (digits.length != 10) {
+                                        return 'Enter a valid 10-digit mobile';
+                                      }
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+
+                              // Row 3: Password * (renamed from Temporary password; Works on / Max leads / Login access removed)
+                              labeledField(
+                                label: isEditing
+                                    ? 'New Password (Optional)'
+                                    : 'Password *',
+                                child: TextFormField(
+                                  controller: passwordController,
+                                  obscureText: obscurePassword,
+                                  style: AppShellTokens.inter(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: EmTokens.ink(context),
+                                  ),
+                                  decoration: fieldDecoration(
+                                    hintText: 'Min 8 characters',
+                                    suffixIcon: IconButton(
+                                      icon: Icon(
+                                        obscurePassword
+                                            ? Icons.visibility_off_outlined
+                                            : Icons.visibility_outlined,
+                                        color: EmTokens.muted(context),
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          obscurePassword = !obscurePassword;
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                  validator: (val) {
+                                    if (!isEditing && (val == null || val.isEmpty)) {
+                                      return 'Password required';
+                                    }
+                                    if (val != null &&
+                                        val.isNotEmpty &&
+                                        val.length < 6) {
+                                      return 'Password must be at least 6 characters';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Modal Footer (.pkf-df)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 14,
+                      ),
+                      decoration: BoxDecoration(
+                        color: EmTokens.headerRowBg(context),
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(16),
+                        ),
+                        border: Border(
+                          top: BorderSide(color: EmTokens.line(context)),
+                        ),
+                      ),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 38),
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              backgroundColor: AppShellTokens.surface(isDark),
+                              side: BorderSide(color: EmTokens.line(context)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                            ),
+                            onPressed: () => Navigator.pop(dialogContext),
+                            child: Text(
+                              'Cancel',
+                              style: AppShellTokens.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: EmTokens.ink(context),
+                              ),
+                            ),
+                          ),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: EmTokens.green,
+                              minimumSize: const Size(0, 38),
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                            ),
+                            onPressed: roles.isEmpty
+                                ? null
+                                : () {
+                                    if (formKey.currentState?.validate() ?? false) {
+                                      final String inputMobile =
+                                          mobileController.text.trim();
+                                      final String cleanInputMobile =
+                                          inputMobile.replaceAll(
+                                            RegExp(r'\D'),
+                                            '',
+                                          );
+
+                                      if (!isEditing) {
+                                        final usersState =
+                                            context.read<UsersBloc>().state;
+                                        if (usersState is UsersLoaded) {
+                                          final exists = usersState.users.any((u) {
+                                            final cleanUserMobile =
+                                                (u.mobile ?? '').replaceAll(
+                                                  RegExp(r'\D'),
+                                                  '',
+                                                );
+                                            return cleanUserMobile ==
+                                                cleanInputMobile;
+                                          });
+                                          if (exists) {
+                                            showEmToast(
+                                              context,
+                                              'A user with this mobile number already exists.',
+                                              isError: true,
+                                            );
+                                            return;
+                                          }
+
+                                          final emailExists = usersState.users.any(
+                                            (u) =>
+                                                u.email.trim().toLowerCase() ==
+                                                emailController.text
+                                                    .trim()
+                                                    .toLowerCase(),
+                                          );
+                                          if (emailExists) {
+                                            showEmToast(
+                                              context,
+                                              'A user with this email address already exists.',
+                                              isError: true,
+                                            );
+                                            return;
+                                          }
+                                        }
+                                      }
+
+                                      final userData = {
+                                        'full_name': nameController.text.trim(),
+                                        'email': emailController.text.trim(),
+                                        'mobile': inputMobile,
+                                        'role_id': localSelectedRoleId,
+                                        'profile_photo': uploadedPhotoUrl,
+                                      };
+
+                                      if (passwordController.text.isNotEmpty) {
+                                        userData['password'] =
+                                            passwordController.text;
+                                      }
+
+                                      if (isEditing) {
+                                        context.read<UsersBloc>().add(
+                                          UpdateUserRequested(
+                                            id: user.id,
+                                            userData: userData,
+                                          ),
+                                        );
+                                      } else {
+                                        context.read<UsersBloc>().add(
+                                          CreateUserRequested(
+                                            userData: userData,
+                                          ),
+                                        );
+                                      }
+
+                                      Navigator.pop(dialogContext);
+                                    }
+                                  },
+                            child: Text(
+                              isEditing ? 'Save changes' : 'Add employee',
+                              style: AppShellTokens.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             );
@@ -639,11 +1057,137 @@ class _UsersScreenState extends State<UsersScreen> {
   }
 
   void _showDeleteConfirmDialog(UserModel user) async {
-    final confirmed = await CRMDialogs.showDeleteConfirmation(
-      context,
-      title: "Confirm Deletion",
-      content:
-          "Are you sure you want to delete ${user.fullName}? This user will be permanently removed from the system.",
+    final isDark = EmTokens.isDark(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: AppShellTokens.surface(isDark),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 20, 16, 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? AppShellTokens.dangerBgDark
+                            : AppShellTokens.dangerBg,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: isDark
+                            ? AppShellTokens.dangerLightText
+                            : AppShellTokens.danger,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Remove ${user.fullName}?',
+                            style: AppShellTokens.inter(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: EmTokens.ink(context),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'They lose login access immediately. Their history stays in reports.',
+                            style: AppShellTokens.inter(
+                              fontSize: 12.5,
+                              height: 1.45,
+                              color: EmTokens.muted(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      tooltip: 'Close',
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 14,
+                ),
+                decoration: BoxDecoration(
+                  color: EmTokens.headerRowBg(context),
+                  borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(16),
+                  ),
+                  border: Border(
+                    top: BorderSide(color: EmTokens.line(context)),
+                  ),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        side: BorderSide(color: EmTokens.line(context)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                      ),
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      child: Text(
+                        'Cancel',
+                        style: AppShellTokens.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: EmTokens.ink(context),
+                        ),
+                      ),
+                    ),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppShellTokens.danger,
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                      ),
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: Text(
+                        'Remove employee',
+                        style: AppShellTokens.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
     if (confirmed == true && mounted) {
       context.read<UsersBloc>().add(DeleteUserRequested(id: user.id));
@@ -715,64 +1259,56 @@ class _UsersScreenState extends State<UsersScreen> {
     }
 
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: EmTokens.pageBg(context),
       body: BlocListener<UsersBloc, UsersState>(
         listener: (context, state) {
           if (!mounted) return;
           if (state is UsersOperationSuccess) {
-            AppStatusSnackBar.show(
-              context,
-              message: state.message,
-              isSuccess: true,
-            );
+            showEmToast(context, state.message);
             _triggerFetch();
             _fetchPasswordResets();
           } else if (state is UsersError) {
-            AppStatusSnackBar.show(
+            showEmToast(
               context,
-              message: "Error: ${state.message}",
-              isSuccess: false,
+              'Error: ${state.message}',
+              isError: true,
             );
           }
         },
         child: SingleChildScrollView(
           clipBehavior: Clip.hardEdge,
-          padding: EdgeInsets.all(isMobile ? CRMSpacing.m : CRMSpacing.l),
+          padding: EdgeInsets.fromLTRB(
+            isMobile ? 16 : 24,
+            isMobile ? 14 : 20,
+            isMobile ? 16 : 24,
+            28,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildPageHeader(),
-              const SizedBox(height: CRMSpacing.l),
-              _buildStatisticsRow(),
-              const SizedBox(height: CRMSpacing.m),
-              _buildLoginOffBanner(),
+              EmEntranceItem(index: 0, child: _buildPageHeader()),
+              const SizedBox(height: 18),
+              EmEntranceItem(index: 1, child: _buildStatisticsRow()),
+              const SizedBox(height: 14),
+              EmEntranceItem(index: 2, child: _buildLoginOffBanner()),
+              const SizedBox(height: 14),
               if (authState is Authenticated &&
-                  (authState.user.role == 'Super Admin' || authState.user.role == 'Admin') &&
-                  _can('page.employees.tree')) ...[
-                const SizedBox(height: CRMSpacing.s),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: OutlinedButton.icon(
-                    onPressed: () => context.go('/users/tree'),
-                    icon: const Icon(Icons.account_tree_rounded, size: 18),
-                    label: Text(authState.user.role == 'Super Admin' ? 'User Tree' : 'Employee Tree'),
-                  ),
-                ),
-              ],
-              const SizedBox(height: CRMSpacing.m),
-              if (authState is Authenticated &&
-                  (authState.user.role == 'Super Admin' || authState.user.role == 'Admin')) ...[
-                _buildTabBar(),
-                const SizedBox(height: CRMSpacing.m),
+                  (authState.user.role == 'Super Admin' ||
+                      authState.user.role == 'Admin')) ...[
+                EmEntranceItem(index: 3, child: _buildTabBar()),
+                const SizedBox(height: 16),
               ],
               if (_activeTabIndex == 1)
-                _buildPasswordResetsTabContent()
+                EmEntranceItem(
+                  index: 4,
+                  child: _buildPasswordResetsTabContent(),
+                )
               else ...[
-                _buildSearchAndFiltersCard(),
-                const SizedBox(height: CRMSpacing.l),
-                _buildEmployeesBody(),
-                const SizedBox(height: CRMSpacing.l),
-                _buildRoleSummaries(),
+                EmEntranceItem(index: 4, child: _buildSearchAndFiltersCard()),
+                const SizedBox(height: 16),
+                EmEntranceItem(index: 5, child: _buildEmployeesBody()),
+                const SizedBox(height: 18),
+                EmEntranceItem(index: 6, child: _buildRoleSummaries()),
               ],
             ],
           ),
@@ -846,7 +1382,12 @@ class _UsersScreenState extends State<UsersScreen> {
 
   Widget _buildPageHeader() {
     final authState = context.read<AuthBloc>().state;
-    final isSuperAdmin = authState is Authenticated && authState.user.role == 'Super Admin';
+    final isSuperAdmin =
+        authState is Authenticated && authState.user.role == 'Super Admin';
+    final canTree = authState is Authenticated &&
+        (authState.user.role == 'Super Admin' ||
+            authState.user.role == 'Admin') &&
+        _can('page.employees.tree');
     final canLeadAlloc = _can('page.lead_allocation');
     final narrow = MediaQuery.of(context).size.width < 900;
 
@@ -855,41 +1396,95 @@ class _UsersScreenState extends State<UsersScreen> {
       children: [
         Text(
           isSuperAdmin ? 'Users' : 'Employees',
-          style: CRMTypography.pageTitle.copyWith(color: EmTokens.ink(context)),
+          style: AppShellTokens.inter(
+            fontSize: 26,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+            color: EmTokens.ink(context),
+          ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 2),
         Text(
           'Your team, their roles, who can log in, and the work each person is carrying.',
-          style: CRMTypography.body.copyWith(color: EmTokens.muted(context), fontSize: 13.5),
+          style: AppShellTokens.inter(
+            fontSize: 13,
+            color: EmTokens.muted(context),
+          ),
         ),
       ],
     );
 
     final actions = Wrap(
-      spacing: 8,
+      spacing: 10,
       runSpacing: 8,
       alignment: narrow ? WrapAlignment.start : WrapAlignment.end,
       children: [
+        if (canTree)
+          OutlinedButton.icon(
+            onPressed: () => context.go('/users/tree'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 38),
+              foregroundColor: EmTokens.ink(context),
+              backgroundColor: EmTokens.panelBg(context),
+              side: BorderSide(color: EmTokens.line(context)),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
+            ),
+            icon: const Icon(Icons.account_tree_rounded, size: 16),
+            label: Text(
+              isSuperAdmin ? 'User Tree' : 'Employee Tree',
+              style: AppShellTokens.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: EmTokens.ink(context),
+              ),
+            ),
+          ),
         if (canLeadAlloc)
           OutlinedButton(
             onPressed: () => context.go('/admin/lead-allocation'),
             style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 38),
               foregroundColor: EmTokens.ink(context),
+              backgroundColor: EmTokens.panelBg(context),
               side: BorderSide(color: EmTokens.line(context)),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
             ),
-            child: const Text('Lead allocation rules'),
+            child: Text(
+              'Lead allocation rules',
+              style: AppShellTokens.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: EmTokens.ink(context),
+              ),
+            ),
           ),
         if (_can('page.employees.add'))
           FilledButton.icon(
             onPressed: () => _showAddEditUserDialog(),
             style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 38),
               backgroundColor: EmTokens.green,
               foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
             ),
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('Add Employee'),
+            icon: const Icon(Icons.add_rounded, size: 17),
+            label: Text(
+              'Add Employee',
+              style: AppShellTokens.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
           ),
       ],
     );
@@ -922,7 +1517,6 @@ class _UsersScreenState extends State<UsersScreen> {
         var canLogin = 0;
         var sales = 0;
         var tele = 0;
-        var admins = 0;
         List<RoleModel> roles = const [];
 
         if (state is UsersLoaded) {
@@ -932,11 +1526,10 @@ class _UsersScreenState extends State<UsersScreen> {
           canLogin = list.where((u) => u.isActive).length;
           sales = list.where((u) => u.roleName.toLowerCase() == 'sales').length;
           tele = list.where((u) => u.roleName.toLowerCase() == 'telecaller').length;
-          admins = list.where((u) => u.roleName.toLowerCase() == 'admin').length;
         }
 
         final width = MediaQuery.of(context).size.width;
-        final columns = width >= 1200 ? 5 : (width >= 800 ? 3 : 2);
+        final columns = width >= 900 ? 4 : 2;
         final gap = 11.0;
 
         final cards = [
@@ -971,14 +1564,6 @@ class _UsersScreenState extends State<UsersScreen> {
             dot: EmTokens.violet,
             selected: _roleChip == 'Telecaller',
             onTap: () => _applyFilters(roleChip: 'Telecaller', loginChip: '', roles: roles),
-          ),
-          EmKpiCard(
-            label: 'Administrators',
-            value: '$admins',
-            hint: 'Besides Propkart Admin',
-            dot: EmTokens.red,
-            selected: _roleChip == 'Admin',
-            onTap: () => _applyFilters(roleChip: 'Admin', loginChip: '', roles: roles),
           ),
         ];
 
@@ -1026,12 +1611,14 @@ class _UsersScreenState extends State<UsersScreen> {
     return BlocBuilder<UsersBloc, UsersState>(
       builder: (context, state) {
         final roles = state is UsersLoaded ? state.roles : <RoleModel>[];
-        final list = state is UsersLoaded ? _teamWithoutSelf(state.users) : <UserModel>[];
-        final salesN = list.where((u) => u.roleName.toLowerCase() == 'sales').length;
-        final teleN = list.where((u) => u.roleName.toLowerCase() == 'telecaller').length;
-        final adminN = list.where((u) => u.roleName.toLowerCase() == 'admin').length;
+        final list =
+            state is UsersLoaded ? _teamWithoutSelf(state.users) : <UserModel>[];
+        final salesN =
+            list.where((u) => u.roleName.toLowerCase() == 'sales').length;
+        final teleN =
+            list.where((u) => u.roleName.toLowerCase() == 'telecaller').length;
 
-        return Wrap(
+        final chips = Wrap(
           spacing: 8,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -1054,13 +1641,12 @@ class _UsersScreenState extends State<UsersScreen> {
               selected: _roleChip == 'Telecaller',
               onTap: () => _applyRoleChip('Telecaller', roles),
             ),
-            EmFilterChip(
-              label: 'Admins',
-              count: '$adminN',
-              selected: _roleChip == 'Admin',
-              onTap: () => _applyRoleChip('Admin', roles),
+            Container(
+              width: 1,
+              height: 24,
+              color: EmTokens.line(context),
+              margin: const EdgeInsets.symmetric(horizontal: 4),
             ),
-            Container(width: 1, height: 24, color: EmTokens.line(context), margin: const EdgeInsets.symmetric(horizontal: 4)),
             EmFilterChip(
               label: 'Any login',
               selected: _loginChip.isEmpty,
@@ -1076,46 +1662,94 @@ class _UsersScreenState extends State<UsersScreen> {
               selected: _loginChip == '0',
               onTap: () => _applyLoginChip('0'),
             ),
-            SizedBox(
-              width: (MediaQuery.sizeOf(context).width - 48).clamp(200.0, 340.0),
-              child: TextField(
-                controller: _searchController,
-                style: CRMTypography.body.copyWith(color: EmTokens.ink(context)),
-                decoration: InputDecoration(
-                  hintText: 'Name, email or phone number',
-                  hintStyle: CRMTypography.body.copyWith(color: EmTokens.muted(context)),
-                  prefixIcon: Icon(Icons.search_rounded, color: EmTokens.muted(context)),
-                  suffixIcon: _searchController.text.isNotEmpty
-                      ? IconButton(
-                          icon: Icon(Icons.clear_rounded, color: EmTokens.muted(context)),
-                          onPressed: () {
-                            _searchController.clear();
-                            _triggerFetch();
-                          },
-                        )
-                      : null,
-                  filled: true,
-                  fillColor: EmTokens.panelBg(context),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(color: EmTokens.line(context)),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(color: EmTokens.line(context)),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: EmTokens.green, width: 1.5),
+          ],
+        );
+
+        Widget searchBox(double width) {
+          return SizedBox(
+            width: width,
+            height: 38,
+            child: TextField(
+              controller: _searchController,
+              style: AppShellTokens.inter(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+                color: EmTokens.ink(context),
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Name, email or phone number',
+                hintStyle: AppShellTokens.inter(
+                  fontSize: 13.5,
+                  color: EmTokens.muted(context),
+                ),
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  size: 16,
+                  color: EmTokens.muted(context),
+                ),
+                suffixIcon: _searchController.text.isNotEmpty
+                    ? IconButton(
+                        icon: Icon(
+                          Icons.clear_rounded,
+                          size: 16,
+                          color: EmTokens.muted(context),
+                        ),
+                        onPressed: () {
+                          _searchController.clear();
+                          _triggerFetch();
+                        },
+                      )
+                    : null,
+                filled: true,
+                fillColor: EmTokens.panelBg(context),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide(color: EmTokens.line(context)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide(color: EmTokens.line(context)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: const BorderSide(
+                    color: EmTokens.greenBright,
+                    width: 1.4,
                   ),
                 ),
-                onChanged: (_) => _searchGate.schedule((_) {
-                  if (mounted) _triggerFetch();
-                }),
               ),
+              onChanged: (_) => _searchGate.schedule((_) {
+                if (mounted) _triggerFetch();
+              }),
             ),
-          ],
+          );
+        }
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= 1060) {
+              return Row(
+                children: [
+                  Expanded(child: chips),
+                  const SizedBox(width: 12),
+                  searchBox(340),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                chips,
+                const SizedBox(height: 10),
+                searchBox(constraints.maxWidth),
+              ],
+            );
+          },
         );
       },
     );
@@ -1159,6 +1793,8 @@ class _UsersScreenState extends State<UsersScreen> {
                   canDelete: _can('page.employees.delete'),
                   canToggle: _can('page.employees.active_toggle'),
                   canOpen: _can('page.employees.details'),
+                  workload: _workloadFor(focused),
+                  loadingWorkload: _loadingWorkload,
                   onCall: () => _callUser(focused!),
                   onEdit: () => _showAddEditUserDialog(focused),
                   onOpenProfile: () => _openEmployeePage(focused!),
@@ -1167,6 +1803,7 @@ class _UsersScreenState extends State<UsersScreen> {
                           ToggleUserStatusRequested(id: focused!.id, isActive: val),
                         );
                   },
+                  onResetPassword: () => _showDirectResetPasswordDialog(focused!),
                   onRemove: () => _showDeleteConfirmDialog(focused!),
                 ),
               ),
@@ -1184,16 +1821,18 @@ class _UsersScreenState extends State<UsersScreen> {
         final list = _teamWithoutSelf(state.users);
         final sales = list.where((u) => u.roleName.toLowerCase() == 'sales').toList();
         final tele = list.where((u) => u.roleName.toLowerCase() == 'telecaller').toList();
-        final admins = list.where((u) => u.roleName.toLowerCase() == 'admin').toList();
+        final allAdminsCount =
+            state.users.where((u) => u.roleName.toLowerCase() == 'admin').length;
         final width = MediaQuery.of(context).size.width;
         final columns = width >= 1100 ? 3 : 1;
         final gap = 14.0;
 
+        final dark = EmTokens.isDark(context);
         final cards = [
           EmRoleSummaryCard(
             title: 'Sales',
-            badgeColor: EmTokens.green,
-            badgeBg: EmTokens.roleBg('Sales'),
+            badgeColor: EmTokens.roleColor('Sales', dark: dark),
+            badgeBg: EmTokens.roleBg('Sales', dark: dark),
             count: sales.length,
             blurb: 'Own leads after the first call, run site visits and close deals.',
             people: sales,
@@ -1201,8 +1840,8 @@ class _UsersScreenState extends State<UsersScreen> {
           ),
           EmRoleSummaryCard(
             title: 'Telecallers',
-            badgeColor: EmTokens.violet,
-            badgeBg: EmTokens.roleBg('Telecaller'),
+            badgeColor: EmTokens.roleColor('Telecaller', dark: dark),
+            badgeBg: EmTokens.roleBg('Telecaller', dark: dark),
             count: tele.length,
             blurb: 'Make the first call on new leads and pass interested ones to sales.',
             people: tele,
@@ -1210,38 +1849,12 @@ class _UsersScreenState extends State<UsersScreen> {
           ),
           EmRoleSummaryCard(
             title: 'Administrators',
-            badgeColor: EmTokens.red,
-            badgeBg: EmTokens.roleBg('Admin'),
-            count: admins.length,
+            badgeColor: EmTokens.roleColor('Admin', dark: dark),
+            badgeBg: EmTokens.roleBg('Admin', dark: dark),
+            count: allAdminsCount,
             blurb: 'Can manage settings, employees and allocation rules.',
-            people: admins,
-            onPersonTap: _can('page.employees.details') ? _openEmployeePage : null,
-            emptyChild: admins.isNotEmpty
-                ? null
-                : Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(color: EmTokens.line(context)),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          'No administrators yet. Add one so someone besides Propkart Admin can manage settings.',
-                          textAlign: TextAlign.center,
-                          style: CRMTypography.caption.copyWith(color: EmTokens.muted(context)),
-                        ),
-                        if (_can('page.employees.add')) ...[
-                          const SizedBox(height: 10),
-                          FilledButton(
-                            onPressed: () => _showAddEditUserDialog(),
-                            style: FilledButton.styleFrom(backgroundColor: EmTokens.green),
-                            child: const Text('+ Add administrator'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+            people: const [],
+            showPeople: false,
           ),
         ];
 
@@ -1368,366 +1981,389 @@ class _UsersScreenState extends State<UsersScreen> {
   Widget _buildFullWidthEmployeesTable({
     required List<UserModel> users,
   }) {
+    final dark = EmTokens.isDark(context);
+    final selectedId = _focusedUserId ?? (users.isNotEmpty ? users.first.id : null);
+
     Widget headerCell(String label, {TextAlign align = TextAlign.left}) {
       return Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: CRMSpacing.s,
-          vertical: CRMSpacing.s,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         child: Text(
           label,
           textAlign: align,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: CRMTypography.captionBold.copyWith(
-            color: CRMColors.textSecondaryOf(context),
+          style: AppShellTokens.inter(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.5,
+            color: EmTokens.muted(context),
           ),
         ),
       );
     }
 
-    Widget bodyCell(Widget child) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: CRMSpacing.s,
-          vertical: CRMSpacing.xs,
-        ),
-        child: child,
-      );
+    String initialsOf(String name) {
+      final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+      if (parts.isEmpty) return '?';
+      if (parts.length == 1) return parts.first[0].toUpperCase();
+      return (parts.first[0] + parts.last[0]).toUpperCase();
     }
 
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: CRMColors.cardBgOf(context),
-        borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-        border: Border.all(
-          color: CRMColors.borderOf(context).withValues(alpha: 0.55),
-          width: 0.5,
-        ),
-        boxShadow: CRMShadows.soft,
+        color: EmTokens.panelBg(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: EmTokens.line(context)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Table(
-        columnWidths: const {
-          0: FlexColumnWidth(2.4),
-          1: FlexColumnWidth(1.1),
-          2: FlexColumnWidth(2.4),
-          3: FlexColumnWidth(1.4),
-          4: FlexColumnWidth(1.3),
-          5: FlexColumnWidth(1.1),
-        },
-        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TableRow(
+          Container(
             decoration: BoxDecoration(
-              color: CRMColors.sidebarBgOf(context),
-            ),
-            children: [
-              headerCell('Full Name'),
-              headerCell('Role'),
-              headerCell('Email Address'),
-              headerCell('Mobile'),
-              headerCell('Active Logins'),
-              headerCell('Actions'),
-            ],
-          ),
-          ...users.map((user) {
-            final isAdmin = user.roleName.toLowerCase() == 'admin' ||
-                user.roleName.toLowerCase() == 'telecaller';
-
-            return TableRow(
-              decoration: BoxDecoration(
-                color: CRMColors.cardBgOf(context),
-                border: Border(
-                  top: BorderSide(
-                    color: CRMColors.borderOf(context).withValues(alpha: 0.5),
-                    width: 0.5,
-                  ),
-                ),
+              color: EmTokens.headerRowBg(context),
+              border: Border(
+                bottom: BorderSide(color: EmTokens.line(context)),
               ),
+            ),
+            child: Row(
               children: [
-                bodyCell(
-                  InkWell(
+                Expanded(flex: 4, child: headerCell('EMPLOYEE')),
+                Expanded(flex: 2, child: headerCell('ROLE')),
+                Expanded(flex: 4, child: headerCell('CONTACT')),
+                Expanded(flex: 3, child: headerCell('LOGIN ACCESS')),
+                const SizedBox(width: 56),
+              ],
+            ),
+          ),
+          for (int i = 0; i < users.length; i++)
+            Builder(
+              builder: (context) {
+                final user = users[i];
+                final isSelected = user.id == selectedId;
+                final canToggle = _can('page.employees.active_toggle');
+                final canEdit = _can('page.employees.edit');
+                final canOpen = _can('page.employees.details');
+                final hasPhoto =
+                    user.profilePhoto != null && user.profilePhoto!.isNotEmpty;
+
+                return Material(
+                  color: isSelected
+                      ? EmTokens.rowSelectedBg(context)
+                      : EmTokens.panelBg(context),
+                  child: InkWell(
+                    hoverColor: EmTokens.rowHoverBg(context),
                     onTap: () {
                       _focusEmployee(user);
-                      _openEmployeePage(user);
+                      if (MediaQuery.of(context).size.width < 1100 && canOpen) {
+                        _openEmployeePage(user);
+                      }
                     },
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: isAdmin
-                              ? CRMColors.info.withValues(alpha: 0.1)
-                              : CRMColors.primary.withValues(alpha: 0.1),
-                          radius: 16,
-                          backgroundImage: (user.profilePhoto != null &&
-                                  user.profilePhoto!.isNotEmpty)
-                              ? NetworkImage(user.profilePhoto!)
-                              : null,
-                          child: (user.profilePhoto != null &&
-                                  user.profilePhoto!.isNotEmpty)
-                              ? null
-                              : Icon(
-                                  isAdmin
-                                      ? Icons.admin_panel_settings_rounded
-                                      : Icons.person_rounded,
-                                  color: isAdmin
-                                      ? CRMColors.info
-                                      : CRMColors.primary,
-                                  size: 16,
-                                ),
-                        ),
-                        const SizedBox(width: CRMSpacing.s),
-                        Expanded(
-                          child: Text(
-                            user.fullName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: CRMTypography.bodyMedium.copyWith(
-                              color: CRMColors.text,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                bodyCell(
-                  Align(
-                    alignment: Alignment.centerLeft,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: CRMSpacing.s,
-                        vertical: CRMSpacing.xxs,
+                        horizontal: 14,
+                        vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        color: isAdmin
-                            ? CRMColors.info.withValues(alpha: 0.12)
-                            : CRMColors.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(
-                          CRMBorderRadius.round,
-                        ),
+                        border: i < users.length - 1
+                            ? Border(
+                                bottom: BorderSide(color: EmTokens.soft(context)),
+                              )
+                            : null,
                       ),
-                      child: Text(
-                        user.roleName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: CRMTypography.captionBold.copyWith(
-                          color: isAdmin ? CRMColors.info : CRMColors.primary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                bodyCell(
-                  Text(
-                    user.email,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: CRMTypography.body.copyWith(
-                      color: CRMColors.textSecondary,
-                    ),
-                  ),
-                ),
-                bodyCell(
-                  Text(
-                    user.mobile ?? '-',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: CRMTypography.body.copyWith(
-                      color: CRMColors.textSecondary,
-                    ),
-                  ),
-                ),
-                bodyCell(
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Switch(
-                      key: ValueKey('em-login-table-${user.id}'),
-                      value: user.isActive,
-                      activeTrackColor: CRMColors.primary,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      onChanged: !_can('page.employees.active_toggle') ? null : (val) {
-                        context.read<UsersBloc>().add(
-                          ToggleUserStatusRequested(id: user.id, isActive: val),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                bodyCell(
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (_can('page.employees.details'))
-                          IconButton(
-                            icon: Icon(
-                              Icons.chevron_right_rounded,
-                              color: CRMColors.primary,
-                              size: 20,
+                          // EMPLOYEE
+                          Expanded(
+                            flex: 4,
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: EmTokens.roleBg(user.roleName, dark: dark),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  alignment: Alignment.center,
+                                  child: hasPhoto
+                                      ? CrmNetworkImage(
+                                          url: user.profilePhoto!,
+                                          width: 34,
+                                          height: 34,
+                                          fit: BoxFit.cover,
+                                        )
+                                      : Text(
+                                          initialsOf(user.fullName),
+                                          style: AppShellTokens.inter(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: EmTokens.roleColor(
+                                              user.roleName,
+                                              dark: dark,
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                                const SizedBox(width: 11),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        user.fullName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppShellTokens.inter(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: EmTokens.ink(context),
+                                        ),
+                                      ),
+                                      Text(
+                                        user.roleName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppShellTokens.inter(
+                                          fontSize: 11.5,
+                                          color: EmTokens.muted(context),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                            tooltip: 'Open employee page',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 32,
-                              minHeight: 32,
-                            ),
-                            onPressed: () => _openEmployeePage(user),
                           ),
-                          if (_can('page.employees.edit'))
-                          IconButton(
-                            icon: Icon(
-                              Icons.edit_outlined,
-                              color: CRMColors.primary,
-                              size: 18,
+                          // ROLE
+                          Expanded(
+                            flex: 2,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: EmRoleBadge(role: user.roleName),
                             ),
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 32,
-                              minHeight: 32,
-                            ),
-                            onPressed: () => _showAddEditUserDialog(user),
                           ),
-                          if (_can('page.employees.delete'))
-                          IconButton(
-                            icon: Icon(
-                              Icons.delete_outline_rounded,
-                              color: CRMColors.danger,
-                              size: 18,
+                          // CONTACT (Email + Mobile stacked)
+                          Expanded(
+                            flex: 4,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  user.email,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppShellTokens.inter(
+                                    fontSize: 12,
+                                    color: EmTokens.ink2(context),
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  user.mobile?.isNotEmpty == true ? user.mobile! : '—',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppShellTokens.inter(
+                                    fontSize: 12,
+                                    color: EmTokens.ink2(context),
+                                  ),
+                                ),
+                              ],
                             ),
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 32,
-                              minHeight: 32,
+                          ),
+                          // LOGIN ACCESS (.tgl + text)
+                          Expanded(
+                            flex: 3,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                EmToggleSwitch(
+                                  key: ValueKey('em-login-table-${user.id}'),
+                                  value: user.isActive,
+                                  onChanged: !canToggle
+                                      ? null
+                                      : (val) {
+                                          context.read<UsersBloc>().add(
+                                            ToggleUserStatusRequested(
+                                              id: user.id,
+                                              isActive: val,
+                                            ),
+                                          );
+                                        },
+                                ),
+                                const SizedBox(width: 9),
+                                Flexible(
+                                  child: Text(
+                                    user.isActive ? 'Can log in' : 'Login off',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppShellTokens.inter(
+                                      fontSize: 12.5,
+                                      fontWeight: user.isActive
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: user.isActive
+                                          ? (dark
+                                              ? AppShellTokens.emeraldLightText
+                                              : EmTokens.green)
+                                          : EmTokens.muted(context),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            onPressed: () => _showDeleteConfirmDialog(user),
+                          ),
+                          // ACTIONS (.ibtn)
+                          SizedBox(
+                            width: 56,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: canEdit
+                                  ? Tooltip(
+                                      message: 'Edit details',
+                                      child: InkWell(
+                                        onTap: () => _showAddEditUserDialog(user),
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: Container(
+                                          width: 33,
+                                          height: 33,
+                                          decoration: BoxDecoration(
+                                            color: EmTokens.panelBg(context),
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: EmTokens.line(context),
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            Icons.edit_outlined,
+                                            size: 15,
+                                            color: EmTokens.ink2(context),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ),
-                ),
-              ],
-            );
-          }),
+                );
+              },
+            ),
         ],
       ),
     );
   }
 
   Widget _buildMobileUserCard(UserModel user) {
-    final isAdmin = user.roleName.toLowerCase() == 'admin';
+    final dark = EmTokens.isDark(context);
+    final hasPhoto = user.profilePhoto != null && user.profilePhoto!.isNotEmpty;
+    final parts = user.fullName.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final initials = parts.isEmpty
+        ? '?'
+        : (parts.length == 1
+            ? parts.first[0].toUpperCase()
+            : (parts.first[0] + parts.last[0]).toUpperCase());
 
     final cardContent = Container(
-      margin: const EdgeInsets.only(bottom: CRMSpacing.s),
-      padding: const EdgeInsets.all(CRMSpacing.m),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: CRMColors.cardBgOf(context),
-        borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-        border: Border.all(
-          color: CRMColors.borderOf(context).withValues(alpha: 0.55),
-          width: 0.5,
-        ),
-        boxShadow: CRMShadows.soft,
+        color: EmTokens.panelBg(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: EmTokens.line(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              CircleAvatar(
-                backgroundColor: isAdmin
-                    ? CRMColors.info.withValues(alpha: 0.1)
-                    : CRMColors.primary.withValues(alpha: 0.1),
-                radius: 18,
-                backgroundImage: (user.profilePhoto != null && user.profilePhoto!.isNotEmpty)
-                    ? NetworkImage(user.profilePhoto!)
-                    : null,
-                child: (user.profilePhoto != null && user.profilePhoto!.isNotEmpty)
-                    ? null
-                    : Icon(
-                        isAdmin
-                            ? Icons.admin_panel_settings_rounded
-                            : Icons.person_rounded,
-                        color: isAdmin ? CRMColors.info : CRMColors.primary,
-                        size: 18,
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: EmTokens.roleBg(user.roleName, dark: dark),
+                  shape: BoxShape.circle,
+                ),
+                clipBehavior: Clip.antiAlias,
+                alignment: Alignment.center,
+                child: hasPhoto
+                    ? CrmNetworkImage(
+                        url: user.profilePhoto!,
+                        width: 36,
+                        height: 36,
+                        fit: BoxFit.cover,
+                      )
+                    : Text(
+                        initials,
+                        style: AppShellTokens.inter(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: EmTokens.roleColor(user.roleName, dark: dark),
+                        ),
                       ),
               ),
-              const SizedBox(width: CRMSpacing.s),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       user.fullName,
-                      style: CRMTypography.bodyMedium.copyWith(
-                        color: CRMColors.textOf(context),
-                        fontWeight: FontWeight.bold,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppShellTokens.inter(
+                        color: EmTokens.ink(context),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1),
                     Text(
                       user.email,
-                      style: CRMTypography.caption.copyWith(
-                        color: CRMColors.textSecondaryOf(context),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppShellTokens.inter(
+                        fontSize: 12,
+                        color: EmTokens.muted(context),
                       ),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CRMSpacing.s,
-                  vertical: CRMSpacing.xxs,
-                ),
-                decoration: BoxDecoration(
-                  color: isAdmin
-                      ? CRMColors.info.withValues(alpha: 0.12)
-                      : CRMColors.primary.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(CRMBorderRadius.round),
-                ),
-                child: Text(
-                  user.roleName,
-                  style: CRMTypography.captionBold.copyWith(
-                    color: isAdmin ? CRMColors.info : CRMColors.primary,
-                  ),
-                ),
-              ),
+              const SizedBox(width: 8),
+              EmRoleBadge(role: user.roleName),
             ],
           ),
-          const SizedBox(height: CRMSpacing.m),
-          Divider(
-            color: CRMColors.borderOf(context).withValues(alpha: 0.5),
-            height: 1,
-          ),
-          const SizedBox(height: CRMSpacing.s),
+          const SizedBox(height: 12),
+          Divider(color: EmTokens.soft(context), height: 1),
+          const SizedBox(height: 10),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: CRMSpacing.s,
-            runSpacing: CRMSpacing.xs,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    Icons.phone_rounded,
-                    size: 16,
-                    color: CRMColors.textMutedOf(context),
+                    Icons.phone_outlined,
+                    size: 14,
+                    color: EmTokens.muted(context),
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    user.mobile ?? '-',
-                    style: CRMTypography.body.copyWith(
-                      color: CRMColors.textSecondaryOf(context),
+                    user.mobile?.isNotEmpty == true ? user.mobile! : '—',
+                    style: AppShellTokens.inter(
+                      fontSize: 12.5,
+                      color: EmTokens.ink2(context),
                     ),
                   ),
                 ],
@@ -1735,77 +2371,95 @@ class _UsersScreenState extends State<UsersScreen> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    'Active Login',
-                    style: CRMTypography.body.copyWith(
-                      color: CRMColors.textSecondaryOf(context),
-                      fontSize: 13,
-                    ),
+                  EmToggleSwitch(
+                    value: user.isActive,
+                    onChanged: !_can('page.employees.active_toggle')
+                        ? null
+                        : (val) {
+                            context.read<UsersBloc>().add(
+                              ToggleUserStatusRequested(id: user.id, isActive: val),
+                            );
+                          },
                   ),
-                  const SizedBox(width: CRMSpacing.xs),
-                  Transform.scale(
-                    scale: 0.85,
-                    child: Switch(
-                      value: user.isActive,
-                      activeTrackColor: CRMColors.primary,
-                      onChanged: !_can('page.employees.active_toggle') ? null : (val) {
-                        context.read<UsersBloc>().add(
-                          ToggleUserStatusRequested(id: user.id, isActive: val),
-                        );
-                      },
+                  const SizedBox(width: 8),
+                  Text(
+                    user.isActive ? 'Can log in' : 'Login off',
+                    style: AppShellTokens.inter(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: user.isActive
+                          ? (dark
+                              ? AppShellTokens.emeraldLightText
+                              : EmTokens.green)
+                          : EmTokens.muted(context),
                     ),
                   ),
                 ],
               ),
             ],
           ),
-          const SizedBox(height: CRMSpacing.s),
-          Divider(
-            color: CRMColors.borderOf(context).withValues(alpha: 0.5),
-            height: 1,
-          ),
-          const SizedBox(height: CRMSpacing.s),
+          const SizedBox(height: 10),
+          Divider(color: EmTokens.soft(context), height: 1),
+          const SizedBox(height: 6),
           Wrap(
             alignment: WrapAlignment.end,
-            spacing: CRMSpacing.s,
+            spacing: 8,
             runSpacing: 4,
             children: [
               if (_can('page.employees.details'))
-              TextButton.icon(
-                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                onPressed: () => _openEmployeePage(user),
-                icon: Icon(
-                  Icons.chevron_right_rounded,
-                  color: CRMColors.primary,
-                  size: 16,
+                TextButton.icon(
+                  style: TextButton.styleFrom(minimumSize: const Size(0, 34)),
+                  onPressed: () => _openEmployeePage(user),
+                  icon: Icon(
+                    Icons.chevron_right_rounded,
+                    color: EmTokens.green,
+                    size: 16,
+                  ),
+                  label: Text(
+                    'Open',
+                    style: AppShellTokens.inter(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: EmTokens.green,
+                    ),
+                  ),
                 ),
-                label: Text('Open', style: TextStyle(color: CRMColors.primary)),
-              ),
               if (_can('page.employees.edit'))
-              TextButton.icon(
-                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                onPressed: () => _showAddEditUserDialog(user),
-                icon: Icon(
-                  Icons.edit_outlined,
-                  color: CRMColors.primary,
-                  size: 16,
+                TextButton.icon(
+                  style: TextButton.styleFrom(minimumSize: const Size(0, 34)),
+                  onPressed: () => _showAddEditUserDialog(user),
+                  icon: Icon(
+                    Icons.edit_outlined,
+                    color: EmTokens.ink2(context),
+                    size: 15,
+                  ),
+                  label: Text(
+                    'Edit',
+                    style: AppShellTokens.inter(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: EmTokens.ink2(context),
+                    ),
+                  ),
                 ),
-                label: Text('Edit', style: TextStyle(color: CRMColors.primary)),
-              ),
               if (_can('page.employees.delete'))
-              TextButton.icon(
-                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                onPressed: () => _showDeleteConfirmDialog(user),
-                icon: Icon(
-                  Icons.delete_outline_rounded,
-                  color: CRMColors.danger,
-                  size: 16,
+                TextButton.icon(
+                  style: TextButton.styleFrom(minimumSize: const Size(0, 34)),
+                  onPressed: () => _showDeleteConfirmDialog(user),
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: EmTokens.redText,
+                    size: 15,
+                  ),
+                  label: Text(
+                    'Delete',
+                    style: AppShellTokens.inter(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: EmTokens.redText,
+                    ),
+                  ),
                 ),
-                label: Text(
-                  'Delete',
-                  style: TextStyle(color: CRMColors.danger),
-                ),
-              ),
             ],
           ),
         ],
@@ -1813,20 +2467,212 @@ class _UsersScreenState extends State<UsersScreen> {
     );
 
     return Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-              onTap: () => _openEmployeePage(user),
-              child: cardContent,
-            ),
-          );
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openEmployeePage(user),
+        child: cardContent,
+      ),
+    );
+  }
+
+  void _showDirectResetPasswordDialog(UserModel user) {
+    final formKey = GlobalKey<FormState>();
+    final passwordController = TextEditingController();
+    final confirmController = TextEditingController();
+    bool obscurePassword = true;
+    bool obscureConfirm = true;
+    final isDark = EmTokens.isDark(context);
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            return Dialog(
+              backgroundColor: AppShellTokens.surface(isDark),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: EmTokens.line(context)),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Form(
+                    key: formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Reset password for ${user.fullName}',
+                          style: AppShellTokens.inter(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: EmTokens.ink(context),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${user.email} (${user.roleName})',
+                          style: AppShellTokens.inter(
+                            fontSize: 12.5,
+                            color: EmTokens.muted(context),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          controller: passwordController,
+                          obscureText: obscurePassword,
+                          style: AppShellTokens.inter(
+                            fontSize: 13,
+                            color: EmTokens.ink(context),
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'New password *',
+                            hintText: 'Min 8 characters',
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                obscurePassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 18,
+                              ),
+                              onPressed: () => setState(
+                                () => obscurePassword = !obscurePassword,
+                              ),
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                          ),
+                          validator: (val) {
+                            if (val == null || val.isEmpty) {
+                              return 'Password is required';
+                            }
+                            if (val.length < 8) {
+                              return 'Minimum 8 characters required';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: confirmController,
+                          obscureText: obscureConfirm,
+                          style: AppShellTokens.inter(
+                            fontSize: 13,
+                            color: EmTokens.ink(context),
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Confirm password *',
+                            hintText: 'Re-enter new password',
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                obscureConfirm
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 18,
+                              ),
+                              onPressed: () => setState(
+                                () => obscureConfirm = !obscureConfirm,
+                              ),
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                          ),
+                          validator: (val) {
+                            if (val == null || val.isEmpty) {
+                              return 'Confirm password is required';
+                            }
+                            if (val != passwordController.text) {
+                              return 'Passwords do not match';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 18),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            OutlinedButton(
+                              onPressed: () => Navigator.pop(dialogContext),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 38),
+                                side: BorderSide(color: EmTokens.line(context)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                              ),
+                              child: Text(
+                                'Cancel',
+                                style: AppShellTokens.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: EmTokens.ink(context),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: () {
+                                if (formKey.currentState?.validate() ?? false) {
+                                  context.read<UsersBloc>().add(
+                                        UpdateUserRequested(
+                                          id: user.id,
+                                          userData: {
+                                            'full_name': user.fullName,
+                                            'email': user.email,
+                                            'mobile': user.mobile ?? '',
+                                            'role_id': user.roleId,
+                                            'password': passwordController.text,
+                                          },
+                                        ),
+                                      );
+                                  Navigator.pop(dialogContext);
+                                }
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: EmTokens.green,
+                                minimumSize: const Size(0, 38),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                              ),
+                              child: Text(
+                                'Update password',
+                                style: AppShellTokens.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _showResetPasswordDialog(dynamic request) {
     final formKey = GlobalKey<FormState>();
     final passwordController = TextEditingController();
+    final confirmController = TextEditingController();
     bool obscurePassword = true;
+    bool obscureConfirm = true;
     bool isSaving = false;
+    final displayRole = (request['displayRole'] ?? request['roleName'] ?? 'Employee').toString();
+    final employeeId = (request['employeeId'] ?? '').toString();
 
     showDialog(
       context: context,
@@ -1845,7 +2691,7 @@ class _UsersScreenState extends State<UsersScreen> {
                 ),
               ),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 450),
+                constraints: const BoxConstraints(maxWidth: 460),
                 child: Padding(
                   padding: const EdgeInsets.all(CRMSpacing.l),
                   child: Form(
@@ -1855,16 +2701,16 @@ class _UsersScreenState extends State<UsersScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          "Reset Password for ${request['userName']}",
+                          "Update Password for ${request['userName']}",
                           style: CRMTypography.sectionTitle.copyWith(
-                            color: CRMColors.text,
+                            color: CRMColors.textOf(context),
                           ),
                         ),
                         const SizedBox(height: CRMSpacing.xs),
                         Text(
-                          "Enter a new password for ${request['userEmail']} (${request['roleName']}).",
+                          "${employeeId.isNotEmpty ? '$employeeId • ' : ''}${request['userEmail']} ($displayRole)",
                           style: CRMTypography.caption.copyWith(
-                            color: CRMColors.textSecondary,
+                            color: CRMColors.textSecondaryOf(context),
                           ),
                         ),
                         const SizedBox(height: CRMSpacing.l),
@@ -1872,7 +2718,7 @@ class _UsersScreenState extends State<UsersScreen> {
                         CRMTextField(
                           controller: passwordController,
                           labelText: 'New Password *',
-                          hintText: 'Min 6 characters',
+                          hintText: 'Min 8 characters with letters and numbers',
                           prefixIcon: Icons.lock_rounded,
                           obscureText: obscurePassword,
                           suffixIcon: IconButton(
@@ -1893,8 +2739,42 @@ class _UsersScreenState extends State<UsersScreen> {
                             if (val == null || val.isEmpty) {
                               return "Password required";
                             }
-                            if (val.length < 6) {
-                              return "Password must be at least 6 characters";
+                            if (val.length < 8 ||
+                                !RegExp(r'[A-Za-z]').hasMatch(val) ||
+                                !RegExp(r'\d').hasMatch(val)) {
+                              return "Min 8 chars with at least one letter and one number";
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: CRMSpacing.m),
+
+                        CRMTextField(
+                          controller: confirmController,
+                          labelText: 'Confirm Password *',
+                          hintText: 'Re-enter new password',
+                          prefixIcon: Icons.lock_outline_rounded,
+                          obscureText: obscureConfirm,
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              obscureConfirm
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              color: CRMColors.textMuted,
+                              size: 20,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                obscureConfirm = !obscureConfirm;
+                              });
+                            },
+                          ),
+                          validator: (val) {
+                            if (val == null || val.isEmpty) {
+                              return "Confirm password is required";
+                            }
+                            if (val != passwordController.text) {
+                              return "Passwords do not match";
                             }
                             return null;
                           },
@@ -1913,7 +2793,7 @@ class _UsersScreenState extends State<UsersScreen> {
                             ),
                             const SizedBox(width: CRMSpacing.s),
                             CRMButton(
-                              label: 'Save Password',
+                              label: 'Update Password',
                               variant: CRMButtonVariant.primary,
                               isLoading: isSaving,
                               onPressed: isSaving
@@ -1940,10 +2820,11 @@ class _UsersScreenState extends State<UsersScreen> {
                                             Navigator.pop(dialogContext);
                                           }
 
-                                          if (context.mounted) {
+                                          if (mounted) {
                                             AppStatusSnackBar.show(
-                                              context,
-                                              message: "Password updated successfully.",
+                                              this.context,
+                                              message:
+                                                  "Password updated and employee notified.",
                                               isSuccess: true,
                                             );
                                           }
@@ -1955,16 +2836,16 @@ class _UsersScreenState extends State<UsersScreen> {
                                             isSaving = false;
                                           });
                                           String errorMsg =
-                                              'Failed to reset password. Please try again.';
+                                              'Failed to update password. Please try again.';
                                           if (e is DioException) {
                                             errorMsg =
                                                 e.response?.data['message'] ??
                                                 e.message ??
                                                 errorMsg;
                                           }
-                                          if (context.mounted) {
+                                          if (mounted) {
                                             AppStatusSnackBar.show(
-                                              context,
+                                              this.context,
                                               message: "Error: $errorMsg",
                                               isSuccess: false,
                                             );
@@ -1989,108 +2870,112 @@ class _UsersScreenState extends State<UsersScreen> {
 
   Widget _buildTabBar() {
     final authState = context.read<AuthBloc>().state;
-    final isSuperAdmin = authState is Authenticated && authState.user.role == 'Super Admin';
+    final isSuperAdmin =
+        authState is Authenticated && authState.user.role == 'Super Admin';
+    final usersState = context.watch<UsersBloc>().state;
+    final empCount =
+        usersState is UsersLoaded ? _teamWithoutSelf(usersState.users).length : 0;
 
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: CRMColors.cardBgOf(context),
-          borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-          border: Border.all(
-            color: CRMColors.borderOf(context).withValues(alpha: 0.5),
-            width: 0.5,
-          ),
-          boxShadow: CRMShadows.soft,
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: EmTokens.line(context)),
         ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildTabItem(0, isSuperAdmin ? "Users" : "Employees", Icons.people_rounded),
-              const SizedBox(width: 4),
-              _buildTabItem(
-                1,
-                _passwordResets.isNotEmpty
-                    ? "Password Requests (${_passwordResets.length})"
-                    : "Password Requests",
-                Icons.vpn_key_rounded,
-                badgeCount: _passwordResets.length,
-              ),
-              if (isSuperAdmin) ...[
-                const SizedBox(width: 4),
-                _buildTabItem(2, "Administrators", Icons.admin_panel_settings_rounded),
-              ],
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _buildTabItem(
+              0,
+              isSuperAdmin ? 'Users' : 'Employees',
+              badgeCount: empCount,
+              badgeColor: EmTokens.green,
+            ),
+            const SizedBox(width: 28),
+            _buildTabItem(
+              1,
+              'Password requests',
+              badgeCount: _passwordResets.where((r) {
+                final st = (r['rawStatus'] ?? r['status'] ?? 'pending').toString().toLowerCase();
+                return st == 'pending' || st == 'waiting';
+              }).length,
+              badgeColor: _passwordResets.any((r) {
+                final st = (r['rawStatus'] ?? r['status'] ?? 'pending').toString().toLowerCase();
+                return st == 'pending' || st == 'waiting';
+              })
+                  ? EmTokens.redText
+                  : EmTokens.soft(context),
+              badgeTextColor: _passwordResets.any((r) {
+                final st = (r['rawStatus'] ?? r['status'] ?? 'pending').toString().toLowerCase();
+                return st == 'pending' || st == 'waiting';
+              })
+                  ? Colors.white
+                  : EmTokens.muted(context),
+              showZeroBadge: true,
+            ),
+            if (isSuperAdmin) ...[
+              const SizedBox(width: 28),
+              _buildTabItem(2, 'Administrators'),
             ],
-          ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildTabItem(int index, String label, IconData icon, {int badgeCount = 0}) {
+  Widget _buildTabItem(
+    int index,
+    String label, {
+    int badgeCount = 0,
+    Color badgeColor = EmTokens.green,
+    Color badgeTextColor = Colors.white,
+    bool showZeroBadge = false,
+  }) {
     final isSelected = _activeTabIndex == index;
+    final dark = EmTokens.isDark(context);
+    final activeText = dark ? AppShellTokens.emeraldLightText : EmTokens.green;
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _activeTabIndex = index;
-          });
-        },
+        onTap: () => setState(() => _activeTabIndex = index),
         child: AnimatedContainer(
-          duration: CRMMotion.fast,
-          curve: CRMMotion.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.only(bottom: 10),
           decoration: BoxDecoration(
-            color: isSelected
-                ? CRMColors.primaryOf(context).withValues(alpha: 0.1)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(CRMBorderRadius.s),
             border: Border(
               bottom: BorderSide(
-                color: isSelected
-                    ? CRMColors.primaryOf(context)
-                    : Colors.transparent,
+                color: isSelected ? EmTokens.green : Colors.transparent,
                 width: 2,
               ),
             ),
           ),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                size: 16,
-                color: isSelected
-                    ? CRMColors.primaryOf(context)
-                    : CRMColors.textSecondaryOf(context),
-              ),
-              const SizedBox(width: 8),
               Text(
                 label,
-                style: CRMTypography.bodyMedium.copyWith(
-                  color: isSelected
-                      ? CRMColors.primaryOf(context)
-                      : CRMColors.textSecondaryOf(context),
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                style: AppShellTokens.inter(
+                  fontSize: 14,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                  color: isSelected ? activeText : EmTokens.muted(context),
                 ),
               ),
-              if (badgeCount > 0) ...[
-                const SizedBox(width: 6),
+              if (badgeCount > 0 || showZeroBadge) ...[
+                const SizedBox(width: 7),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1.5),
                   decoration: BoxDecoration(
-                    color: CRMColors.warning,
-                    borderRadius: BorderRadius.circular(10),
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     '$badgeCount',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
+                    style: AppShellTokens.inter(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: badgeTextColor,
                     ),
                   ),
                 ),
@@ -2103,64 +2988,83 @@ class _UsersScreenState extends State<UsersScreen> {
   }
 
   Widget _buildPasswordResetsTabContent() {
-    return CRMCard(
+    final dark = EmTokens.isDark(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: EmTokens.panelBg(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: EmTokens.line(context)),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.vpn_key_rounded,
-                    color: CRMColors.warning,
-                    size: 22,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 14, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Password requests',
+                        style: AppShellTokens.inter(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: EmTokens.ink(context),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'People who can’t log in and asked for a new password',
+                        style: AppShellTokens.inter(
+                          fontSize: 12,
+                          color: EmTokens.muted(context),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  Text(
-                    "Pending Password Reset Requests (${_passwordResets.length})",
-                    style: CRMTypography.sectionTitle.copyWith(
-                      color: CRMColors.textOf(context),
-                      fontSize: 18,
-                    ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    Icons.refresh_rounded,
+                    size: 18,
+                    color: EmTokens.muted(context),
                   ),
-                ],
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh_rounded, size: 20),
-                tooltip: 'Refresh Requests',
-                onPressed: _fetchPasswordResets,
-              ),
-            ],
+                  tooltip: 'Refresh Requests',
+                  onPressed: _fetchPasswordResets,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: CRMSpacing.m),
+          Divider(color: EmTokens.line(context), height: 1),
           if (_isLoadingResets)
             const Padding(
-              padding: EdgeInsets.all(32.0),
+              padding: EdgeInsets.all(32),
               child: Center(child: CircularProgressIndicator()),
             )
           else if (_passwordResets.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 40.0),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
               child: Center(
                 child: Column(
                   children: [
-                    Icon(Icons.check_circle_outline_rounded,
-                        size: 48, color: CRMColors.success.withValues(alpha: 0.8)),
-                    const SizedBox(height: 12),
                     Text(
-                      "No Pending Password Reset Requests",
-                      style: CRMTypography.bodyMedium.copyWith(
-                        color: CRMColors.textSecondaryOf(context),
-                        fontWeight: FontWeight.bold,
+                      'No requests',
+                      style: AppShellTokens.inter(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: EmTokens.ink(context),
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 3),
                     Text(
-                      "Requests submitted by salespeople will appear here.",
-                      style: CRMTypography.caption.copyWith(
-                        color: CRMColors.textMutedOf(context),
+                      'Password change requests submitted by Salesperson and Telecaller employees will appear here.',
+                      textAlign: TextAlign.center,
+                      style: AppShellTokens.inter(
+                        fontSize: 12.5,
+                        color: EmTokens.muted(context),
                       ),
                     ),
                   ],
@@ -2168,100 +3072,302 @@ class _UsersScreenState extends State<UsersScreen> {
               ),
             )
           else
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _passwordResets.length,
-              separatorBuilder: (context, index) =>
-                  Divider(color: CRMColors.borderOf(context).withValues(alpha: 0.5)),
-              itemBuilder: (context, index) {
-                final r = _passwordResets[index];
-                final userName = r['userName'] ?? '';
-                final userEmail = r['userEmail'] ?? '';
-                final roleName = r['roleName'] ?? 'Sales';
-                final createdAtStr = r['createdAt'] ?? '';
-
-                String timeDisplay = 'recently';
-                try {
-                  final dt = DateTime.parse(createdAtStr);
-                  final diff = DateTime.now().difference(dt);
-                  if (diff.inMinutes < 60) {
-                    timeDisplay = '${diff.inMinutes}m ago';
-                  } else if (diff.inHours < 24) {
-                    timeDisplay = '${diff.inHours}h ago';
-                  } else {
-                    timeDisplay = '${diff.inDays}d ago';
-                  }
-                } catch (_) {}
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  color: EmTokens.soft(context),
                   child: Row(
                     children: [
-                      CircleAvatar(
-                        backgroundColor: CRMColors.warning.withValues(alpha: 0.15),
+                      Expanded(
+                        flex: 28,
                         child: Text(
-                          userName.isNotEmpty ? userName[0].toUpperCase() : 'U',
-                          style: const TextStyle(
-                            color: CRMColors.warning,
-                            fontWeight: FontWeight.bold,
+                          'EMPLOYEE',
+                          style: AppShellTokens.inter(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
+                            color: EmTokens.muted(context),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 14),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+                        flex: 24,
+                        child: Text(
+                          'REQUESTED',
+                          style: AppShellTokens.inter(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
+                            color: EmTokens.muted(context),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 24,
+                        child: Text(
+                          'REASON',
+                          style: AppShellTokens.inter(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
+                            color: EmTokens.muted(context),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 12,
+                        child: Text(
+                          'STATUS',
+                          style: AppShellTokens.inter(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
+                            color: EmTokens.muted(context),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 130,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            'ACTION',
+                            style: AppShellTokens.inter(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.5,
+                              color: EmTokens.muted(context),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _passwordResets.length,
+                  separatorBuilder: (context, index) =>
+                      Divider(color: EmTokens.soft(context), height: 1),
+                  itemBuilder: (context, index) {
+                    final r = _passwordResets[index];
+                    final userName = (r['userName'] ?? '').toString();
+                    final roleName =
+                        (r['displayRole'] ?? r['roleName'] ?? 'Salesperson')
+                            .toString();
+                    final reason = (r['reason'] ?? '').toString().trim();
+                    final createdAtStr = (r['createdAt'] ?? '').toString();
+                    final resolvedAtStr = (r['resolvedAt'] ?? '').toString();
+                    final rawStatus = (r['rawStatus'] ?? r['status'] ?? 'pending')
+                        .toString()
+                        .toLowerCase();
+                    final isDone = rawStatus == 'completed' || rawStatus == 'reset done';
+                    final isRejected = rawStatus == 'rejected';
+                    final isWaiting = !isDone && !isRejected;
+
+                    String requestedDisplay = '—';
+                    try {
+                      if (createdAtStr.isNotEmpty) {
+                        final dt = DateTime.parse(createdAtStr).toLocal();
+                        requestedDisplay = DateFormat('d MMM yyyy, h:mm a').format(dt);
+                      }
+                    } catch (_) {}
+
+                    String resolvedDisplay = '';
+                    try {
+                      if (resolvedAtStr.isNotEmpty) {
+                        final dt = DateTime.parse(resolvedAtStr).toLocal();
+                        resolvedDisplay = DateFormat('d MMM yyyy, h:mm a').format(dt);
+                      }
+                    } catch (_) {}
+
+                    final initials = userName.trim().isEmpty
+                        ? 'U'
+                        : userName
+                            .trim()
+                            .split(RegExp(r'\s+'))
+                            .map((e) => e.isNotEmpty ? e[0] : '')
+                            .take(2)
+                            .join()
+                            .toUpperCase();
+
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 28,
+                            child: Row(
                               children: [
-                                Text(
-                                  userName,
-                                  style: CRMTypography.bodyMedium.copyWith(
-                                    color: CRMColors.textOf(context),
-                                    fontWeight: FontWeight.bold,
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: EmTokens.roleBg(roleName, dark: dark),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    initials,
+                                    style: AppShellTokens.inter(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: EmTokens.roleColor(roleName, dark: dark),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: CRMColors.warning.withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    roleName,
-                                    style: CRMTypography.caption.copyWith(
-                                      color: CRMColors.warning,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 11,
-                                    ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        userName,
+                                        style: AppShellTokens.inter(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: EmTokens.ink(context),
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      Text(
+                                        roleName,
+                                        style: AppShellTokens.inter(
+                                          fontSize: 11.5,
+                                          color: EmTokens.muted(context),
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              "$userEmail • Requested $timeDisplay",
-                              style: CRMTypography.caption.copyWith(
-                                color: CRMColors.textSecondaryOf(context),
+                          ),
+                          Expanded(
+                            flex: 24,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  requestedDisplay,
+                                  style: AppShellTokens.inter(
+                                    fontSize: 12.5,
+                                    color: EmTokens.ink(context),
+                                  ),
+                                ),
+                                if (resolvedDisplay.isNotEmpty)
+                                  Text(
+                                    'Reset: $resolvedDisplay',
+                                    style: AppShellTokens.inter(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF047857),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Expanded(
+                            flex: 24,
+                            child: Text(
+                              reason.isNotEmpty ? reason : 'Forgot password (login / profile)',
+                              style: AppShellTokens.inter(
+                                fontSize: 12.5,
+                                color: EmTokens.ink2(context),
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Expanded(
+                            flex: 12,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isDone
+                                      ? const Color(0xFFECFDF5)
+                                      : isRejected
+                                          ? const Color(0xFFFEF2F2)
+                                          : (dark ? EmTokens.amberBgDark : EmTokens.amberBg),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: isDone
+                                        ? const Color(0xFFA7F3D0)
+                                        : isRejected
+                                            ? const Color(0xFFFECACA)
+                                            : (dark ? EmTokens.amberLineDark : EmTokens.amberLine),
+                                  ),
+                                ),
+                                child: Text(
+                                  isDone
+                                      ? 'Reset done'
+                                      : isRejected
+                                          ? 'Rejected'
+                                          : 'Waiting',
+                                  style: AppShellTokens.inter(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDone
+                                        ? const Color(0xFF047857)
+                                        : isRejected
+                                            ? const Color(0xFFDC2626)
+                                            : (dark ? EmTokens.amberDeepDark : EmTokens.amberInk),
+                                  ),
+                                ),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                          SizedBox(
+                            width: 130,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: isWaiting
+                                  ? FilledButton(
+                                      onPressed: () => _showResetPasswordDialog(r),
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: EmTokens.green,
+                                        minimumSize: const Size(0, 32),
+                                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(7),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        'Reset password',
+                                        style: AppShellTokens.inter(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    )
+                                  : Text(
+                                      '—',
+                                      style: AppShellTokens.inter(
+                                        fontSize: 13,
+                                        color: EmTokens.muted(context),
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ],
                       ),
-                      CRMButton(
-                        label: "Reset Password",
-                        variant: CRMButtonVariant.primary,
-                        onPressed: () => _showResetPasswordDialog(r),
-                      ),
-                    ],
-                  ),
-                );
-              },
+                    );
+                  },
+                ),
+              ],
             ),
         ],
       ),

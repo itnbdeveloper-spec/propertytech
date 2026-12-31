@@ -17,6 +17,7 @@ class CRMImagePicker extends StatefulWidget {
   final Function(List<String> urls)? onImagesReordered;
   final int maxImages;
   final String uploadEndpoint;
+  final bool compactThumbnails;
 
   const CRMImagePicker({
     super.key,
@@ -27,6 +28,7 @@ class CRMImagePicker extends StatefulWidget {
     this.onImagesReordered,
     this.maxImages = 3,
     this.uploadEndpoint = '/properties/upload-media',
+    this.compactThumbnails = false,
   });
 
   @override
@@ -291,9 +293,154 @@ class _CRMImagePickerState extends State<CRMImagePicker> {
     widget.onImagesReordered!(list);
   }
 
+  void _makeCover(int index) {
+    if (widget.onImagesReordered == null ||
+        index <= 0 ||
+        index >= widget.imageUrls.length) {
+      return;
+    }
+    final List<String> list = List.from(widget.imageUrls);
+    final item = list.removeAt(index);
+    list.insert(0, item);
+    widget.onImagesReordered!(list);
+  }
+
   @override
   Widget build(BuildContext context) {
     final showUploadField = widget.imageUrls.length < widget.maxImages;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+
+    if (widget.compactThumbnails) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showUploadField)
+            InkWell(
+              onTap: _isUploading ? null : () => _showSourceDialog(widget.imageUrls.length),
+              borderRadius: BorderRadius.circular(14),
+              child: CustomPaint(
+                painter: DashedBorderPainter(
+                  color: dark ? const Color(0xFF059669) : const Color(0xFFA7F3D0),
+                  radius: 14,
+                  strokeWidth: 1.5,
+                ),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: dark ? const Color(0x1410B981) : const Color(0xFFF7FEFA),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: dark ? const Color(0xFF1E293B) : Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.file_upload_outlined,
+                          size: 20,
+                          color: Color(0xFF10B981),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Tap to upload photos',
+                        style: CRMTypography.bodyMedium.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: dark ? const Color(0xFF34D399) : const Color(0xFF047857),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Multiple images · up to ${widget.maxImages}',
+                        style: CRMTypography.caption.copyWith(
+                          fontSize: 12,
+                          color: CRMColors.textSecondaryOf(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color: CRMColors.backgroundOf(context),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: CRMColors.borderOf(context)),
+              ),
+              child: Center(
+                child: Text(
+                  'Maximum limit of ${widget.maxImages} photos reached',
+                  style: CRMTypography.body.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: CRMColors.textSecondaryOf(context),
+                  ),
+                ),
+              ),
+            ),
+          if (_isUploading) ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Uploading photos…',
+                  style: CRMTypography.caption.copyWith(
+                    color: dark ? const Color(0xFF34D399) : const Color(0xFF047857),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (widget.imageUrls.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: widget.imageUrls.length,
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 122,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 4 / 3,
+              ),
+              itemBuilder: (context, index) => _CompactPhotoThumbnail(
+                url: widget.imageUrls[index],
+                isCover: index == 0,
+                onEdit: () => _showSourceDialog(index),
+                onRemove: () => widget.onImageRemoved(index),
+                onMakeCover: widget.onImagesReordered != null && index > 0
+                    ? () => _makeCover(index)
+                    : null,
+              ),
+            ),
+          ],
+        ],
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -584,5 +731,189 @@ class DashedBorderPainter extends CustomPainter {
         oldDelegate.gap != gap ||
         oldDelegate.dashLength != dashLength ||
         oldDelegate.radius != radius;
+  }
+}
+
+class _CompactPhotoThumbnail extends StatefulWidget {
+  final String url;
+  final bool isCover;
+  final VoidCallback onEdit;
+  final VoidCallback onRemove;
+  final VoidCallback? onMakeCover;
+
+  const _CompactPhotoThumbnail({
+    required this.url,
+    required this.isCover,
+    required this.onEdit,
+    required this.onRemove,
+    this.onMakeCover,
+  });
+
+  @override
+  State<_CompactPhotoThumbnail> createState() => _CompactPhotoThumbnailState();
+}
+
+class _CompactPhotoThumbnailState extends State<_CompactPhotoThumbnail> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFFE2E8F0),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: widget.isCover ? const Color(0xFF10B981) : Colors.transparent,
+            width: 2,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: CrmNetworkImage(
+                url: widget.url,
+                fit: BoxFit.cover,
+                cacheLogicalWidth: 220,
+                cacheLogicalHeight: 165,
+                placeholder: (_) => const Center(
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+                error: (_) => Container(
+                  color: const Color(0xFFE2E8F0),
+                  child: const Icon(
+                    Icons.broken_image_outlined,
+                    size: 20,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ),
+            ),
+            // Top-right Edit + Cancel buttons (shown only on cursor hover)
+            Positioned(
+              top: 4,
+              right: 4,
+              child: AnimatedOpacity(
+                opacity: _hovered ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 140),
+                child: IgnorePointer(
+                  ignoring: !_hovered,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _thumbIconBtn(
+                        icon: Icons.edit_outlined,
+                        tooltip: 'Replace photo',
+                        onTap: widget.onEdit,
+                      ),
+                      const SizedBox(width: 4),
+                      _thumbIconBtn(
+                        icon: Icons.close_rounded,
+                        tooltip: 'Remove photo',
+                        onTap: widget.onRemove,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            // Bottom-left COVER / Make cover badge
+            Positioned(
+              left: 4,
+              bottom: 4,
+              child: widget.isCover
+                  ? Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: const Text(
+                        'COVER',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          height: 1.15,
+                        ),
+                      ),
+                    )
+                  : (widget.onMakeCover != null
+                      ? AnimatedOpacity(
+                          opacity: _hovered ? 1.0 : 0.85,
+                          duration: const Duration(milliseconds: 140),
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              onTap: widget.onMakeCover,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(5),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.12),
+                                      blurRadius: 3,
+                                    ),
+                                  ],
+                                ),
+                                child: const Text(
+                                  'Make cover',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF111827),
+                                    height: 1.15,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink()),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _thumbIconBtn({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: const Color(0xFF0F172A).withValues(alpha: 0.68),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, size: 12.5, color: Colors.white),
+          ),
+        ),
+      ),
+    );
   }
 }

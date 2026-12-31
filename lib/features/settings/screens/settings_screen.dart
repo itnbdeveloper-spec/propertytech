@@ -11,13 +11,17 @@ import '../../../core/design_system/tokens/app_typography.dart';
 import '../../../core/design_system/mobile/mobile_screen.dart';
 import '../../../core/design_system/widgets/cards.dart';
 import '../../../core/design_system/widgets/buttons.dart';
-import '../../../core/design_system/widgets/crm_page_header.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/theme/theme_manager.dart';
-import '../../../core/theme/theme_presets.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import 'sync_debug_screen.dart';
 import 'kpi_config_screen.dart';
+import 'location_config_screen.dart';
 import '../widgets/backup_management_card.dart';
+import '../widgets/settings_profile_security_sections.dart';
+import '../widgets/settings_themes_section.dart';
+import '../widgets/settings_match_upload_sections.dart';
+import '../widgets/settings_toast.dart';
 import '../services/page_control_service.dart';
 import '../../../core/security/permission_matrix_service.dart';
 import '../../../core/security/role_guard.dart';
@@ -30,7 +34,9 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/api/api_constants.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final String? initialSection;
+
+  const SettingsScreen({super.key, this.initialSection});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -52,6 +58,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _supportPhoneController = TextEditingController();
   final TextEditingController _supportPhoneDisplayController = TextEditingController();
   final TextEditingController _supportEmailController = TextEditingController();
+  final TextEditingController _settingsSearchController = TextEditingController();
   bool _supportContactsDirty = false;
   bool _isSavingSupportContacts = false;
   bool _supportContactsDraftReady = false;
@@ -59,6 +66,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    final startSection = widget.initialSection?.trim();
+    if (startSection != null && startSection.isNotEmpty) {
+      _activeSection = startSection;
+    } else if (Uri.base.fragment == 'security') {
+      _activeSection = 'security';
+    }
     ThemeManager().addListener(_onThemeChanged);
     MatchCriteriaManager().addListener(_onCriteriaChanged);
     UploadLimitsManager().addListener(_onUploadLimitsChanged);
@@ -150,625 +163,389 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _supportPhoneController.dispose();
     _supportPhoneDisplayController.dispose();
     _supportEmailController.dispose();
+    _settingsSearchController.dispose();
     super.dispose();
   }
 
-  Widget _buildProfileCard(String name, String email) {
-    return CRMCard(
-      elevated: true,
-      title: 'Profile',
-      child: Padding(
-        padding: const EdgeInsets.only(top: CRMSpacing.m),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 30,
-                  backgroundColor: CRMColors.primary.withOpacity(0.12),
-                  child: Text(
-                    name.isNotEmpty ? name[0].toUpperCase() : 'U',
-                    style: CRMTypography.sectionTitle.copyWith(
-                      color: CRMColors.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.m),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        style: CRMTypography.bodyMedium.copyWith(
-                          color: CRMColors.text,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        email,
-                        style: CRMTypography.caption.copyWith(color: CRMColors.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: CRMSpacing.l),
-            InkWell(
-              onTap: () => context.go('/profile'),
-              borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-              child: Container(
-                padding: const EdgeInsets.all(CRMSpacing.m),
-                decoration: BoxDecoration(
-                  color: CRMColors.primary.withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-                  border: Border.all(color: CRMColors.primary.withOpacity(0.2)),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.edit_rounded, color: CRMColors.primary, size: 20),
-                    const SizedBox(width: CRMSpacing.s),
-                    Expanded(
-                      child: Text(
-                        'Edit & View Profile Details',
-                        style: CRMTypography.captionBold.copyWith(color: CRMColors.primary),
-                      ),
-                    ),
-                    Icon(Icons.arrow_forward_ios_rounded, size: 14, color: CRMColors.primary),
-                  ],
-                ),
-              ),
-            ),
-          ],
+  void _onSettingsQuickSearch(String query, List<_SettingsNavItem> sections) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return;
+    final direct = sections.where((s) => s.label.toLowerCase().contains(q)).toList();
+    if (direct.isNotEmpty) {
+      _setActiveSection(direct.first.id);
+      return;
+    }
+    const aliases = {
+      'upload': 'upload_limits',
+      'photo': 'upload_limits',
+      'video': 'upload_limits',
+      'theme': 'themes',
+      'colour': 'themes',
+      'color': 'themes',
+      'dark': 'appearance',
+      'area': 'locations',
+      'city': 'locations',
+      'match': 'match_criteria',
+      'kpi': 'kpi_config',
+      'dashboard': 'kpi_config',
+      'version': 'system',
+      'password': 'security',
+      'logout': 'security',
+      'session': 'security',
+      'device': 'security',
+      'support': 'support_contacts',
+      'whatsapp': 'support_contacts',
+      'backup': 'backups',
+      'audit': 'audit',
+    };
+    for (final entry in aliases.entries) {
+      if (q.contains(entry.key) && sections.any((s) => s.id == entry.value)) {
+        _setActiveSection(entry.value);
+        return;
+      }
+    }
+  }
+
+  Widget _buildProfileSectionView(List<_SettingsNavItem> sections) {
+    final idx = sections.indexWhere((s) => s.id == 'profile');
+    final next = (idx >= 0 && sections.length > 1)
+        ? sections[(idx + 1) % sections.length]
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSectionBanner(
+          crumb: 'Profile',
+          title: 'Profile',
+          description: 'Your name, contact details and how you sign in.',
+          icon: Icons.person_outline_rounded,
+          nextLabel: next != null ? 'Next: ${next.label} →' : null,
+          onNext: next != null ? () => _setActiveSection(next.id) : null,
         ),
-      ),
+        const SizedBox(height: 14),
+        SettingsProfileSection(
+          onOpenSecuritySection: () => _setActiveSection('security'),
+        ),
+      ],
     );
   }
 
-  Widget _buildAppearanceCard(bool isAdminOrSuperAdmin) {
-    final isDark = ThemeManager().isDarkMode;
+  Widget _buildSecuritySectionView(
+    List<_SettingsNavItem> sections, {
+    required bool isAdminOrSuperAdmin,
+  }) {
+    final idx = sections.indexWhere((s) => s.id == 'security');
+    final next = (idx >= 0 && sections.length > 1)
+        ? sections[(idx + 1) % sections.length]
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSectionBanner(
+          crumb: 'Security & sessions',
+          title: 'Security & sessions',
+          description: isAdminOrSuperAdmin
+              ? 'Passwords, auto-logout and devices signed in.'
+              : 'Password requests and signed-in devices.',
+          icon: Icons.shield_outlined,
+          nextLabel: next != null ? 'Next: ${next.label} →' : null,
+          onNext: next != null ? () => _setActiveSection(next.id) : null,
+        ),
+        const SizedBox(height: 14),
+        const SettingsSecuritySection(),
+      ],
+    );
+  }
+
+  Widget _buildAppearanceCard(
+    List<_SettingsNavItem> sections,
+    bool isAdminOrSuperAdmin,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final currentTheme = ThemeManager().currentTheme;
-    return CRMCard(
-      title: 'Appearance',
-      child: Padding(
-        padding: const EdgeInsets.only(top: CRMSpacing.xs),
-        child: Column(
-          children: [
-            ListTile(
-              title: Text(
-                'Application Theme',
-                style: CRMTypography.bodyMedium.copyWith(
-                  color: CRMColors.text,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              subtitle: Text(
-                '${currentTheme.name}${currentTheme.isDefault ? " (Default)" : ""}',
-                style: CRMTypography.caption.copyWith(color: CRMColors.textSecondary),
-              ),
-              leading: Icon(Icons.palette_rounded, color: CRMColors.primary),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: CRMColors.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(CRMBorderRadius.badge),
-                    ),
-                    child: Text(
-                      currentTheme.isDefault ? 'DEFAULT' : 'ACTIVE',
-                      style: CRMTypography.captionBold.copyWith(
-                        fontSize: 10,
-                        color: CRMColors.primary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(Icons.arrow_forward_ios_rounded, size: 14, color: CRMColors.textSecondary),
-                ],
-              ),
-              contentPadding: EdgeInsets.zero,
-              onTap: () {
-                setState(() => _activeSection = 'themes');
-              },
-            ),
-            const Divider(height: CRMSpacing.m),
-            SwitchListTile(
-              title: Text(
-                'Dark Mode',
-                style: CRMTypography.bodyMedium.copyWith(
-                  color: CRMColors.text,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              subtitle: Text(
-                'Light or dark theme',
-                style: CRMTypography.caption.copyWith(color: CRMColors.textSecondary),
-              ),
-              secondary: Icon(
-                isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                color: isDark ? CRMColors.primary : CRMColors.textSecondary,
-              ),
-              value: isDark,
-              activeColor: CRMColors.primary,
-              onChanged: !RoleGuard.canAction(
-                      isDark ? 'page.settings.appearance.light' : 'page.settings.appearance.dark')
-                  ? null
-                  : (val) {
-                      ThemeManager().toggleTheme();
-                    },
-              contentPadding: EdgeInsets.zero,
-            ),
-            if (isAdminOrSuperAdmin) ...[
-              const Divider(height: CRMSpacing.l),
-              ListTile(
-                title: Text(
-                  'Run Match Criteria',
-                  style: CRMTypography.bodyMedium.copyWith(
-                    color: CRMColors.textOf(context),
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                subtitle: Text(
-                  'Threshold: ${MatchCriteriaManager().threshold}% (${MatchCriteriaManager().thresholdModeLabel})',
-                  style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-                ),
-                leading: Icon(Icons.bolt_rounded, color: MatchCriteriaManager().thresholdColor),
+    final accent =
+        isDark ? AppShellTokens.emeraldLightText : AppShellTokens.emerald;
+    final badgeBg =
+        isDark ? AppShellTokens.emeraldBgDark : AppShellTokens.emeraldBg;
+    final badgeBorder =
+        isDark ? AppShellTokens.bannerBorderDark : AppShellTokens.emeraldLine;
+    final idx = sections.indexWhere((s) => s.id == 'appearance');
+    final next = (idx >= 0 && sections.length > 1)
+        ? sections[(idx + 1) % sections.length]
+        : null;
+    final canToggleDarkMode = RoleGuard.canAction(
+      isDark
+          ? 'page.settings.appearance.light'
+          : 'page.settings.appearance.dark',
+    );
+    final showSyncDiagnostics = isAdminOrSuperAdmin &&
+        RoleGuard.canAction('page.settings.appearance.sync_diagnostics');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSectionBanner(
+          crumb: 'Appearance',
+          title: 'Appearance',
+          description: 'Make screens roomier or fit more on them.',
+          icon: Icons.tune_rounded,
+          nextLabel: next != null ? 'Next: ${next.label} →' : null,
+          onNext: next != null
+              ? () {
+                  _setActiveSection(next.id);
+                  if (_mobileActiveSection != null) {
+                    setState(() => _mobileActiveSection = next.id);
+                  }
+                }
+              : null,
+        ),
+        const SizedBox(height: 14),
+        Container(
+          decoration: BoxDecoration(
+            color: isDark
+                ? AppShellTokens.darkPopoverSurface
+                : AppShellTokens.lightSurface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppShellTokens.border(isDark)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              _AppearanceSettingRow(
+                icon: Icons.palette_outlined,
+                iconColor: accent,
+                iconBg: badgeBg,
+                title: 'Application Theme',
+                subtitle:
+                    '${currentTheme.name}${currentTheme.isDefault ? " (Default)" : ""}',
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
-                        color: MatchCriteriaManager().thresholdColor.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(12),
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: badgeBorder),
                       ),
                       child: Text(
-                        '${MatchCriteriaManager().threshold}%',
-                        style: TextStyle(
-                          color: MatchCriteriaManager().thresholdColor,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
+                        currentTheme.isDefault ? 'DEFAULT' : 'ACTIVE',
+                        style: AppShellTokens.inter(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                          color: accent,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    Icon(Icons.arrow_forward_ios_rounded, size: 16, color: CRMColors.textSecondaryOf(context)),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: AppShellTokens.textMuted(isDark),
+                    ),
                   ],
                 ),
-                contentPadding: EdgeInsets.zero,
                 onTap: () {
-                  setState(() => _activeSection = 'match_criteria');
+                  _setActiveSection('themes');
+                  if (_mobileActiveSection != null) {
+                    setState(() => _mobileActiveSection = 'themes');
+                  }
                 },
               ),
-              if (RoleGuard.canAction('page.settings.appearance.sync_diagnostics')) ...[
-              const Divider(height: CRMSpacing.l),
-              ListTile(
-                title: Text(
-                  'Sync Diagnostics',
-                  style: CRMTypography.bodyMedium.copyWith(
-                    color: CRMColors.text,
-                    fontWeight: FontWeight.bold,
-                  ),
+              Divider(height: 1, color: AppShellTokens.border(isDark)),
+              _AppearanceSettingRow(
+                icon: isDark
+                    ? Icons.dark_mode_outlined
+                    : Icons.light_mode_outlined,
+                iconColor: isDark ? accent : AppShellTokens.textSecondary(isDark),
+                iconBg: isDark ? badgeBg : AppShellTokens.softBg(false),
+                title: 'Dark Mode',
+                subtitle: 'Light or dark theme',
+                trailing: Switch(
+                  value: isDark,
+                  activeThumbColor: Colors.white,
+                  activeTrackColor:
+                      isDark ? AppShellTokens.emerald2 : AppShellTokens.emerald,
+                  inactiveThumbColor: Colors.white,
+                  inactiveTrackColor: isDark
+                      ? AppShellTokens.darkToggleOff
+                      : const Color(0xFFD1D5DB),
+                  trackOutlineColor:
+                      WidgetStateProperty.all(Colors.transparent),
+                  onChanged: !canToggleDarkMode
+                      ? null
+                      : (_) => ThemeManager().toggleTheme(),
                 ),
-                subtitle: Text(
-                  'Network logs and outbox',
-                  style: CRMTypography.caption.copyWith(color: CRMColors.textSecondary),
-                ),
-                leading: Icon(Icons.sync_rounded, color: CRMColors.primary),
-                trailing: Icon(Icons.arrow_forward_ios_rounded, size: 16, color: CRMColors.textSecondary),
-                contentPadding: EdgeInsets.zero,
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const SyncDebugScreen()),
-                  );
-                },
+                onTap: !canToggleDarkMode
+                    ? null
+                    : () => ThemeManager().toggleTheme(),
               ),
-              ],
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildThemesSection({bool isSuperAdmin = false}) {
-    final themeManager = ThemeManager();
-    final availableThemes = themeManager.availableThemes;
-    final currentTheme = themeManager.currentTheme;
-    final isDark = themeManager.isDarkMode;
-    final primaryColor = themeManager.primaryColor;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        CRMCard(
-          elevated: true,
-          title: 'Themes & Visual Styles',
-          child: Padding(
-            padding: const EdgeInsets.only(top: CRMSpacing.s),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (isSuperAdmin) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: primaryColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: primaryColor.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.admin_panel_settings_rounded,
-                          color: primaryColor,
-                          size: 24,
+              if (isAdminOrSuperAdmin) ...[
+                Divider(height: 1, color: AppShellTokens.border(isDark)),
+                _AppearanceSettingRow(
+                  icon: Icons.bolt_rounded,
+                  iconColor: MatchCriteriaManager().thresholdColor,
+                  iconBg: MatchCriteriaManager()
+                      .thresholdColor
+                      .withValues(alpha: 0.12),
+                  title: 'Run Match Criteria',
+                  subtitle:
+                      'Threshold: ${MatchCriteriaManager().threshold}% (${MatchCriteriaManager().thresholdModeLabel})',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Super Administrator Theme Control',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13.5,
-                                  color: CRMColors.textOf(context),
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Select a theme and click "Make it as Default" to make it the default theme for anyone who visits the site or app.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: CRMColors.textSecondaryOf(context),
-                                ),
-                              ),
-                            ],
+                        decoration: BoxDecoration(
+                          color: MatchCriteriaManager()
+                              .thresholdColor
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${MatchCriteriaManager().threshold}%',
+                          style: AppShellTokens.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: MatchCriteriaManager().thresholdColor,
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: AppShellTokens.textMuted(isDark),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: CRMSpacing.m),
-                ],
-                Text(
-                  'Personalize the look and feel of PropKart. As new UI designs are added, they will appear here for one-click switching.',
-                  style: CRMTypography.body.copyWith(
-                    color: CRMColors.textSecondaryOf(context),
-                  ),
+                  onTap: () {
+                    _setActiveSection('match_criteria');
+                    if (_mobileActiveSection != null) {
+                      setState(() => _mobileActiveSection = 'match_criteria');
+                    }
+                  },
                 ),
-                const SizedBox(height: CRMSpacing.l),
-                for (final theme in availableThemes) ...[
-                  _buildThemeCard(
-                    theme,
-                    isSelected: theme.id == currentTheme.id,
-                    isSystemDefault: themeManager.isSystemDefault(theme.id),
-                    isSuperAdmin: isSuperAdmin,
-                    isDark: isDark,
+                if (showSyncDiagnostics) ...[
+                  Divider(height: 1, color: AppShellTokens.border(isDark)),
+                  _AppearanceSettingRow(
+                    icon: Icons.sync_rounded,
+                    iconColor: accent,
+                    iconBg: badgeBg,
+                    title: 'Sync Diagnostics',
+                    subtitle: 'Network logs and outbox',
+                    trailing: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: AppShellTokens.textMuted(isDark),
+                    ),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SyncDebugScreen(),
+                        ),
+                      );
+                    },
                   ),
-                  const SizedBox(height: CRMSpacing.m),
                 ],
-                _buildUpcomingThemeTeaserCard(),
               ],
-            ),
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _buildThemeCard(
-    AppThemePreset theme, {
-    required bool isSelected,
-    required bool isSystemDefault,
-    required bool isSuperAdmin,
-    required bool isDark,
+  Widget _buildThemesSection(
+    List<_SettingsNavItem> sections, {
+    bool isSuperAdmin = false,
   }) {
-    final primaryColor = isDark ? theme.primaryDark : theme.primaryLight;
-
-    return InkWell(
-      onTap: RoleGuard.canAction('page.settings.themes.change')
-          ? () => ThemeManager().setTheme(theme.id)
-          : null,
-      borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(CRMSpacing.m),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? primaryColor.withValues(alpha: isDark ? 0.15 : 0.06)
-              : CRMColors.groupedBackground,
-          borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-          border: Border.all(
-            color: isSelected ? primaryColor : CRMColors.borderOf(context),
-            width: isSelected ? 2.0 : 1.0,
-          ),
+    final idx = sections.indexWhere((s) => s.id == 'themes');
+    final next = (idx >= 0 && sections.length > 1)
+        ? sections[(idx + 1) % sections.length]
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSectionBanner(
+          crumb: 'Themes',
+          title: 'Themes & Visual Styles',
+          description:
+              'Pick the brand colour and light or dark mode for the whole CRM.',
+          icon: Icons.palette_outlined,
+          nextLabel: next != null ? 'Next: ${next.label} →' : null,
+          onNext: next != null
+              ? () {
+                  _setActiveSection(next.id);
+                  if (_mobileActiveSection != null) {
+                    setState(() => _mobileActiveSection = next.id);
+                  }
+                }
+              : null,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: primaryColor,
-                    borderRadius: BorderRadius.circular(19),
-                    boxShadow: isSelected
-                        ? [
-                            BoxShadow(
-                              color: primaryColor.withValues(alpha: 0.35),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Icon(
-                    isSelected ? Icons.check_rounded : Icons.palette_outlined,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.m),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          Text(
-                            theme.name,
-                            style: CRMTypography.bodyMedium.copyWith(
-                              color: CRMColors.textOf(context),
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          if (isSystemDefault)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF159B73).withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(
-                                  CRMBorderRadius.badge,
-                                ),
-                                border: Border.all(
-                                  color: const Color(0xFF159B73).withValues(alpha: 0.4),
-                                  width: 1,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.verified_rounded,
-                                    size: 11,
-                                    color: Color(0xFF159B73),
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    'SYSTEM DEFAULT',
-                                    style: CRMTypography.captionBold.copyWith(
-                                      fontSize: 10,
-                                      letterSpacing: 0.6,
-                                      color: const Color(0xFF159B73),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          if (isSelected)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: primaryColor.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(
-                                  CRMBorderRadius.badge,
-                                ),
-                                border: Border.all(
-                                  color: primaryColor.withValues(alpha: 0.4),
-                                  width: 1,
-                                ),
-                              ),
-                              child: Text(
-                                'ACTIVE',
-                                style: CRMTypography.captionBold.copyWith(
-                                  fontSize: 10,
-                                  letterSpacing: 0.6,
-                                  color: primaryColor,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        theme.description,
-                        style: CRMTypography.caption.copyWith(
-                          color: CRMColors.textSecondaryOf(context),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: CRMSpacing.m),
-            const Divider(height: 1),
-            const SizedBox(height: CRMSpacing.m),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: CRMSpacing.m,
-              runSpacing: CRMSpacing.s,
-              children: [
-                Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    Text(
-                      'Palette Preview',
-                      style: CRMTypography.captionBold.copyWith(
-                        color: CRMColors.textSecondaryOf(context),
-                      ),
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (int i = 0; i < theme.previewColors.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 6),
-                          Container(
-                            width: 18,
-                            height: 18,
-                            decoration: BoxDecoration(
-                              color: theme.previewColors[i],
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: Colors.black.withValues(alpha: 0.1),
-                                width: 1,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-                if (isSuperAdmin && !isSystemDefault)
-                  ElevatedButton.icon(
-                    onPressed: () async {
-                      await ThemeManager().setSystemDefaultTheme(theme.id);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Theme "${theme.name}" is now set as the system default for all visitors!',
-                            ),
-                            backgroundColor: const Color(0xFF159B73),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.star_rounded, size: 14),
-                    label: const Text(
-                      'Make it as default',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: primaryColor,
-                      foregroundColor: Colors.white,
-                      elevation: 1,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
+        const SizedBox(height: 14),
+        SettingsThemesSection(isSuperAdmin: isSuperAdmin),
+      ],
     );
   }
 
-  Widget _buildUpcomingThemeTeaserCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(CRMSpacing.m),
-      decoration: BoxDecoration(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(CRMBorderRadius.card),
-        border: Border.all(
-          color: CRMColors.borderOf(context),
-          width: 1,
+  Widget _buildSystemSection(
+    List<_SettingsNavItem> sections, {
+    required bool isSuperAdmin,
+  }) {
+    final idx = sections.indexWhere((s) => s.id == 'system');
+    final next = (idx >= 0 && sections.length > 1)
+        ? sections[(idx + 1) % sections.length]
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSectionBanner(
+          crumb: 'System',
+          title: 'System',
+          description: 'Version, live services and support.',
+          icon: Icons.info_outline_rounded,
+          nextLabel: next != null ? 'Next: ${next.label} →' : null,
+          onNext: next == null
+              ? null
+              : () {
+                  _setActiveSection(next.id);
+                  if (_mobileActiveSection != null) {
+                    setState(() => _mobileActiveSection = next.id);
+                  }
+                },
         ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: CRMColors.textMutedOf(context).withValues(alpha: 0.12),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.add_photo_alternate_outlined,
-              color: CRMColors.textMutedOf(context),
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: CRMSpacing.m),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Ready for Your Next UI Theme',
-                  style: CRMTypography.bodyMedium.copyWith(
-                    color: CRMColors.textOf(context),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Provide your upcoming UI theme and we will gradually register it here for seamless theme switching.',
-                  style: CRMTypography.caption.copyWith(
-                    color: CRMColors.textSecondaryOf(context),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        const SizedBox(height: 14),
+        _buildAboutCard(),
+        if (isSuperAdmin) ...[
+          const SizedBox(height: 14),
+          _buildDiagnosticsCard(),
         ],
-      ),
+      ],
     );
   }
 
   Widget _buildAboutCard() {
-    return CRMCard(
-      title: 'About',
-      child: FutureBuilder<AppConfigModel>(
+    return FutureBuilder<AppConfigModel>(
         future: _configService.fetchAppConfig(),
         builder: (context, configSnapshot) {
           return FutureBuilder<PackageInfo>(
             future: PackageInfo.fromPlatform(),
             builder: (context, snapshot) {
               final rawVersion = snapshot.data?.version;
-              final version = (rawVersion != null && rawVersion.isNotEmpty && rawVersion != '1.0.0' && rawVersion != '1.1.1' && rawVersion != '1.1.2' && rawVersion != '1.1.3' && rawVersion != '1.1.4' && rawVersion != '1.1.5' && rawVersion != '2.0.0' && rawVersion != '2.0.1')
+              final version = (rawVersion != null && rawVersion.isNotEmpty && rawVersion != '1.0.0' && rawVersion != '1.1.1' && rawVersion != '1.1.2' && rawVersion != '1.1.3' && rawVersion != '1.1.4' && rawVersion != '1.1.5' && rawVersion != '1.1.6' && rawVersion != '1.1.7' && rawVersion != '2.0.0' && rawVersion != '2.0.1')
                   ? rawVersion
                   : AppConstants.appVersion;
               final rawBuild = snapshot.data?.buildNumber;
-              final buildNumber = (rawBuild != null && rawBuild.isNotEmpty && rawBuild != '1' && rawBuild != '3' && rawBuild != '4' && rawBuild != '5' && rawBuild != '6' && rawBuild != '7' && rawBuild != '9' && rawBuild != '14')
+              final buildNumber = (rawBuild != null && rawBuild.isNotEmpty && rawBuild != '1' && rawBuild != '3' && rawBuild != '4' && rawBuild != '5' && rawBuild != '6' && rawBuild != '7' && rawBuild != '8' && rawBuild != '9' && rawBuild != '14')
                   ? rawBuild
                   : AppConstants.buildNumber;
 
@@ -777,51 +554,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 builder: (context, lastCheckedSnapshot) {
                   final lastChecked = lastCheckedSnapshot.data ?? 'Never Checked';
 
-                  return Padding(
-                    padding: const EdgeInsets.only(top: CRMSpacing.m),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildAboutRow('App Version', version),
-                        const Divider(height: CRMSpacing.m),
-                        _buildAboutRow('Build Number', buildNumber),
-                        const Divider(height: CRMSpacing.m),
-                        _buildAboutRow('Last Checked', lastChecked),
-                        const SizedBox(height: CRMSpacing.l),
-                        CRMButton(
-                          label: 'Check for Updates',
-                          onPressed: () => _checkForUpdates(context),
-                        ),
-                      ],
-                    ),
+                  final shownVersion = version.startsWith('v') ? version : 'v$version';
+                  return _SystemStatusCard(
+                    version: shownVersion,
+                    buildNumber: buildNumber,
+                    lastChecked: lastChecked,
+                    onCheckUpdates: () => _checkForUpdates(context),
                   );
                 },
               );
             },
           );
         },
-      ),
-    );
-  }
-
-  Widget _buildAboutRow(String label, String value) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: CRMTypography.bodyMedium.copyWith(
-            color: CRMColors.textOf(context),
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        Text(
-          value,
-          style: CRMTypography.body.copyWith(
-            color: CRMColors.textSecondaryOf(context),
-          ),
-        ),
-      ],
     );
   }
 
@@ -842,22 +586,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           );
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Your application is up to date.'),
-              backgroundColor: CRMColors.success,
-            ),
-          );
+          showSettingsToast(context, '✓ Your application is up to date.');
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to check for updates: $e'),
-            backgroundColor: CRMColors.danger,
-          ),
-        );
+        showSettingsToast(context, 'Failed to check for updates: $e');
       }
     }
   }
@@ -909,573 +643,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildRunMatchCriteriaSection() {
+  Widget _buildRunMatchCriteriaSection(List<_SettingsNavItem> sections) {
     final canSave = RoleGuard.canAction('page.settings.appearance.match_criteria');
     final manager = MatchCriteriaManager();
     final currentScore = _selectedMatchThreshold.toInt();
-    final thresholdColor = manager.thresholdColor;
-    final modeLabel = manager.thresholdModeLabel;
-    final desc = manager.thresholdDescription;
+    final idx = sections.indexWhere((s) => s.id == 'match_criteria');
+    final next = (idx >= 0 && sections.length > 1)
+        ? sections[(idx + 1) % sections.length]
+        : null;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        CRMCard(
-          elevated: true,
-          title: 'Run Match Criteria Engine',
-          subtitle: 'Configure minimum qualification score for property-to-requirement matching. Saved in database and active across your entire team.',
-          headerAction: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: thresholdColor.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: thresholdColor.withValues(alpha: 0.4)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.cloud_done_rounded, size: 14, color: thresholdColor),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    '$currentScore% Minimum (Team)',
-                    style: TextStyle(
-                      color: thresholdColor,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: CRMSpacing.m),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(CRMSpacing.m),
-                  decoration: BoxDecoration(
-                    color: thresholdColor.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-                    border: Border.all(color: thresholdColor.withValues(alpha: 0.25)),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: thresholdColor.withValues(alpha: 0.2),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(Icons.tune_rounded, color: thresholdColor, size: 22),
-                      ),
-                      const SizedBox(width: CRMSpacing.m),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              modeLabel,
-                              style: CRMTypography.bodyMedium.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: thresholdColor,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              desc,
-                              style: CRMTypography.caption.copyWith(
-                                color: CRMColors.textSecondaryOf(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: CRMSpacing.l),
+    Future<void> applyPreset(int percent, String message) async {
+      setState(() => _selectedMatchThreshold = percent.toDouble());
+      await manager.setThreshold(percent);
+      if (!mounted) return;
+      showSettingsToast(context, '✓ $message');
+    }
 
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Match Threshold Cutoff',
-                            style: CRMTypography.bodyMedium.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: CRMColors.textOf(context),
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Properties scoring below this percentage will not qualify as matched listings',
-                            style: CRMTypography.caption.copyWith(
-                              color: CRMColors.textSecondaryOf(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: CRMSpacing.s),
-                    Text(
-                      '$currentScore%',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w800,
-                        color: thresholdColor,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: CRMSpacing.s),
-
-                if (!canSave) ...[
-                  _buildActionDisabledNotice('Changing the match criteria is disabled by Super Admin.'),
-                  const SizedBox(height: CRMSpacing.s),
-                ],
-                IgnorePointer(
-                  ignoring: !canSave,
-                  child: Opacity(
-                    opacity: canSave ? 1 : 0.5,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: thresholdColor,
-                    inactiveTrackColor: thresholdColor.withValues(alpha: 0.15),
-                    thumbColor: thresholdColor,
-                    overlayColor: thresholdColor.withValues(alpha: 0.2),
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
-                    trackHeight: 6,
-                    valueIndicatorColor: thresholdColor,
-                    valueIndicatorTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                  ),
-                  child: Slider(
-                    value: _selectedMatchThreshold.clamp(10.0, 100.0),
-                    min: 10.0,
-                    max: 100.0,
-                    divisions: 18,
-                    label: '$currentScore%',
-                    onChanged: (val) {
-                      setState(() {
-                        _selectedMatchThreshold = (val / 5).round() * 5.0;
-                      });
-                    },
-                    onChangeEnd: (val) async {
-                      final v = ((val / 5).round() * 5).toInt();
-                      await manager.setThreshold(v);
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Run Match Criteria saved to database ($v%)! Successfully applied to your entire team.',
-                            ),
-                            backgroundColor: manager.thresholdColor,
-                            behavior: SnackBarBehavior.floating,
-                            duration: const Duration(seconds: 2),
-                          ),
-                        );
-                      }
-                    },
-                  ),
-                ),
-
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final isNarrow = constraints.maxWidth < 450;
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(isNarrow ? '10%' : '10% (Permissive)', style: CRMTypography.caption.copyWith(fontSize: 11, color: CRMColors.textSecondaryOf(context))),
-                          Text(isNarrow ? '40%' : '40% (Flexible)', style: CRMTypography.caption.copyWith(fontSize: 11, color: CRMColors.textSecondaryOf(context))),
-                          Text(isNarrow ? '60%' : '60% (Balanced)', style: CRMTypography.caption.copyWith(fontSize: 11, fontWeight: FontWeight.bold, color: CRMColors.primary)),
-                          Text(isNarrow ? '80%' : '80% (Strict)', style: CRMTypography.caption.copyWith(fontSize: 11, color: CRMColors.textSecondaryOf(context))),
-                          Text(isNarrow ? '100%' : '100% (Exact)', style: CRMTypography.caption.copyWith(fontSize: 11, color: CRMColors.textSecondaryOf(context))),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: CRMSpacing.l),
-
-                Text(
-                  'Quick Preset Selection',
-                  style: CRMTypography.bodyMedium.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: CRMColors.textOf(context),
-                  ),
-                ),
-                const SizedBox(height: CRMSpacing.s),
-                Wrap(
-                  spacing: CRMSpacing.s,
-                  runSpacing: CRMSpacing.s,
-                  children: [
-                    _buildPresetChip(
-                      percent: 20,
-                      label: '20% Loose',
-                      color: const Color(0xFFD97706),
-                      description: 'Any single criterion match',
-                      isSelected: currentScore == 20,
-                      onTap: () async {
-                        setState(() => _selectedMatchThreshold = 20);
-                        await manager.setThreshold(20);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Match Criteria set to 20% (Loose) and saved in database for the team.'),
-                              backgroundColor: Color(0xFFD97706),
-                              behavior: SnackBarBehavior.floating,
-                              duration: Duration(seconds: 2),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                    _buildPresetChip(
-                      percent: 40,
-                      label: '40% Flexible',
-                      color: const Color(0xFF0288D1),
-                      description: 'Moderate partial matches',
-                      isSelected: currentScore == 40,
-                      onTap: () async {
-                        setState(() => _selectedMatchThreshold = 40);
-                        await manager.setThreshold(40);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Match Criteria set to 40% (Flexible) and saved in database for the team.'),
-                              backgroundColor: Color(0xFF0288D1),
-                              behavior: SnackBarBehavior.floating,
-                              duration: Duration(seconds: 2),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                    _buildPresetChip(
-                      percent: 60,
-                      label: '60% Balanced (Default)',
-                      color: const Color(0xFF0F766E),
-                      description: '2+ criteria matched (e.g. Price + BHK)',
-                      isSelected: currentScore == 60,
-                      onTap: () async {
-                        setState(() => _selectedMatchThreshold = 60);
-                        await manager.setThreshold(60);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Match Criteria set to 60% (Balanced) and saved in database for the team.'),
-                              backgroundColor: Color(0xFF0F766E),
-                              behavior: SnackBarBehavior.floating,
-                              duration: Duration(seconds: 2),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                    _buildPresetChip(
-                      percent: 80,
-                      label: '80% Strict',
-                      color: const Color(0xFF10B981),
-                      description: 'Price + BHK + Area exact match',
-                      isSelected: currentScore == 80,
-                      onTap: () async {
-                        setState(() => _selectedMatchThreshold = 80);
-                        await manager.setThreshold(80);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Match Criteria set to 80% (Strict) and saved in database for the team.'),
-                              backgroundColor: Color(0xFF10B981),
-                              behavior: SnackBarBehavior.floating,
-                              duration: Duration(seconds: 2),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: CRMSpacing.l),
-                const Divider(),
-                const SizedBox(height: CRMSpacing.m),
-
-                Wrap(
-                  spacing: CRMSpacing.m,
-                  runSpacing: CRMSpacing.s,
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: () async {
-                        final v = _selectedMatchThreshold.toInt();
-                        await manager.setThreshold(v);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Run Match Criteria set to $v%! Saved to database and applied across your entire team.',
-                              ),
-                              backgroundColor: thresholdColor,
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.check_circle_rounded, size: 18),
-                      label: Text('Apply $currentScore% Threshold to Team'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: thresholdColor,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        await manager.resetToDefault();
-                        if (mounted) {
-                          setState(() => _selectedMatchThreshold = MatchCriteriaManager.defaultThreshold.toDouble());
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Reset to default threshold (60% Balanced) for entire team.'),
-                              backgroundColor: Color(0xFF0F766E),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                      label: const Text('Reset to Default (60%)'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                    ),
-                  ],
-                ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        const SizedBox(height: CRMSpacing.l),
-
-        CRMCard(
-          elevated: true,
-          title: 'Matching Engine Weight Breakdown',
-          subtitle: 'How scores are calculated for each property against a buyer/tenant requirement.',
-          child: Padding(
-            padding: const EdgeInsets.only(top: CRMSpacing.m),
-            child: Column(
-              children: [
-                _buildWeightRow(
-                  icon: Icons.currency_rupee_rounded,
-                  title: 'Budget & Price Range',
-                  weight: '30 Points',
-                  details: 'Exact budget: 30 pts • Within ±15%: 20 pts • Within ±25%: 10 pts',
-                  color: const Color(0xFF10B981),
-                ),
-                const Divider(height: CRMSpacing.m),
-                _buildWeightRow(
-                  icon: Icons.bedroom_parent_outlined,
-                  title: 'Configuration (BHK / RK)',
-                  weight: '25 Points',
-                  details: 'Exact BHK match: 25 pts • Adjacent BHK (±1): 12 pts',
-                  color: const Color(0xFF0288D1),
-                ),
-                const Divider(height: CRMSpacing.m),
-                _buildWeightRow(
-                  icon: Icons.location_on_outlined,
-                  title: 'Locality & Target Area',
-                  weight: '25 Points',
-                  details: 'Exact area or "All Areas": 25 pts • Same city match: 10 pts',
-                  color: const Color(0xFF8B5CF6),
-                ),
-                const Divider(height: CRMSpacing.m),
-                _buildWeightRow(
-                  icon: Icons.real_estate_agent_outlined,
-                  title: 'Listing Type (Rent vs Sale)',
-                  weight: '10 Points',
-                  details: 'Matching Rent or Resale/Sale: 10 pts',
-                  color: const Color(0xFFF59E0B),
-                ),
-                const Divider(height: CRMSpacing.m),
-                _buildWeightRow(
-                  icon: Icons.category_outlined,
-                  title: 'Property Type & Category',
-                  weight: '10 Points',
-                  details: 'Residential, Commercial, Apartment, Villa: 10 pts',
-                  color: const Color(0xFFEC4899),
-                ),
-                const SizedBox(height: CRMSpacing.m),
-                Container(
-                  padding: const EdgeInsets.all(CRMSpacing.m),
-                  decoration: BoxDecoration(
-                    color: CRMColors.surfaceElevatedOf(context),
-                    borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-                    border: Border.all(color: CRMColors.borderOf(context)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.lightbulb_outline_rounded, color: Color(0xFF0F766E), size: 20),
-                      const SizedBox(width: CRMSpacing.s),
-                      Expanded(
-                        child: Text(
-                          'Simulation at $currentScore%: A property with Budget (30) + Configuration (25) + Locality (25) = 80% will ' +
-                              (currentScore <= 80 ? 'QUALIFY as a match.' : 'be excluded.'),
-                          style: CRMTypography.caption.copyWith(
-                            color: CRMColors.textOf(context),
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+    return SettingsMatchCriteriaSection(
+      currentScore: currentScore,
+      canSave: canSave,
+      nextLabel: next != null ? 'Next: ${next.label} →' : null,
+      onNext: next != null
+          ? () {
+              _setActiveSection(next.id);
+              if (_mobileActiveSection != null) {
+                setState(() => _mobileActiveSection = next.id);
+              }
+            }
+          : null,
+      onSliderChanged: (val) {
+        setState(() {
+          _selectedMatchThreshold = (val / 5).round() * 5.0;
+        });
+      },
+      onSliderChangeEnd: (val) async {
+        final v = ((val / 5).round() * 5).toInt();
+        await manager.setThreshold(v);
+        if (mounted) {
+          showSettingsToast(
+            context,
+            '✓ $v% match score applied to the whole team',
+          );
+        }
+      },
+      onPreset: (percent) async {
+        switch (percent) {
+          case 20:
+            await applyPreset(
+              20,
+              'Match Criteria set to 20% (Loose) and saved in database for the team.',
+            );
+          case 40:
+            await applyPreset(
+              40,
+              'Match Criteria set to 40% (Flexible) and saved in database for the team.',
+            );
+          case 60:
+            await applyPreset(
+              60,
+              'Match Criteria set to 60% (Balanced) and saved in database for the team.',
+            );
+          case 80:
+            await applyPreset(
+              80,
+              'Match Criteria set to 80% (Strict) and saved in database for the team.',
+            );
+        }
+      },
+      onApply: () async {
+        final v = _selectedMatchThreshold.toInt();
+        await manager.setThreshold(v);
+        if (mounted) {
+          showSettingsToast(
+            context,
+            '✓ $v% match score applied to the whole team',
+          );
+        }
+      },
+      onReset: () async {
+        await manager.resetToDefault();
+        if (mounted) {
+          setState(() => _selectedMatchThreshold = MatchCriteriaManager.defaultThreshold.toDouble());
+          showSettingsToast(context, '✓ Reset to default (60%)');
+        }
+      },
     );
   }
 
-  Widget _buildPresetChip({
-    required int percent,
-    required String label,
-    required Color color,
-    required String description,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected ? color.withValues(alpha: 0.15) : CRMColors.surfaceElevatedOf(context),
-          borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-          border: Border.all(
-            color: isSelected ? color : CRMColors.borderOf(context),
-            width: isSelected ? 2 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: color),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                    color: isSelected ? color : CRMColors.textOf(context),
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              description,
-              style: TextStyle(
-                fontSize: 11,
-                color: CRMColors.textSecondaryOf(context),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildWeightRow({
-    required IconData icon,
-    required String title,
-    required String weight,
-    required String details,
-    required Color color,
-  }) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Icon(icon, size: 18, color: color),
-        ),
-        const SizedBox(width: CRMSpacing.m),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    title,
-                    style: CRMTypography.bodyMedium.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: CRMColors.textOf(context),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      weight,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: color,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                details,
-                style: CRMTypography.caption.copyWith(
-                  color: CRMColors.textSecondaryOf(context),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
 
   Future<void> _persistUploadLimits() async {
     if (_isSavingUploadLimits) return;
@@ -1489,267 +743,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _isSavingUploadLimits = false;
       if (saved) _uploadLimitsDirty = false;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          saved
-              ? 'Upload limits saved: $images images, $videos videos. Applied to Add Property.'
-              : 'Failed to save upload limits. Please try again.',
-        ),
-        backgroundColor: saved ? CRMColors.primary : CRMColors.danger,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
+    showSettingsToast(
+      context,
+      saved
+          ? '✓ Saved · Add property now allows $images photos and $videos videos'
+          : 'Failed to save upload limits. Please try again.',
     );
   }
 
-  SliderThemeData _uploadLimitSliderTheme() {
-    return SliderTheme.of(context).copyWith(
-      activeTrackColor: CRMColors.primary,
-      inactiveTrackColor: CRMColors.primary.withValues(alpha: 0.15),
-      thumbColor: CRMColors.primary,
-      overlayColor: CRMColors.primary.withValues(alpha: 0.2),
-      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
-      trackHeight: 6,
-      valueIndicatorColor: CRMColors.primary,
-      valueIndicatorTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-    );
-  }
-
-  Widget _buildLimitTickLabels(List<String> labels) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          for (final label in labels)
-            Text(
-              label,
-              style: CRMTypography.caption.copyWith(
-                fontSize: 11,
-                color: CRMColors.textSecondaryOf(context),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildUploadLimitsSection() {
+  Widget _buildUploadLimitsSection(List<_SettingsNavItem> sections) {
     final canSave = RoleGuard.canAction('page.settings.upload_limits.save');
     final imageCount = _selectedMaxImages.round().clamp(0, 100);
     final videoCount = _selectedMaxVideos.round().clamp(0, 20);
+    final idx = sections.indexWhere((s) => s.id == 'upload_limits');
+    final next = (idx >= 0 && sections.length > 1)
+        ? sections[(idx + 1) % sections.length]
+        : null;
 
-    return CRMCard(
-      elevated: true,
-      title: 'Property Upload Limits',
-      subtitle: 'Set the maximum number of images and videos allowed when adding a property. Click Save Changes to store the selected range in the database.',
-      headerAction: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: CRMColors.primary.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: CRMColors.primary.withValues(alpha: 0.4)),
-        ),
-        child: Text(
-          '$imageCount images / $videoCount videos',
-          style: TextStyle(
-            color: CRMColors.primary,
-            fontWeight: FontWeight.bold,
-            fontSize: 13,
-          ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: CRMSpacing.m),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(CRMSpacing.m),
-              decoration: BoxDecoration(
-                color: CRMColors.primary.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-                border: Border.all(color: CRMColors.primary.withValues(alpha: 0.25)),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: CRMColors.primary.withValues(alpha: 0.2),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.tune_rounded, color: CRMColors.primary, size: 22),
-                  ),
-                  const SizedBox(width: CRMSpacing.m),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Range selection only',
-                          style: CRMTypography.bodyMedium.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: CRMColors.primary,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Move the sliders to preview limits. Values are saved to the database only when you click Save Changes, then applied in Add Property.',
-                          style: CRMTypography.caption.copyWith(
-                            color: CRMColors.textSecondaryOf(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: CRMSpacing.l),
-
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Images (0–100)',
-                        style: CRMTypography.bodyMedium.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: CRMColors.textOf(context),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Default: 30 images. Applies to Add Property after Save Changes.',
-                        style: CRMTypography.caption.copyWith(
-                          color: CRMColors.textSecondaryOf(context),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.s),
-                Text(
-                  '$imageCount',
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w800,
-                    color: CRMColors.primary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: CRMSpacing.s),
-            SliderTheme(
-              data: _uploadLimitSliderTheme(),
-              child: Slider(
-                value: _selectedMaxImages.clamp(0.0, 100.0),
-                min: 0,
-                max: 100,
-                divisions: 100,
-                label: '$imageCount',
-                onChanged: !canSave ? null : (val) {
-                  setState(() {
-                    _selectedMaxImages = val.roundToDouble();
-                    _uploadLimitsDirty = true;
-                  });
-                },
-              ),
-            ),
-            _buildLimitTickLabels(const ['0', '25', '50', '75', '100']),
-            const SizedBox(height: CRMSpacing.l),
-
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Videos (0–20)',
-                        style: CRMTypography.bodyMedium.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: CRMColors.textOf(context),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Default: 5 videos. Applies to Add Property after Save Changes.',
-                        style: CRMTypography.caption.copyWith(
-                          color: CRMColors.textSecondaryOf(context),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: CRMSpacing.s),
-                Text(
-                  '$videoCount',
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w800,
-                    color: CRMColors.primary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: CRMSpacing.s),
-            SliderTheme(
-              data: _uploadLimitSliderTheme(),
-              child: Slider(
-                value: _selectedMaxVideos.clamp(0.0, 20.0),
-                min: 0,
-                max: 20,
-                divisions: 20,
-                label: '$videoCount',
-                onChanged: !canSave ? null : (val) {
-                  setState(() {
-                    _selectedMaxVideos = val.roundToDouble();
-                    _uploadLimitsDirty = true;
-                  });
-                },
-              ),
-            ),
-            _buildLimitTickLabels(const ['0', '5', '10', '15', '20']),
-            const SizedBox(height: CRMSpacing.l),
-            const Divider(),
-            const SizedBox(height: CRMSpacing.m),
-            if (!canSave) ...[
-              _buildActionDisabledNotice('Updating upload limits is disabled by Super Admin.'),
-              const SizedBox(height: CRMSpacing.s),
-            ],
-            ElevatedButton.icon(
-              onPressed: _isSavingUploadLimits || !canSave ? null : _persistUploadLimits,
-              icon: _isSavingUploadLimits
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Icon(Icons.check_circle_rounded, size: 18),
-              label: const Text('Save Changes'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: CRMColors.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return SettingsUploadLimitsSection(
+      imageCount: imageCount,
+      videoCount: videoCount,
+      canSave: canSave,
+      saving: _isSavingUploadLimits,
+      nextLabel: next != null ? 'Next: ${next.label} →' : null,
+      onNext: next != null
+          ? () {
+              _setActiveSection(next.id);
+              if (_mobileActiveSection != null) {
+                setState(() => _mobileActiveSection = next.id);
+              }
+            }
+          : null,
+      onImagesChanged: (val) {
+        setState(() {
+          _selectedMaxImages = val.roundToDouble();
+          _uploadLimitsDirty = true;
+        });
+      },
+      onVideosChanged: (val) {
+        setState(() {
+          _selectedMaxVideos = val.roundToDouble();
+          _uploadLimitsDirty = true;
+        });
+      },
+      onReset: () {
+        final manager = UploadLimitsManager();
+        setState(() {
+          _selectedMaxImages = UploadLimitsManager.defaultMaxImages.toDouble();
+          _selectedMaxVideos = UploadLimitsManager.defaultMaxVideos.toDouble();
+          _uploadLimitsDirty = _selectedMaxImages.round() != manager.maxImages ||
+              _selectedMaxVideos.round() != manager.maxVideos;
+        });
+      },
+      onSave: _isSavingUploadLimits || !canSave ? null : _persistUploadLimits,
     );
   }
+
 
   Future<void> _persistSupportContacts() async {
     final draft = SupportContacts(
@@ -1761,12 +810,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (!draft.email.contains('@') || draft.whatsappDigits.isEmpty || draft.phone.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter a valid WhatsApp number, phone number, and email.'),
-          backgroundColor: CRMColors.danger,
-        ),
-      );
+      showSettingsToast(context, 'Enter a valid WhatsApp number, phone number, and email.');
       return;
     }
 
@@ -1780,11 +824,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _hydrateSupportContactsDraft(force: true);
       }
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(ok ? 'Support contacts saved. Support page will use the new details.' : 'Failed to save support contacts.'),
-        backgroundColor: ok ? CRMColors.success : CRMColors.danger,
-      ),
+    showSettingsToast(
+      context,
+      ok ? '✓ Support contacts saved' : 'Failed to save support contacts.',
     );
   }
 
@@ -1951,28 +993,89 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final permService = PermissionMatrixService.instance;
     final sections = <_SettingsNavItem>[
       if (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.profile'))
-        const _SettingsNavItem(id: 'profile', label: 'Profile', icon: Icons.person_outline_rounded),
+        const _SettingsNavItem(
+          id: 'profile',
+          label: 'Profile',
+          icon: Icons.person_outline_rounded,
+          group: 'ACCOUNT',
+        ),
+      const _SettingsNavItem(
+        id: 'security',
+        label: 'Security & sessions',
+        icon: Icons.shield_outlined,
+        group: 'ACCOUNT',
+      ),
       if (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.themes'))
-        const _SettingsNavItem(id: 'themes', label: 'Themes', icon: Icons.palette_outlined),
+        const _SettingsNavItem(
+          id: 'themes',
+          label: 'Themes',
+          icon: Icons.palette_outlined,
+          group: 'LOOK & FEEL',
+        ),
       if (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.appearance'))
-        const _SettingsNavItem(id: 'appearance', label: 'Appearance', icon: Icons.tune_rounded),
+        const _SettingsNavItem(
+          id: 'appearance',
+          label: 'Appearance',
+          icon: Icons.tune_rounded,
+          group: 'LOOK & FEEL',
+        ),
       if (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.locations'))
-        const _SettingsNavItem(id: 'locations', label: 'Locations', icon: Icons.location_city_outlined),
+        const _SettingsNavItem(
+          id: 'locations',
+          label: 'Locations',
+          icon: Icons.location_city_outlined,
+          group: 'CRM',
+        ),
       if (isAdminOrSuperAdmin && (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.match_criteria')))
-        const _SettingsNavItem(id: 'match_criteria', label: 'Run Match Criteria', icon: Icons.bolt_rounded),
+        const _SettingsNavItem(
+          id: 'match_criteria',
+          label: 'Run Match Criteria',
+          icon: Icons.bolt_rounded,
+          group: 'CRM',
+        ),
       if (isAdminOrSuperAdmin && (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.upload_limits')))
-        const _SettingsNavItem(id: 'upload_limits', label: 'Upload Limits', icon: Icons.photo_library_outlined),
-      if (isAdminOrSuperAdmin && (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.support_contacts')))
-        const _SettingsNavItem(id: 'support_contacts', label: 'Support Contacts', icon: Icons.support_agent_outlined),
+        const _SettingsNavItem(
+          id: 'upload_limits',
+          label: 'Upload Limits',
+          icon: Icons.photo_library_outlined,
+          group: 'CRM',
+        ),
+      if (isSuperAdmin)
+        const _SettingsNavItem(
+          id: 'support_contacts',
+          label: 'Support Contacts',
+          icon: Icons.support_agent_outlined,
+          group: 'CRM',
+        ),
       if (isAdminOrSuperAdmin && (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.kpi_config')))
-        const _SettingsNavItem(id: 'kpi_config', label: 'KPI Configuration', icon: Icons.dashboard_customize_outlined),
+        const _SettingsNavItem(
+          id: 'kpi_config',
+          label: 'KPI Configuration',
+          icon: Icons.dashboard_customize_outlined,
+          group: 'CRM',
+        ),
       if (isSuperAdmin)
-        const _SettingsNavItem(id: 'backups', label: 'Automated Backups', icon: Icons.cloud_download_rounded),
+        const _SettingsNavItem(
+          id: 'backups',
+          label: 'Automated Backups',
+          icon: Icons.cloud_download_rounded,
+          group: 'CRM',
+        ),
       if (isSuperAdmin)
-        const _SettingsNavItem(id: 'audit', label: 'Audit Logs', icon: Icons.history_rounded),
+        const _SettingsNavItem(
+          id: 'audit',
+          label: 'Audit Logs',
+          icon: Icons.history_rounded,
+          group: 'CRM',
+        ),
 
       if (isSuperAdmin || permService.hasPermission(currentUserRole, 'page.settings.system'))
-        const _SettingsNavItem(id: 'system', label: 'System', icon: Icons.info_outline_rounded),
+        const _SettingsNavItem(
+          id: 'system',
+          label: 'System',
+          icon: Icons.info_outline_rounded,
+          group: 'ABOUT',
+        ),
     ];
 
     if (!sections.any((s) => s.id == _activeSection)) {
@@ -1984,6 +1087,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Widget sectionContent() {
       if (!isSuperAdmin &&
           _activeSection != 'profile' &&
+          _activeSection != 'security' &&
           PageControlService.instance.isSettingsSectionUnderDevelopment(_activeSection, currentUserRole)) {
         final ctrl = PageControlService.instance.getControlForSettingsSection(_activeSection);
         final activeNav = sections.firstWhere(
@@ -2002,37 +1106,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
       switch (_activeSection) {
 
         case 'themes':
-          return _buildThemesSection(isSuperAdmin: isSuperAdmin);
+          return _buildThemesSection(sections, isSuperAdmin: isSuperAdmin);
         case 'appearance':
-          return _buildAppearanceCard(isAdminOrSuperAdmin);
+          return _buildAppearanceCard(sections, isAdminOrSuperAdmin);
         case 'locations':
-          return _buildLocationConfigCard();
+          return _buildLocationConfigCard(sections);
         case 'match_criteria':
-          return _buildRunMatchCriteriaSection();
+          return _buildRunMatchCriteriaSection(sections);
         case 'upload_limits':
-          return _buildUploadLimitsSection();
+          return _buildUploadLimitsSection(sections);
         case 'support_contacts':
           return _buildSupportContactsSection();
         case 'kpi_config':
-          return const KpiConfigScreen(isEmbedded: true);
+          final kpiIdx = sections.indexWhere((s) => s.id == 'kpi_config');
+          final kpiNext = (kpiIdx >= 0 && sections.length > 1)
+              ? sections[(kpiIdx + 1) % sections.length]
+              : null;
+          return KpiConfigScreen(
+            isEmbedded: true,
+            nextLabel: kpiNext != null ? 'Next: ${kpiNext.label} →' : null,
+            onNext: kpiNext == null
+                ? null
+                : () {
+                    _setActiveSection(kpiNext.id);
+                    if (_mobileActiveSection != null) {
+                      setState(() => _mobileActiveSection = kpiNext.id);
+                    }
+                  },
+          );
         case 'backups':
-          if (!isSuperAdmin) return _buildProfileCard(currentUserName, currentUserEmail);
+          if (!isSuperAdmin) return _buildProfileSectionView(sections);
           return const BackupManagementCard();
         case 'audit':
           return _buildAuditLogsCard();
         case 'system':
-          return Column(
-            children: [
-              _buildAboutCard(),
-              if (isSuperAdmin) ...[
-                const SizedBox(height: CRMSpacing.l),
-                _buildDiagnosticsCard(),
-              ],
-            ],
+          return _buildSystemSection(sections, isSuperAdmin: isSuperAdmin);
+        case 'security':
+          return _buildSecuritySectionView(
+            sections,
+            isAdminOrSuperAdmin: isAdminOrSuperAdmin,
           );
         case 'profile':
         default:
-          return _buildProfileCard(currentUserName, currentUserEmail);
+          return _buildProfileSectionView(sections);
       }
     }
 
@@ -2061,8 +1177,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
           showBack: true,
           onBack: () => setState(() => _mobileActiveSection = null),
           padding: const EdgeInsets.all(CRMSpacing.m),
-          scrollable: _mobileActiveSection != 'kpi_config',
+          scrollable: true,
           body: sectionContent(),
+        ),
+      );
+    }
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final desktopSidebarItems = <Widget>[];
+    String? lastGroup;
+    for (final item in sections) {
+      if (item.group != null && item.group != lastGroup) {
+        final isFirstGroup = lastGroup == null;
+        lastGroup = item.group;
+        desktopSidebarItems.add(
+          Padding(
+            padding: EdgeInsets.fromLTRB(8, isFirstGroup ? 2 : 10, 8, 6),
+            child: Text(
+              item.group!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppShellTokens.inter(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
+                color: AppShellTokens.textMuted(isDark),
+              ),
+            ),
+          ),
+        );
+      }
+      desktopSidebarItems.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: _buildSettingsNavTile(
+            item,
+            userRole: currentUserRole,
+            isSuperAdmin: isSuperAdmin,
+          ),
         ),
       );
     }
@@ -2076,33 +1228,114 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const CRMPageHeader(title: 'Settings'),
-                  const SizedBox(height: CRMSpacing.l),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final showSearch = constraints.maxWidth >= 820;
+                      final titleCol = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Settings',
+                            style: AppShellTokens.inter(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4,
+                              color: AppShellTokens.textPrimary(isDark),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Your profile, how PropKart looks, and how the CRM matches, uploads and reports.',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppShellTokens.inter(
+                              fontSize: 13,
+                              color: AppShellTokens.textMuted(isDark),
+                            ),
+                          ),
+                        ],
+                      );
+                      final searchBox = Container(
+                        width: 320,
+                        height: 38,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppShellTokens.surface(true)
+                              : AppShellTokens.lightSurface,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: AppShellTokens.border(isDark)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.search_rounded,
+                              size: 16,
+                              color: AppShellTokens.textMuted(isDark),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _settingsSearchController,
+                                style: AppShellTokens.inter(
+                                  fontSize: 13,
+                                  color: AppShellTokens.textPrimary(isDark),
+                                ),
+                                decoration: InputDecoration(
+                                  hintText: 'Search settings, e.g. upload size',
+                                  hintStyle: AppShellTokens.inter(
+                                    fontSize: 13,
+                                    color: AppShellTokens.textMuted(isDark),
+                                  ),
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  border: InputBorder.none,
+                                ),
+                                onChanged: (v) => _onSettingsQuickSearch(v, sections),
+                                onSubmitted: (v) => _onSettingsQuickSearch(v, sections),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: titleCol),
+                          if (showSearch) ...[
+                            const SizedBox(width: 16),
+                            searchBox,
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 18),
                   Expanded(
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        SizedBox(
-                          width: 220,
-                          child: CRMCard(
-                            padding: const EdgeInsets.symmetric(vertical: CRMSpacing.s),
+                        Container(
+                          width: 264,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? AppShellTokens.surface(true)
+                                : AppShellTokens.lightSurface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppShellTokens.border(isDark)),
+                          ),
+                          child: SingleChildScrollView(
                             child: Column(
-                              children: [
-                                for (final item in sections)
-                                  _buildSettingsNavTile(
-                                    item,
-                                    userRole: currentUserRole,
-                                    isSuperAdmin: isSuperAdmin,
-                                  ),
-                              ],
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: desktopSidebarItems,
                             ),
                           ),
                         ),
-                        const SizedBox(width: CRMSpacing.l),
+                        const SizedBox(width: 20),
                         Expanded(
-                          child: _activeSection == 'kpi_config'
-                              ? sectionContent()
-                              : SingleChildScrollView(child: sectionContent()),
+                          child: SingleChildScrollView(child: sectionContent()),
                         ),
                       ],
                     ),
@@ -2136,6 +1369,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () {
                 _setActiveSection('profile');
                 setState(() => _mobileActiveSection = 'profile');
+              },
+            ),
+            const Divider(height: 1, indent: 48),
+            _buildMobileSettingsTile(
+              icon: Icons.shield_outlined,
+              title: 'Security & sessions',
+              subtitle: isAdminOrSuperAdmin
+                  ? 'Password, auto-logout & signed-in devices'
+                  : 'Password request & signed-in devices',
+              onTap: () {
+                _setActiveSection('security');
+                setState(() => _mobileActiveSection = 'security');
               },
             ),
             const Divider(height: 1, indent: 48),
@@ -2216,18 +1461,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   setState(() => _mobileActiveSection = 'upload_limits');
                 },
               ),
-              const Divider(height: 1, indent: 48),
-              _buildMobileSettingsTile(
-                icon: Icons.support_agent_outlined,
-                title: 'Support Contacts',
-                subtitle: 'WhatsApp, phone & email on Support page',
-                isUnderDev: !isSuperAdmin &&
-                    PageControlService.instance.isSettingsSectionUnderDevelopment('support_contacts', currentUserRole),
-                onTap: () {
-                  _setActiveSection('support_contacts');
-                  setState(() => _mobileActiveSection = 'support_contacts');
-                },
-              ),
+              if (isSuperAdmin) ...[
+                const Divider(height: 1, indent: 48),
+                _buildMobileSettingsTile(
+                  icon: Icons.support_agent_outlined,
+                  title: 'Support Contacts',
+                  subtitle: 'WhatsApp, phone & email on Support page',
+                  onTap: () {
+                    _setActiveSection('support_contacts');
+                    setState(() => _mobileActiveSection = 'support_contacts');
+                  },
+                ),
+              ],
               const Divider(height: 1, indent: 48),
               _buildMobileSettingsTile(
                 icon: Icons.dashboard_customize_outlined,
@@ -2428,92 +1673,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final selected = item.id == _activeSection;
     final isUnderDev = !isSuperAdmin &&
         item.id != 'profile' &&
+        item.id != 'security' &&
         PageControlService.instance.isSettingsSectionUnderDevelopment(item.id, userRole);
-    return InkWell(
+    return _SettingsNavTileButton(
+      label: item.label,
+      icon: item.icon,
+      selected: selected,
+      isUnderDev: isUnderDev,
       onTap: () => _setActiveSection(item.id),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: CRMSpacing.m, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? CRMColors.primary.withValues(alpha: 0.12) : Colors.transparent,
-          borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              item.icon,
-              size: 18,
-              color: isUnderDev
-                  ? const Color(0xFFD97706)
-                  : (selected ? CRMColors.primary : CRMColors.textMutedOf(context)),
-            ),
-            const SizedBox(width: CRMSpacing.s),
-            Expanded(
-              child: Text(
-                item.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: CRMTypography.bodyMedium.copyWith(
-                  color: selected ? CRMColors.primary : CRMColors.textOf(context),
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                ),
-              ),
-            ),
-            if (isUnderDev)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF59E0B).withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: const Color(0xFFF59E0B).withValues(alpha: 0.4),
-                    width: 0.8,
-                  ),
-                ),
-                child: const Text(
-                  'Under Dev',
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFFD97706),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 
-  Widget _buildLocationConfigCard() {
-    return CRMCard(
-      title: 'Locations',
-      child: Padding(
-        padding: const EdgeInsets.only(top: CRMSpacing.xs),
-        child: ListTile(
-          title: Text(
-            'City & Area Configurations',
-            style: CRMTypography.bodyMedium.copyWith(
-              color: CRMColors.textOf(context),
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          subtitle: Text(
-            'Cities, areas, and pincodes',
-            style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-          ),
-          leading: CircleAvatar(
-            backgroundColor: CRMColors.primary.withOpacity(0.08),
-            radius: 18,
-            child: Icon(Icons.location_city_rounded, color: CRMColors.primary, size: 20),
-          ),
-          trailing: Icon(Icons.arrow_forward_ios_rounded, size: 16, color: CRMColors.textSecondaryOf(context)),
-          contentPadding: EdgeInsets.zero,
-          onTap: () {
-            context.go('/settings/location-config');
-          },
+  Widget _buildLocationConfigCard(List<_SettingsNavItem> sections) {
+    final idx = sections.indexWhere((s) => s.id == 'locations');
+    final next = (idx >= 0 && sections.length > 1)
+        ? sections[(idx + 1) % sections.length]
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSectionBanner(
+          crumb: 'Locations',
+          title: 'Locations',
+          description:
+              'Cities and areas offered in property, lead and filter forms.',
+          icon: Icons.location_on_outlined,
+          nextLabel: next != null ? 'Next: ${next.label} →' : null,
+          onNext: next != null
+              ? () {
+                  _setActiveSection(next.id);
+                  if (_mobileActiveSection != null) {
+                    setState(() => _mobileActiveSection = next.id);
+                  }
+                }
+              : null,
         ),
-      ),
+        const SizedBox(height: 14),
+        const LocationConfigScreen(isEmbedded: true),
+      ],
     );
   }
 
@@ -2538,24 +1735,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 try {
                   await IsarService().initialize();
                   final isarInstance = IsarService().isar;
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Isar DB initialized successfully! Path: ${isarInstance.path}'),
-                        backgroundColor: CRMColors.success,
-                      ),
-                    );
+                  if (mounted && (isarInstance.path?.isNotEmpty ?? false)) {
+                    showSettingsToast(context, '✓ Isar DB initialized successfully');
                   }
                 } catch (e, stack) {
                   debugPrint('🚨 Isar initialization diagnostics failed: $e');
                   debugPrint(stack.toString());
                   if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Isar DB initialization failed: $e'),
-                        backgroundColor: CRMColors.danger,
-                      ),
-                    );
+                    showSettingsToast(context, 'Isar DB initialization failed: $e');
                   }
                 }
               },
@@ -2567,14 +1754,368 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
+class _SystemStatusCard extends StatelessWidget {
+  final String version;
+  final String buildNumber;
+  final String lastChecked;
+  final VoidCallback onCheckUpdates;
+
+  const _SystemStatusCard({
+    required this.version,
+    required this.buildNumber,
+    required this.lastChecked,
+    required this.onCheckUpdates,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final green = isDark ? AppShellTokens.emeraldLightText : AppShellTokens.emerald;
+    final line = isDark ? AppShellTokens.darkSoft : AppShellTokens.lightSoft;
+
+    Widget row(String label, Widget value) {
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: line)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: AppShellTokens.inter(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: AppShellTokens.textSecondary(isDark),
+                ),
+              ),
+            ),
+            value,
+          ],
+        ),
+      );
+    }
+
+    Widget valueText(String text, {Color? color}) {
+      return Text(
+        text,
+        style: AppShellTokens.inter(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          color: color ?? AppShellTokens.textPrimary(isDark),
+        ),
+      );
+    }
+
+    Widget action({
+      required String label,
+      required VoidCallback onTap,
+      bool primary = false,
+    }) {
+      return _SystemActionButton(label: label, onTap: onTap, primary: primary);
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 6, 18, 16),
+      decoration: BoxDecoration(
+        color: isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppShellTokens.border(isDark)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          row('App version', valueText(version)),
+          row('Build Number', valueText(buildNumber)),
+          row('Live CRM sync', valueText('● Active', color: green)),
+          row('Last Checked', valueText(lastChecked)),
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerRight,
+            child: action(
+              label: 'Check for updates',
+              onTap: onCheckUpdates,
+              primary: true,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SystemActionButton extends StatefulWidget {
+  final String label;
+  final VoidCallback onTap;
+  final bool primary;
+
+  const _SystemActionButton({
+    required this.label,
+    required this.onTap,
+    this.primary = false,
+  });
+
+  @override
+  State<_SystemActionButton> createState() => _SystemActionButtonState();
+}
+
+class _SystemActionButtonState extends State<_SystemActionButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = widget.primary
+        ? (_hovered ? AppShellTokens.emeraldButtonHover : AppShellTokens.emerald)
+        : (_hovered
+            ? AppShellTokens.hoverBg(isDark)
+            : (isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface));
+    final fg = widget.primary ? Colors.white : AppShellTokens.textPrimary(isDark);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: widget.primary ? bg : AppShellTokens.border(isDark),
+            ),
+          ),
+          child: Center(
+            widthFactor: 1,
+            child: Text(
+              widget.label,
+              style: AppShellTokens.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsNavTileButton extends StatefulWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final bool isUnderDev;
+  final VoidCallback onTap;
+
+  const _SettingsNavTileButton({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.isUnderDev,
+    required this.onTap,
+  });
+
+  @override
+  State<_SettingsNavTileButton> createState() => _SettingsNavTileButtonState();
+}
+
+class _SettingsNavTileButtonState extends State<_SettingsNavTileButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final green = isDark ? AppShellTokens.emeraldLightText : AppShellTokens.emerald;
+    final activeBg = isDark ? AppShellTokens.emeraldBgDark2 : AppShellTokens.emeraldBg;
+    final hoverBg = isDark ? const Color(0xFF1E293B) : AppShellTokens.lightBg;
+    final bg = widget.selected
+        ? activeBg
+        : (_hovered ? hoverBg : Colors.transparent);
+    final fg = widget.selected ? green : AppShellTokens.textSecondary(isDark);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                widget.icon,
+                size: 16,
+                color: widget.isUnderDev ? const Color(0xFFD97706) : fg,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppShellTokens.inter(
+                    fontSize: 13.5,
+                    fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+                    color: widget.selected
+                        ? green
+                        : AppShellTokens.textSecondary(isDark),
+                  ),
+                ),
+              ),
+              if (widget.isUnderDev) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.4),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: const Text(
+                    'Under Dev',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFFD97706),
+                    ),
+                  ),
+                ),
+              ] else if (widget.selected)
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: green,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AppearanceSettingRow extends StatefulWidget {
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBg;
+  final String title;
+  final String subtitle;
+  final Widget trailing;
+  final VoidCallback? onTap;
+
+  const _AppearanceSettingRow({
+    required this.icon,
+    required this.iconColor,
+    required this.iconBg,
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+    required this.onTap,
+  });
+
+  @override
+  State<_AppearanceSettingRow> createState() => _AppearanceSettingRowState();
+}
+
+class _AppearanceSettingRowState extends State<_AppearanceSettingRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hoverBg = isDark
+        ? AppShellTokens.darkSoft.withValues(alpha: 0.7)
+        : AppShellTokens.lightBg;
+
+    return MouseRegion(
+      cursor:
+          widget.onTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          color: _hovered && widget.onTap != null ? hoverBg : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: widget.iconBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Icon(widget.icon, size: 19, color: widget.iconColor),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppShellTokens.inter(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppShellTokens.textPrimary(isDark),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppShellTokens.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: AppShellTokens.textMuted(isDark),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              widget.trailing,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SettingsNavItem {
   final String id;
   final String label;
   final IconData icon;
+  final String? group;
 
   const _SettingsNavItem({
     required this.id,
     required this.label,
     required this.icon,
+    this.group,
   });
 }

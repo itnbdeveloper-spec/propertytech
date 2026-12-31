@@ -387,6 +387,9 @@ class PropertiesRepository {
       if ((propMap['property_images'] == null || (propMap['property_images'] as List).isEmpty) && propertyData['images'] != null) {
         propMap['images'] = propertyData['images'];
       }
+      if ((propMap['property_videos'] == null || (propMap['property_videos'] as List).isEmpty) && propertyData['videos'] != null) {
+        propMap['videos'] = propertyData['videos'];
+      }
       final fresh = PropertyModel.fromJson(propMap);
 
       await _coordinator.propertyLocal.saveProperties([fresh.toLocal()]);
@@ -469,22 +472,45 @@ class PropertiesRepository {
       }
 
       await _coordinator.propertyLocal.saveProperties([fresh.toLocal()]);
+      _lastRefreshAt = null;
       _coordinator.refreshProperties();
       return fresh;
     } catch (e) {
+      if (e is ApiException && e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
+        rethrow;
+      }
       PropertyModel fresh;
       if (existingModel != null) {
-        String? newPortalStatus = existingModel.portalStatus;
-        if (propertyData.containsKey('portal_status')) {
-          newPortalStatus = propertyData['portal_status'] as String?;
-        }
-        String? newStatusId = existingModel.propertyStatusId;
-        if (propertyData.containsKey('property_status_id')) {
-          newStatusId = propertyData['property_status_id'] as String?;
-        }
-        fresh = existingModel.copyWith(
-          portalStatus: newPortalStatus,
-          propertyStatusId: newStatusId,
+        final merged = Map<String, dynamic>.from(existingModel.toJson());
+        merged.addAll(propertyData);
+        merged['id'] = existingModel.id;
+        merged['property_code'] = existingModel.propertyCode;
+        merged['created_at'] = existingModel.createdAt.toIso8601String();
+        merged['created_by'] = existingModel.createdBy;
+        merged['category_name'] = existingModel.categoryName;
+        merged['property_type_name'] = existingModel.propertyTypeName;
+        merged['listing_type_name'] = existingModel.listingTypeName;
+        merged['property_status_name'] = existingModel.propertyStatusName;
+        merged['city_name'] = existingModel.cityName;
+        merged['area_name'] = existingModel.areaName;
+        merged['pincode'] = existingModel.pincode;
+        fresh = PropertyModel.fromJson(merged).copyWith(
+          categoryName: existingModel.categoryName,
+          propertyTypeName: existingModel.propertyTypeName,
+          listingTypeName: existingModel.listingTypeName,
+          propertyStatusName: existingModel.propertyStatusName,
+          cityName: existingModel.cityName,
+          areaName: existingModel.areaName,
+          pincode: existingModel.pincode,
+          configurationName: existingModel.configurationName,
+          furnishingTypeName: existingModel.furnishingTypeName,
+          facingTypeName: existingModel.facingTypeName,
+          ownershipTypeName: existingModel.ownershipTypeName,
+          brokerageTypeName: existingModel.brokerageTypeName,
+          createdByName: existingModel.createdByName,
+          isVerified: existingModel.isVerified,
+          adminId: existingModel.adminId,
+          organizationId: existingModel.organizationId,
         );
       } else {
         final freshData = Map<String, dynamic>.from(propertyData);
@@ -619,6 +645,12 @@ class PropertiesRepository {
 
       return LookupItem(id: tempId, name: payload['name'] ?? payload['city_name'] ?? '');
     }
+  }
+
+  Future<void> deleteLookup(String masterType, String id) async {
+    await _propertiesService.deleteLookup(masterType, id);
+    await _coordinator.lookupLocal.deleteLookups([id]);
+    _coordinator.refreshLookups();
   }
 
   Future<List<PropertyModel>> searchPropertiesServer(

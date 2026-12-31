@@ -30,8 +30,10 @@ class IntegrationService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<String> getAllocationTargetRole() async {
     try {
-      final res = await _apiClient.get(ApiConstants.campaignAllocationMode);
-      final role = (res.data['targetRole'] ?? res.data['allocationMode'] ?? '').toString().trim();
+      final res = await _apiClient.get(ApiConstants.adminAllocationConfig);
+      final raw = res.data is Map ? (res.data['data'] ?? res.data) : null;
+      final data = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+      final role = (data['targetRole'] ?? '').toString().trim();
       if (role.isNotEmpty) {
         if (lastTargetRole != role) {
           lastTargetRole = role;
@@ -41,9 +43,8 @@ class IntegrationService extends ChangeNotifier with WidgetsBindingObserver {
       }
     } catch (_) {}
     try {
-      final res = await _apiClient.get(ApiConstants.adminAllocationConfig);
-      final data = res.data['data'] as Map<String, dynamic>? ?? {};
-      final role = (data['targetRole'] ?? '').toString().trim();
+      final res = await _apiClient.get(ApiConstants.campaignAllocationMode);
+      final role = (res.data['targetRole'] ?? res.data['allocationMode'] ?? '').toString().trim();
       if (role.isNotEmpty) {
         if (lastTargetRole != role) {
           lastTargetRole = role;

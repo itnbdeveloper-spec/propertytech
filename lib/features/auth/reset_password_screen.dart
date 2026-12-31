@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/api/api_client.dart';
+import 'services/auth_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/design_system/tokens/app_colors.dart';
 import '../../core/design_system/tokens/app_shadows.dart';
@@ -116,10 +116,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       final token = widget.token ?? widget.code ?? widget.tokenHash;
       final newPassword = _passwordController.text;
 
-      await ApiClient().post('/auth/reset-password', {
-        if (token != null && token.isNotEmpty) 'token': token,
-        'password': newPassword,
-      });
+      await AuthService().resetPassword(
+        token: token,
+        password: newPassword,
+      );
 
       if (!mounted) return;
 
@@ -342,7 +342,11 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                             ),
                             validator: (value) {
                               if (value == null || value.isEmpty) return 'Please enter a password';
-                              if (value.length < 6) return 'Password must be at least 6 characters';
+                              if (value.length < 8 ||
+                                  !RegExp(r'[A-Za-z]').hasMatch(value) ||
+                                  !RegExp(r'\d').hasMatch(value)) {
+                                return 'Password must be at least 8 characters with letters and numbers';
+                              }
                               return null;
                             },
                           ),
