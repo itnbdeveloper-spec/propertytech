@@ -388,7 +388,7 @@ class _CRMAppShellState extends State<CRMAppShell>
                   ),
                   onTap: () {
                     Navigator.pop(ctx);
-                    context.go('/dashboard');
+                    context.go('/requirements?tab=Follow-ups');
                   },
                 ),
               ],
@@ -1813,7 +1813,7 @@ class _CRMAppShellState extends State<CRMAppShell>
     final horizontalPad = isMobile ? 10.0 : 14.0;
 
     Widget bar = Container(
-      height: isMobile ? 56 : 60,
+      height: isMobile ? 56 : 64,
       decoration: BoxDecoration(
         borderRadius: isMobile
             ? barRadius
@@ -1821,7 +1821,7 @@ class _CRMAppShellState extends State<CRMAppShell>
         color: CRMColors.cardBgOf(context),
         border: Border.all(color: CRMColors.borderOf(context), width: 1.0),
       ),
-      padding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 14),
+      padding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 24),
       child: Stack(
         children: [
           if (isMobile) ...[
