@@ -39,11 +39,15 @@ class UpdateDialog extends StatelessWidget {
 
     String storeUrl = defaultPlayStoreUrl;
     if (Platform.isAndroid) {
-      storeUrl = (androidLink.isNotEmpty && androidLink != 'comingsoon')
-          ? androidLink
-          : defaultPlayStoreUrl;
+      storeUrl = defaultPlayStoreUrl;
+      final Uri playStoreUri = Uri.parse(storeUrl);
+      try {
+        if (await canLaunchUrl(playStoreUri)) {
+          await launchUrl(playStoreUri, mode: LaunchMode.externalApplication);
+          return;
+        }
+      } catch (_) {}
 
-      // On Android mobile devices, try opening directly in Google Play Store app first
       final marketUri = Uri.parse(defaultPlayStoreMarketUri);
       try {
         if (await canLaunchUrl(marketUri)) {
