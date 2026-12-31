@@ -7,14 +7,28 @@ import '../../../core/design_system/tokens/app_typography.dart';
 import '../../../core/design_system/widgets/buttons.dart';
 import '../../../core/design_system/widgets/cards.dart';
 import '../../../core/design_system/tokens/app_breakpoints.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/design_system/mobile/mobile.dart';
 import '../services/portal_integrations_service.dart';
+import '../../properties/widgets/properties_ui/add_property_ui_widgets.dart';
 
 class PortalIntegrationScreen extends StatefulWidget {
   final String? integrationId;
   final String? initialProvider;
   final PortalIntegrationsService? service;
-  const PortalIntegrationScreen({super.key, this.integrationId, this.initialProvider, this.service});
+  final bool isModal;
+  final VoidCallback? onBackToPicker;
+  final VoidCallback? onCompleted;
+
+  const PortalIntegrationScreen({
+    super.key,
+    this.integrationId,
+    this.initialProvider,
+    this.service,
+    this.isModal = false,
+    this.onBackToPicker,
+    this.onCompleted,
+  });
 
   @override
   State<PortalIntegrationScreen> createState() => _PortalIntegrationScreenState();
@@ -214,6 +228,196 @@ class _PortalIntegrationScreenState extends State<PortalIntegrationScreen> {
               ),
             ],
           );
+
+    if (widget.isModal) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final borderColor =
+          isDark ? const Color(0xFF263042) : const Color(0xFFE5E7EB);
+      final modalTitle = _id == null
+          ? 'Connect ${title == 'Add integration' ? 'Custom portal' : title}'
+          : 'Configure $title';
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 18, 18, 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF047857).withValues(alpha: 0.18)
+                        : const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.link_rounded,
+                    size: 18,
+                    color: Color(0xFF047857),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        modalTitle,
+                        style: AppShellTokens.inter(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: isDark
+                              ? const Color(0xFFF8FAFC)
+                              : const Color(0xFF151B38),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Configure connection, credentials, mapping and sync schedule.',
+                        style: AppShellTokens.inter(
+                          fontSize: 12.5,
+                          color: isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                InkWell(
+                  onTap: () => Navigator.of(context).pop(),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: borderColor),
+                    ),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 16,
+                      color: isDark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 22),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: List.generate(_steps.length, (index) {
+                  final selected = index == _step;
+                  return InkWell(
+                    onTap: () => setState(() => _step = index),
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 12),
+                      padding: const EdgeInsets.only(top: 7, bottom: 8),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(
+                            width: 3,
+                            color: selected
+                                ? const Color(0xFF047857)
+                                : borderColor,
+                          ),
+                        ),
+                      ),
+                      child: Text(
+                        '${index + 1} · ${_steps[index]}',
+                        style: AppShellTokens.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: selected
+                              ? const Color(0xFF047857)
+                              : (isDark
+                                  ? const Color(0xFF94A3B8)
+                                  : const Color(0xFF64748B)),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Flexible(
+            child: _loading
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(40),
+                      child: CircularProgressIndicator(),
+                    ),
+                  )
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(22, 6, 22, 18),
+                    child: _stepBody(),
+                  ),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(22, 12, 22, 16),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: isDark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFF1F5F9),
+                ),
+              ),
+            ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
+              children: [
+                if (_step > 0)
+                  CRMButton(
+                    label: '← Back',
+                    variant: CRMButtonVariant.outline,
+                    height: 38,
+                    onPressed: () => setState(() => _step -= 1),
+                  )
+                else if (widget.onBackToPicker != null)
+                  CRMButton(
+                    label: '← Back',
+                    variant: CRMButtonVariant.outline,
+                    height: 38,
+                    onPressed: widget.onBackToPicker,
+                  ),
+                CRMButton(
+                  label: _saving ? 'Saving...' : 'Save draft',
+                  variant: CRMButtonVariant.outline,
+                  height: 38,
+                  onPressed: _saving ? null : _save,
+                ),
+                if (_step < _steps.length - 1)
+                  CRMButton(
+                    label: 'Next',
+                    height: 38,
+                    onPressed: _saving ? null : _next,
+                  )
+                else
+                  CRMButton(
+                    label: 'Save & activate',
+                    height: 38,
+                    onPressed: _saving ? null : _activate,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
 
     if (isMobile) {
       return MobileScreenScaffold(
@@ -436,24 +640,35 @@ class _PortalIntegrationScreenState extends State<PortalIntegrationScreen> {
                 ),
                 SizedBox(
                   width: MediaQuery.sizeOf(context).width < CRMBreakpoints.tablet ? double.infinity : 220,
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: _destinations.any((d) => d['key'] == row['destination']) ? row['destination']?.toString() : 'lead_name',
-                    decoration: const InputDecoration(labelText: 'PropKart field'),
-                    items: _destinationItems(),
-                    onChanged: (value) => setState(() => row['destination'] = value),
+                  child: NwFieldShell(
+                    label: 'PropKart field',
+                    child: NwDropdownField<String>(
+                      value: _destinations.any((d) => d['key'] == row['destination'])
+                          ? row['destination']?.toString()
+                          : 'lead_name',
+                      hintText: 'Select field',
+                      options: _destinations
+                          .map((d) => NwDropdownOption<String>(
+                                value: d['key'] ?? 'lead_name',
+                                label: d['label'] ?? d['key'] ?? '',
+                              ))
+                          .toList(),
+                      onChanged: (value) => setState(() => row['destination'] = value),
+                    ),
                   ),
                 ),
                 SizedBox(
                   width: MediaQuery.sizeOf(context).width < CRMBreakpoints.tablet ? double.infinity : 180,
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: row['transform']?.toString() ?? 'none',
-                    decoration: const InputDecoration(labelText: 'Transform'),
-                    items: const ['none', 'trim', 'lowercase', 'uppercase', 'phone', 'date', 'number', 'boolean', 'split']
-                        .map((item) => DropdownMenuItem(value: item, child: Text(item)))
-                        .toList(),
-                    onChanged: (value) => setState(() => row['transform'] = value),
+                  child: NwFieldShell(
+                    label: 'Transform',
+                    child: NwDropdownField<String>(
+                      value: row['transform']?.toString() ?? 'none',
+                      hintText: 'Transform',
+                      options: const ['none', 'trim', 'lowercase', 'uppercase', 'phone', 'date', 'number', 'boolean', 'split']
+                          .map((item) => NwDropdownOption<String>(value: item, label: item))
+                          .toList(),
+                      onChanged: (value) => setState(() => row['transform'] = value),
+                    ),
                   ),
                 ),
               ],
@@ -639,7 +854,14 @@ class _PortalIntegrationScreenState extends State<PortalIntegrationScreen> {
       await _ensureCreated();
       await _service.activate(_id!, force: _forceActivate);
       _toast('Integration activated. PropKart will pull leads on the schedule you set.');
-      if (mounted) context.go('/campaign/connections');
+      if (mounted) {
+        if (widget.isModal) {
+          widget.onCompleted?.call();
+          Navigator.of(context).pop(true);
+        } else {
+          context.go('/campaign/connections');
+        }
+      }
     } catch (e) {
       _toast(_message(e), error: true);
     } finally {
@@ -671,15 +893,19 @@ class _PortalIntegrationScreenState extends State<PortalIntegrationScreen> {
             children: [
               TextField(controller: name, decoration: const InputDecoration(labelText: 'Credential name', hintText: 'e.g. API Key')),
               TextField(controller: key, decoration: const InputDecoration(labelText: 'Credential key', hintText: 'e.g. api_key')),
-              DropdownButtonFormField<String>(
-                initialValue: type,
-                decoration: const InputDecoration(labelText: 'Type'),
-                items: const [
-                  DropdownMenuItem(value: 'secret', child: Text('Secret')),
-                  DropdownMenuItem(value: 'text', child: Text('Text')),
-                  DropdownMenuItem(value: 'number', child: Text('Number')),
-                ],
-                onChanged: (value) => setLocal(() => type = value ?? 'secret'),
+              const SizedBox(height: 8),
+              NwFieldShell(
+                label: 'Type',
+                child: NwDropdownField<String>(
+                  value: type,
+                  hintText: 'Type',
+                  options: const [
+                    NwDropdownOption(value: 'secret', label: 'Secret'),
+                    NwDropdownOption(value: 'text', label: 'Text'),
+                    NwDropdownOption(value: 'number', label: 'Number'),
+                  ],
+                  onChanged: (value) => setLocal(() => type = value ?? 'secret'),
+                ),
               ),
               TextField(
                 controller: value,
@@ -745,11 +971,11 @@ class _PortalIntegrationScreenState extends State<PortalIntegrationScreen> {
             ),
             SizedBox(
               width: isMobile ? double.infinity : 160,
-              child: DropdownButtonFormField<String>(
-                isExpanded: true,
-                initialValue: row['valueType']?.toString() ?? 'static',
-                items: const ['static', 'credential', 'system', 'custom']
-                    .map((item) => DropdownMenuItem(value: item, child: Text(item)))
+              child: NwDropdownField<String>(
+                value: row['valueType']?.toString() ?? 'static',
+                hintText: 'Type',
+                options: const ['static', 'credential', 'system', 'custom']
+                    .map((item) => NwDropdownOption<String>(value: item, label: item))
                     .toList(),
                 onChanged: (value) => setState(() => row['valueType'] = value),
               ),
@@ -769,14 +995,18 @@ class _PortalIntegrationScreenState extends State<PortalIntegrationScreen> {
     final selected = options.containsKey(value) ? value : options.keys.first;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: DropdownButtonFormField<String>(
-        isExpanded: true,
-        initialValue: selected,
-        decoration: InputDecoration(labelText: label),
-        items: options.entries.map((entry) => DropdownMenuItem(value: entry.key, child: Text(entry.value))).toList(),
-        onChanged: (next) {
-          if (next != null) onChanged(next);
-        },
+      child: NwFieldShell(
+        label: label,
+        child: NwDropdownField<String>(
+          value: selected,
+          hintText: label,
+          options: options.entries
+              .map((entry) => NwDropdownOption<String>(value: entry.key, label: entry.value))
+              .toList(),
+          onChanged: (next) {
+            if (next != null) onChanged(next);
+          },
+        ),
       ),
     );
   }

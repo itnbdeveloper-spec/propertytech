@@ -198,40 +198,87 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      backgroundColor: CRMColors.cardBgOf(context),
+      backgroundColor: Colors.white,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 760,
+          maxWidth: 820,
           maxHeight: screenHeight * 0.88,
         ),
         child: Column(
           children: [
             // Header Bar
             _buildDialogHeader(context, isAllSelected, isDesktop),
-            Divider(height: 1, color: CRMColors.borderOf(context).withOpacity(0.6)),
+
+            // Toolbar: Select all / Clear all + counter
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                isDesktop ? 20 : 14,
+                0,
+                isDesktop ? 20 : 14,
+                10,
+              ),
+              child: Row(
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _toggleAll(true),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 30),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+                      foregroundColor: const Color(0xFF0F172A),
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFFE5E7EB)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    child: const Text('Select all'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () => _toggleAll(false),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 30),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+                      foregroundColor: const Color(0xFF0F172A),
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFFE5E7EB)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    child: const Text('Clear all'),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${_selectedFields.length} details · ${_selectedSections.length} sections',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
             // Content Body (Scrollable Sections & Fields)
             Expanded(
               child: SingleChildScrollView(
-                padding: EdgeInsets.all(isDesktop ? 20 : 12),
+                padding: EdgeInsets.fromLTRB(
+                  isDesktop ? 20 : 14,
+                  2,
+                  isDesktop ? 20 : 14,
+                  14,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Step Info Box
-                    _buildStepInfoBanner(context),
-                    const SizedBox(height: 16),
-
-                    // Sections List
                     for (final section in PropertyPdfFilterConfig.defaultSections) ...[
                       _buildSectionCard(context, section, isDesktop),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                     ],
                   ],
                 ),
               ),
             ),
-
-            Divider(height: 1, color: CRMColors.borderOf(context).withOpacity(0.6)),
 
             // Footer Actions
             _buildDialogFooter(context, hasAnySelection, isDesktop),
@@ -242,207 +289,74 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
   }
 
   Widget _buildDialogHeader(BuildContext context, bool isAllSelected, bool isDesktop) {
-    if (!isDesktop) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: CRMColors.primaryOf(context).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(
-                    Icons.tune_rounded,
-                    color: CRMColors.primaryOf(context),
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Custom PDF Content Selection',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: CRMTypography.title.copyWith(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: CRMColors.textOf(context),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.properties.length == 1
-                            ? '${widget.properties.first.title} (${widget.properties.first.propertyCode})'
-                            : '${widget.properties.length} Properties Selected',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: CRMTypography.caption.copyWith(
-                          color: CRMColors.textSecondaryOf(context),
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Close',
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton.icon(
-                  onPressed: () => _toggleAll(!isAllSelected),
-                  icon: Icon(
-                    isAllSelected ? Icons.deselect_rounded : Icons.select_all_rounded,
-                    size: 16,
-                    color: CRMColors.primaryOf(context),
-                  ),
-                  label: Text(
-                    isAllSelected ? 'Deselect All' : 'Select All',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: CRMColors.primaryOf(context),
-                    ),
-                  ),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
+    final subtitleText = widget.properties.length == 1
+        ? '${widget.properties.first.title} · ${widget.properties.first.propertyCode} · only ticked details are printed.'
+        : '${widget.properties.length} properties · only ticked details are printed.';
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      padding: EdgeInsets.fromLTRB(
+        isDesktop ? 20 : 14,
+        16,
+        isDesktop ? 16 : 10,
+        12,
+      ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: CRMColors.primaryOf(context).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(
-                    Icons.tune_rounded,
-                    color: CRMColors.primaryOf(context),
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Custom PDF Content Selection',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: CRMTypography.title.copyWith(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                          color: CRMColors.textOf(context),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.properties.length == 1
-                            ? '${widget.properties.first.title} (${widget.properties.first.propertyCode})'
-                            : '${widget.properties.length} Properties Selected',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: CRMTypography.caption.copyWith(
-                          color: CRMColors.textSecondaryOf(context),
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(
+              Icons.download_rounded,
+              color: Color(0xFF047857),
+              size: 18,
             ),
           ),
           const SizedBox(width: 12),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextButton.icon(
-                onPressed: () => _toggleAll(!isAllSelected),
-                icon: Icon(
-                  isAllSelected ? Icons.deselect_rounded : Icons.select_all_rounded,
-                  size: 16,
-                  color: CRMColors.primaryOf(context),
-                ),
-                label: Text(
-                  isAllSelected ? 'Deselect All' : 'Select All',
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Choose what goes in the PDF',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: CRMColors.primaryOf(context),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
                   ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                onPressed: () => Navigator.pop(context, false),
-                icon: const Icon(Icons.close_rounded, size: 20),
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Close',
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  subtitleText,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF6B7280),
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStepInfoBanner(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: CRMColors.primaryOf(context).withOpacity(0.06),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: CRMColors.primaryOf(context).withOpacity(0.2),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.info_outline_rounded, size: 18, color: CRMColors.primaryOf(context)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Select key sections and individual details to include in the PDF. Only the selected information will appear in the generated brochure.',
-              style: CRMTypography.caption.copyWith(
-                color: CRMColors.textOf(context),
-                fontSize: 12,
+          const SizedBox(width: 8),
+          InkWell(
+            onTap: () => Navigator.pop(context, false),
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
               ),
+              child: const Icon(Icons.close_rounded, size: 16, color: Color(0xFF6B7280)),
             ),
           ),
         ],
@@ -476,16 +390,9 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
 
     return Container(
       decoration: BoxDecoration(
-        color: isSectionSelected
-            ? CRMColors.cardBgOf(context)
-            : CRMColors.backgroundOf(context).withOpacity(0.5),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: isSectionSelected
-              ? CRMColors.primaryOf(context).withOpacity(0.35)
-              : CRMColors.borderOf(context).withOpacity(0.6),
-          width: isSectionSelected ? 1.2 : 0.8,
-        ),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -498,22 +405,29 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
               });
             },
             borderRadius: BorderRadius.vertical(
-              top: const Radius.circular(10),
-              bottom: isExpanded ? Radius.zero : const Radius.circular(10),
+              top: const Radius.circular(12),
+              bottom: isExpanded ? Radius.zero : const Radius.circular(12),
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.vertical(
+                  top: const Radius.circular(11),
+                  bottom: isExpanded ? Radius.zero : const Radius.circular(11),
+                ),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 children: [
-                  // Section Checkbox
                   SizedBox(
-                    width: 24,
-                    height: 24,
+                    width: 20,
+                    height: 20,
                     child: Checkbox(
                       value: checkboxVal,
                       tristate: true,
-                      activeColor: CRMColors.primaryOf(context),
+                      activeColor: const Color(0xFF2563EB),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       onChanged: (val) {
                         final shouldSelect = selectedFieldsCount < totalFieldsCount;
                         _toggleSection(section.id, shouldSelect);
@@ -523,50 +437,49 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
                   const SizedBox(width: 10),
                   Icon(
                     section.icon,
-                    size: 19,
-                    color: isSectionSelected ? CRMColors.primaryOf(context) : CRMColors.textSecondaryOf(context),
+                    size: 16,
+                    color: const Color(0xFF64748B),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Row(
                       children: [
                         Flexible(
                           child: Text(
                             section.title,
-                            style: CRMTypography.bodyMedium.copyWith(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: isSectionSelected ? CRMColors.textOf(context) : CRMColors.textSecondaryOf(context),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                              color: Color(0xFF0F172A),
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1.5),
                           decoration: BoxDecoration(
-                            color: isSectionSelected
-                                ? CRMColors.primaryOf(context).withOpacity(0.12)
-                                : CRMColors.borderOf(context).withOpacity(0.3),
-                            borderRadius: BorderRadius.circular(10),
+                            color: const Color(0xFFECFDF5),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
-                            '$selectedFieldsCount/$totalFieldsCount selected',
-                            style: TextStyle(
-                              fontSize: 11,
+                            '$selectedFieldsCount/$totalFieldsCount',
+                            style: const TextStyle(
+                              fontSize: 11.5,
                               fontWeight: FontWeight.w600,
-                              color: isSectionSelected
-                                  ? CRMColors.primaryOf(context)
-                                  : CRMColors.textSecondaryOf(context),
+                              color: Color(0xFF0F7A55),
                             ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  Icon(
-                    isExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                    size: 20,
-                    color: CRMColors.textSecondaryOf(context),
+                  Text(
+                    isExpanded ? 'Hide' : 'Show',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF6B7280),
+                    ),
                   ),
                 ],
               ),
@@ -574,15 +487,13 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
           ),
 
           // Collapsible Details Grid
-          if (isExpanded) ...[
-            Divider(height: 1, color: CRMColors.borderOf(context).withOpacity(0.4)),
+          if (isExpanded)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
               child: section.id == 'amenities'
                   ? _buildAmenitiesFieldView(context)
                   : _buildStandardFieldsGrid(context, section, isDesktop),
             ),
-          ],
         ],
       ),
     );
@@ -610,29 +521,25 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
                 onTap: () {
                   _toggleField(section.id, field.id, !isFieldSelected);
                 },
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(9),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
                   decoration: BoxDecoration(
-                    color: isFieldSelected
-                        ? CRMColors.primaryOf(context).withOpacity(0.06)
-                        : CRMColors.backgroundOf(context).withOpacity(0.4),
-                    borderRadius: BorderRadius.circular(6),
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(9),
                     border: Border.all(
-                      color: isFieldSelected
-                          ? CRMColors.primaryOf(context).withOpacity(0.25)
-                          : CRMColors.borderOf(context).withOpacity(0.4),
-                      width: 0.8,
+                      color: const Color(0xFFE5E7EB),
+                      width: 1,
                     ),
                   ),
                   child: Row(
                     children: [
                       SizedBox(
-                        width: 18,
-                        height: 18,
+                        width: 16,
+                        height: 16,
                         child: Checkbox(
                           value: isFieldSelected,
-                          activeColor: CRMColors.primaryOf(context),
+                          activeColor: const Color(0xFF2563EB),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
                           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           onChanged: (val) {
@@ -645,9 +552,11 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
                         child: Text(
                           field.label,
                           style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: isFieldSelected ? FontWeight.w600 : FontWeight.normal,
-                            color: isFieldSelected ? CRMColors.textOf(context) : CRMColors.textSecondaryOf(context),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: isFieldSelected
+                                ? const Color(0xFF0F172A)
+                                : const Color(0xFF6B7280),
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -767,122 +676,42 @@ class _PropertyPdfContentSelectionDialogState extends State<PropertyPdfContentSe
   }
 
   Widget _buildDialogFooter(BuildContext context, bool hasAnySelection, bool isDesktop) {
-    final selectedCount = _selectedFields.length;
-
-    if (!isDesktop) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    '$selectedCount fields selected (${_selectedSections.length} sections)',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: CRMTypography.caption.copyWith(
-                      color: CRMColors.textSecondaryOf(context),
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                InkWell(
-                  onTap: () => _toggleAll(true),
-                  child: Text(
-                    'Reset',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: CRMColors.primaryOf(context),
-                      fontWeight: FontWeight.bold,
-                      decoration: TextDecoration.underline,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Cancel'),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: hasAnySelection ? _proceedToPdfDesign : null,
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                    label: const FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text('Next: Choose PDF Design'),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: CRMColors.primaryOf(context),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      padding: EdgeInsets.fromLTRB(
+        isDesktop ? 20 : 14,
+        8,
+        isDesktop ? 20 : 14,
+        16,
+      ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Row(
-            children: [
-              Text(
-                '$selectedCount fields selected across ${_selectedSections.length} sections',
-                style: CRMTypography.caption.copyWith(
-                  color: CRMColors.textSecondaryOf(context),
-                  fontSize: 12,
-                ),
-              ),
-              const SizedBox(width: 8),
-              InkWell(
-                onTap: () => _toggleAll(true),
-                child: Text(
-                  'Reset',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: CRMColors.primaryOf(context),
-                    fontWeight: FontWeight.bold,
-                    decoration: TextDecoration.underline,
-                  ),
-                ),
-              ),
-            ],
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context, false),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 38),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              foregroundColor: const Color(0xFF0F172A),
+              backgroundColor: Colors.white,
+              side: const BorderSide(color: Color(0xFFE5E7EB)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            child: const Text('Cancel'),
           ),
-          Row(
-            children: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              const SizedBox(width: 10),
-              ElevatedButton.icon(
-                onPressed: hasAnySelection ? _proceedToPdfDesign : null,
-                icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                label: const Text('Next: Choose PDF Design'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: CRMColors.primaryOf(context),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-              ),
-            ],
+          const SizedBox(width: 10),
+          ElevatedButton(
+            onPressed: hasAnySelection ? _proceedToPdfDesign : null,
+            style: ElevatedButton.styleFrom(
+              minimumSize: const Size(0, 38),
+              backgroundColor: const Color(0xFF047857),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            child: const Text('Next: choose design →'),
           ),
         ],
       ),

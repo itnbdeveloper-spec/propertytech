@@ -1,23 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import 'shell_ui/shell_tokens.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
+import '../../../core/theme/theme_manager.dart';
 
-/// Sidebar bottom user card — matches HTML `.side-user`.
+/// Bottom sidebar user card (`.side-user`) matching `index.html`:
+/// bordered `10px` radius card, `28x28` emerald initials/photo avatar,
+/// bold name, `Role • PropKart` (or email) subtitle, and animated `›` chevron.
 class UserProfileCard extends StatefulWidget {
   final String name;
   final String email;
+  final String role;
   final String? avatarUrl;
   final VoidCallback? onTap;
   final bool isCollapsed;
+  final bool isActive;
 
   const UserProfileCard({
     super.key,
     required this.name,
     required this.email,
+    this.role = '',
     this.avatarUrl,
     this.onTap,
     this.isCollapsed = false,
+    this.isActive = false,
   });
 
   @override
@@ -25,42 +32,109 @@ class UserProfileCard extends StatefulWidget {
 }
 
 class _UserProfileCardState extends State<UserProfileCard> {
-  bool _hover = false;
+  bool _hovered = false;
 
   String get _initials {
-    final name = widget.name.trim();
-    if (name.isEmpty) return 'PK';
-    return name
-        .split(' ')
+    final trimmed = widget.name.trim();
+    if (trimmed.isEmpty) return 'PA';
+    return trimmed
+        .split(RegExp(r'\s+'))
         .where((e) => e.isNotEmpty)
-        .map((e) => e[0])
         .take(2)
+        .map((e) => e[0])
         .join()
         .toUpperCase();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark ||
+        ThemeManager().isDarkMode;
+    final displayName = widget.name.trim().isNotEmpty ? widget.name.trim() : 'User';
+    final subtitle = widget.role.trim().isNotEmpty
+        ? '${widget.role.trim()} • PropKart'
+        : widget.email.trim();
+
+    final avatarBg = isDark
+        ? AppShellTokens.emeraldBgDark
+        : AppShellTokens.emeraldAvatarBg;
+    final avatarFg = isDark
+        ? AppShellTokens.emeraldLightText
+        : AppShellTokens.emerald;
+
+    final avatar = Container(
+      width: 28,
+      height: 28,
+      decoration: BoxDecoration(
+        color: avatarBg,
+        shape: BoxShape.circle,
+      ),
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      child: widget.avatarUrl != null && widget.avatarUrl!.isNotEmpty
+          ? Image.network(
+              widget.avatarUrl!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Text(
+                _initials,
+                style: AppShellTokens.inter(
+                  color: avatarFg,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            )
+          : Text(
+              _initials,
+              style: AppShellTokens.inter(
+                color: avatarFg,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+    );
+
+    final Color bg;
+    final Color borderColor;
+    if (widget.isActive) {
+      bg = isDark ? AppShellTokens.emeraldBgDark : AppShellTokens.emeraldBg;
+      borderColor = isDark
+          ? AppShellTokens.emeraldLightText
+          : AppShellTokens.emerald2;
+    } else if (_hovered) {
+      bg = isDark ? AppShellTokens.emeraldBgDark : AppShellTokens.tealBg;
+      borderColor = isDark
+          ? AppShellTokens.emerald2.withValues(alpha: 0.45)
+          : AppShellTokens.emeraldLine;
+    } else {
+      bg = isDark
+          ? AppShellTokens.darkPopoverSurface.withValues(alpha: 0.55)
+          : AppShellTokens.lightSurface;
+      borderColor = AppShellTokens.topbarBorder(isDark);
+    }
+
     if (widget.isCollapsed) {
       return Tooltip(
-        message: widget.name.isNotEmpty ? widget.name : 'User',
-        child: InkWell(
-          onTap: widget.onTap ?? () => context.go('/profile'),
-          borderRadius: BorderRadius.circular(10),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Center(
-              child: CircleAvatar(
-                radius: 14,
-                backgroundColor: ShellTokens.greenBgOf(context),
-                child: Text(
-                  _initials,
-                  style: TextStyle(
-                    color: ShellTokens.greenOf(context),
-                    fontWeight: FontWeight.w700,
-                    fontSize: 10,
-                  ),
+        message: subtitle.isNotEmpty ? '$displayName ($subtitle)' : displayName,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            child: InkWell(
+              onTap: widget.onTap ?? () => GoRouter.maybeOf(context)?.go('/profile'),
+              borderRadius: BorderRadius.circular(10),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderColor, width: 1),
                 ),
+                child: Center(child: avatar),
               ),
             ),
           ),
@@ -68,78 +142,84 @@ class _UserProfileCardState extends State<UserProfileCard> {
       );
     }
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: widget.onTap ?? () => context.go('/profile'),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-          decoration: BoxDecoration(
-            color: _hover
-                ? ShellTokens.greenBgOf(context)
-                : ShellTokens.topbarBg(context),
+    return Tooltip(
+      message: 'Open my profile',
+      waitDuration: const Duration(milliseconds: 600),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: widget.onTap ?? () => GoRouter.maybeOf(context)?.go('/profile'),
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: _hover
-                  ? ShellTokens.greenLineOf(context)
-                  : ShellTokens.line(context),
-            ),
-          ),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 14,
-                backgroundColor: const Color(0xFFD1FAE5),
-                child: Text(
-                  _initials,
-                  style: TextStyle(
-                    color: ShellTokens.green,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 10,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: borderColor, width: 1),
+              ),
+              child: Row(
+                children: [
+                  avatar,
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppShellTokens.inter(
+                            color: AppShellTokens.textPrimary(isDark),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.25,
+                          ),
+                        ),
+                        if (subtitle.isNotEmpty)
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppShellTokens.inter(
+                              color: AppShellTokens.textMuted(isDark),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
+                              height: 1.25,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      widget.name.isNotEmpty ? widget.name : 'User',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: ShellTokens.ink2(context).withValues(alpha: 1),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        height: 1.25,
-                      ),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    transform: Matrix4.translationValues(
+                      _hovered ? 2.0 : 0.0,
+                      0,
+                      0,
                     ),
-                    Text(
-                      widget.email.isNotEmpty ? widget.email : 'Profile',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: ShellTokens.ink2(context).withValues(alpha: 0.65),
-                        fontSize: 10.5,
-                        height: 1.25,
-                      ),
+                    child: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 16,
+                      color: (_hovered || widget.isActive)
+                          ? (isDark
+                              ? AppShellTokens.emeraldLightText
+                              : AppShellTokens.emerald)
+                          : (isDark
+                              ? AppShellTokens.darkMuted
+                              : AppShellTokens.lightMuted2),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 16,
-                color: _hover
-                    ? ShellTokens.greenOf(context)
-                    : const Color(0xFF9CA3AF),
-              ),
-            ],
+            ),
           ),
         ),
       ),

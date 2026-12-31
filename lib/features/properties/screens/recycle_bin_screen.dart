@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // New_UI Recycle Bin — Not Interested tab removed; leads = listing + requirement only.
@@ -12,7 +13,6 @@ import '../../../core/design_system/mobile/mobile_screen.dart';
 import '../../../core/design_system/tokens/app_breakpoints.dart';
 import '../../../core/design_system/tokens/app_colors.dart';
 import '../../../core/design_system/tokens/app_spacing.dart';
-import '../../../core/design_system/tokens/app_typography.dart';
 import '../../../core/network/sync_manager.dart';
 import '../../../core/security/permission_matrix_service.dart';
 import '../../../core/security/role_guard.dart';
@@ -39,6 +39,16 @@ class RecycleBinScreen extends StatefulWidget {
   final String? initialSearch;
   /// Changes on every search link, so opening the same record twice still applies it.
   final String? linkStamp;
+  /// Optional test/preview overrides to avoid live API calls during hermetic widget tests.
+  final List<PropertyModel>? overrideBinProperties;
+  final List<RequirementModel>? overrideBinRequirements;
+  final int? overrideAutoDeleteDays;
+  final Future<void> Function(String id)? onRestoreProperty;
+  final Future<void> Function(String id)? onPermanentDeleteProperty;
+  final Future<void> Function(RequirementModel r)? onRestoreRequirement;
+  final Future<void> Function(String id)? onPermanentDeleteRequirement;
+  final Future<void> Function(String kind)? onEmptyBin;
+  final bool Function(String action)? canAction;
 
   const RecycleBinScreen({
     super.key,
@@ -46,6 +56,15 @@ class RecycleBinScreen extends StatefulWidget {
     this.initialListing,
     this.initialSearch,
     this.linkStamp,
+    this.overrideBinProperties,
+    this.overrideBinRequirements,
+    this.overrideAutoDeleteDays,
+    this.onRestoreProperty,
+    this.onPermanentDeleteProperty,
+    this.onRestoreRequirement,
+    this.onPermanentDeleteRequirement,
+    this.onEmptyBin,
+    this.canAction,
   });
 
   @override
@@ -64,9 +83,14 @@ class _RestoredSessionItem {
   });
 }
 
-class _RecycleBinScreenState extends State<RecycleBinScreen> {
+class _RecycleBinScreenState extends State<RecycleBinScreen>
+    with SingleTickerProviderStateMixin {
   final PropertiesService _propertiesService = PropertiesService();
   final RequirementsService _requirementsService = RequirementsService();
+
+  late final AnimationController _enterController;
+  final FocusNode _searchFocusNode = FocusNode();
+  bool _searchFocused = false;
 
   bool _isLoading = true;
   /// HTML kind: Properties (`prop`) or Leads (`lead`).
@@ -90,15 +114,17 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
   Timer? _binSearchDebounce;
   StreamSubscription<Set<String>>? _binRefreshSub;
 
-  int _perPage = 15;
+  int _perPage = 10;
   int _currentPage = 1;
 
   final Set<String> _selectedIds = {};
+  final Set<String> _exitingRestoreIds = {};
+  final Set<String> _exitingDeleteIds = {};
   final List<_RestoredSessionItem> _restoredSession = [];
 
   late String _binActionSignature;
 
-  bool _can(String key) => RoleGuard.canAction(key);
+  bool _can(String key) => widget.canAction != null ? widget.canAction!(key) : RoleGuard.canAction(key);
 
   String _currentBinActionSignature() => PermissionMatrixService.adminActionKeys
       .where((k) => k.startsWith('page.recycle_bin.'))
@@ -152,6 +178,22 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
   bool _isListingLead(RequirementModel r) =>
       _binDeletedFrom[r.id] == RecycleBinSource.campaignPropertyListing;
 
+  String _leadDisplayCode(RequirementModel r) {
+    final rawId = r.id.trim();
+    if (rawId.startsWith('REQ-') || rawId.startsWith('LST-')) return rawId;
+    final typeName = (r.listingTypeName ?? '').trim().toLowerCase();
+    if (typeName.isNotEmpty) {
+      return r.requirementCode;
+    }
+    final lookupName =
+        LookupLocalRepository.getLookupNameSync(r.listingTypeId ?? '')?.toLowerCase() ?? '';
+    final prefix = lookupName.contains('rent')
+        ? 'REQ-R'
+        : ((lookupName.contains('sale') || lookupName.contains('sell')) ? 'REQ-RS' : 'REQ');
+    final hashVal = r.id.hashCode.abs() % 1000000;
+    return '$prefix-${hashVal.toString().padLeft(6, '0')}';
+  }
+
   List<PropertyModel> get _visibleBinProperties =>
       _binProperties.where(_matchesTypeProperty).where(_propertyMatchesSearch).toList();
 
@@ -191,6 +233,8 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     final salesperson = r.creatorName ?? r.assigneeName ?? '';
     final mappedUser = r.assignedTo != null ? _usersMap[r.assignedTo]?.fullName ?? '' : '';
     final haystack = [
+      _leadDisplayCode(r),
+      r.id,
       r.clientName,
       r.clientMobile,
       r.propertyTypeName,
@@ -226,17 +270,55 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
   @override
   void initState() {
     super.initState();
-    _binActionSignature = _currentBinActionSignature();
-    PermissionMatrixService.instance.addListener(_onBinActionPermissionsChanged);
-    _binRefreshSub = SyncManager().tableChanges.listen((tables) {
-      if (!mounted) return;
-      if (tables.contains('properties') || tables.contains('requirements')) {
-        _fetchAllBinData();
+    _enterController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    );
+    _searchFocusNode.addListener(() {
+      if (mounted && _searchFocused != _searchFocusNode.hasFocus) {
+        setState(() => _searchFocused = _searchFocusNode.hasFocus);
       }
     });
-    _loadAutoDeleteDays();
+    _binActionSignature = _currentBinActionSignature();
+    if (widget.canAction == null) {
+      PermissionMatrixService.instance.addListener(_onBinActionPermissionsChanged);
+    }
     _applySearchLink();
-    _fetchAllBinData();
+
+    if (widget.overrideAutoDeleteDays != null) {
+      _autoDeleteDays = widget.overrideAutoDeleteDays!;
+    } else {
+      _loadAutoDeleteDays();
+    }
+
+    if (widget.overrideBinProperties != null || widget.overrideBinRequirements != null) {
+      _binProperties = List<PropertyModel>.from(widget.overrideBinProperties ?? const []);
+      _binRequirements = List<RequirementModel>.from(widget.overrideBinRequirements ?? const []);
+      for (final p in _binProperties) {
+        _deletedAtById[p.id] = p.createdAt;
+      }
+      for (final r in _binRequirements) {
+        _deletedAtById[r.id] = r.createdAt;
+      }
+      _isLoading = false;
+    } else {
+      _binRefreshSub = SyncManager().tableChanges.listen((tables) {
+        if (!mounted) return;
+        if (tables.contains('properties') || tables.contains('requirements')) {
+          _fetchAllBinData();
+        }
+      });
+      _fetchAllBinData();
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+        _enterController.value = 1.0;
+      } else {
+        _enterController.forward();
+      }
+    });
   }
 
   @override
@@ -281,11 +363,61 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
 
   @override
   void dispose() {
-    PermissionMatrixService.instance.removeListener(_onBinActionPermissionsChanged);
+    if (widget.canAction == null) {
+      PermissionMatrixService.instance.removeListener(_onBinActionPermissionsChanged);
+    }
     _binSearchDebounce?.cancel();
     _binRefreshSub?.cancel();
+    _searchFocusNode.dispose();
     _searchController.dispose();
+    _enterController.dispose();
     super.dispose();
+  }
+
+  Widget _staggerSection({required int index, required Widget child}) {
+    final start = (index * 0.08).clamp(0.0, 0.5);
+    final end = (start + 0.5).clamp(0.0, 1.0);
+    final curved = CurvedAnimation(
+      parent: _enterController,
+      curve: Interval(start, end, curve: Curves.easeOutCubic),
+    );
+    return AnimatedBuilder(
+      animation: curved,
+      builder: (_, itemChild) {
+        final v = curved.value;
+        return Opacity(
+          opacity: v,
+          child: Transform.translate(
+            offset: Offset(0, (1 - v) * 8),
+            child: itemChild,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
+  void _showToast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: RbTokens.text(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: Colors.white,
+          ),
+        ),
+        backgroundColor: RbTokens.bulkBg,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        width: 340,
+        duration: const Duration(milliseconds: 2400),
+      ),
+    );
   }
 
   Future<void> _loadAutoDeleteDays() async {
@@ -428,15 +560,31 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     return parsedList;
   }
 
-  Future<void> _restoreProperty(String id) async {
+  Future<void> _animateRowExit(Set<String> targetSet, List<String> ids) async {
+    if (!mounted) return;
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
+    setState(() => targetSet.addAll(ids));
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    if (mounted) {
+      targetSet.removeAll(ids);
+    }
+  }
+
+  Future<void> _restoreProperty(String id, {bool showBanner = true}) async {
     final item = _binProperties.firstWhereOrNull((p) => p.id == id);
+    await _animateRowExit(_exitingRestoreIds, [id]);
+    if (!mounted) return;
     setState(() {
       _binProperties.removeWhere((p) => p.id == id);
       _selectedIds.remove(id);
       if (item != null) {
         _restoredSession.insert(
           0,
-          _RestoredSessionItem(id: item.propertyCode.isNotEmpty ? item.propertyCode : id, name: item.title, kind: 'prop'),
+          _RestoredSessionItem(
+            id: item.propertyCode.isNotEmpty ? item.propertyCode : id,
+            name: item.title,
+            kind: 'prop',
+          ),
         );
       }
     });
@@ -450,30 +598,30 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
       } catch (_) {}
     }
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('↺ Property restored to Properties'),
-          backgroundColor: CRMColors.success,
-          duration: Duration(seconds: 2),
-        ),
-      );
+    if (showBanner && mounted) {
+      _showToast('↺ 1 item restored to Properties');
     }
 
     try {
-      await _propertiesService.restoreProperty(id);
+      if (widget.onRestoreProperty != null) {
+        await widget.onRestoreProperty!(id);
+      } else {
+        await _propertiesService.restoreProperty(id);
+      }
     } catch (e) {
       debugPrint('⚠️ Restore property API error: $e');
     }
   }
 
-  Future<void> _restoreRequirement(RequirementModel r) async {
+  Future<void> _restoreRequirement(RequirementModel r, {bool showBanner = true}) async {
+    await _animateRowExit(_exitingRestoreIds, [r.id]);
+    if (!mounted) return;
     setState(() {
       _binRequirements.removeWhere((item) => item.id == r.id);
       _selectedIds.remove(r.id);
       _restoredSession.insert(
         0,
-        _RestoredSessionItem(id: r.id, name: r.clientName, kind: 'lead'),
+        _RestoredSessionItem(id: _leadDisplayCode(r), name: r.clientName, kind: 'lead'),
       );
     });
 
@@ -485,89 +633,45 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     } catch (_) {}
 
     final source = _binDeletedFrom.remove(r.id);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            source == null
-                ? '↺ Lead restored to Leads'
-                : '↺ Lead restored to ${RecycleBinSource.label(source)}',
-          ),
-          backgroundColor: CRMColors.success,
-          duration: const Duration(seconds: 2),
-        ),
+    if (showBanner && mounted) {
+      _showToast(
+        source == null
+            ? '↺ 1 item restored to Leads'
+            : '↺ 1 item restored to ${RecycleBinSource.label(source)}',
       );
     }
 
     try {
-      await _requirementsService.restoreRequirement(r.id);
+      if (widget.onRestoreRequirement != null) {
+        await widget.onRestoreRequirement!(r);
+      } else {
+        await _requirementsService.restoreRequirement(r.id);
+      }
     } catch (e) {
       debugPrint('⚠️ Restore requirement API error: $e');
     }
   }
 
-  Future<bool> _confirmDanger({
-    required String title,
-    required String body,
-    required String confirmLabel,
-    bool requireDeleteTyped = false,
-  }) async {
-    final controller = TextEditingController();
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setLocal) {
-            final typedOk = !requireDeleteTyped || controller.text.trim().toUpperCase() == 'DELETE';
-            return AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.dialog)),
-              title: Text(title, style: CRMTypography.sectionTitle.copyWith(fontWeight: FontWeight.w700)),
-              content: SizedBox(
-                width: CRMBreakpoints.adaptiveWidth(ctx, 380),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(body, style: CRMTypography.body.copyWith(color: RbTokens.ink2(ctx), height: 1.45)),
-                    if (requireDeleteTyped) ...[
-                      const SizedBox(height: 14),
-                      TextField(
-                        controller: controller,
-                        decoration: InputDecoration(
-                          hintText: 'Type DELETE to confirm',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        onChanged: (_) => setLocal(() {}),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: RbTokens.red),
-                  onPressed: typedOk ? () => Navigator.pop(ctx, true) : null,
-                  child: Text(confirmLabel),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-    controller.dispose();
-    return result == true;
-  }
-
   Future<void> _permanentDeleteProperty(String id) async {
-    final ok = await _confirmDanger(
-      title: 'Delete for good?',
-      body: 'This can’t be undone — the item will not come back to Properties.',
+    final item = _binProperties.firstWhereOrNull((p) => p.id == id);
+    final ok = await showRbDangerDialog(
+      context: context,
+      title: 'Delete this item forever?',
+      subtitle: 'This can’t be undone — the item will not come back to Properties.',
       confirmLabel: 'Delete forever',
+      items: item != null
+          ? [
+              (
+                name: item.title.isNotEmpty ? item.title : 'Property',
+                id: item.propertyCode.isNotEmpty ? item.propertyCode : id,
+              ),
+            ]
+          : const [],
     );
     if (!ok) return;
 
+    await _animateRowExit(_exitingDeleteIds, [id]);
+    if (!mounted) return;
     setState(() {
       _binProperties.removeWhere((p) => p.id == id);
       _selectedIds.remove(id);
@@ -578,27 +682,39 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
       RepositoryCoordinator().refreshProperties();
     } catch (_) {}
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('🗑 Property permanently deleted'), backgroundColor: CRMColors.success),
-      );
-    }
+    _showToast('🗑 1 item deleted forever');
 
     try {
-      await _propertiesService.permanentDeleteProperty(id);
+      if (widget.onPermanentDeleteProperty != null) {
+        await widget.onPermanentDeleteProperty!(id);
+      } else {
+        await _propertiesService.permanentDeleteProperty(id);
+      }
     } catch (e) {
       debugPrint('⚠️ Permanent delete property error: $e');
     }
   }
 
   Future<void> _permanentDeleteRequirement(String id) async {
-    final ok = await _confirmDanger(
-      title: 'Delete for good?',
-      body: 'This can’t be undone — the item will not come back to Leads.',
+    final item = _binRequirements.firstWhereOrNull((r) => r.id == id);
+    final ok = await showRbDangerDialog(
+      context: context,
+      title: 'Delete this item forever?',
+      subtitle: 'This can’t be undone — the item will not come back to Leads.',
       confirmLabel: 'Delete forever',
+      items: item != null
+          ? [
+              (
+                name: item.clientName.isNotEmpty ? item.clientName : 'Lead',
+                id: _leadDisplayCode(item),
+              ),
+            ]
+          : const [],
     );
     if (!ok) return;
 
+    await _animateRowExit(_exitingDeleteIds, [id]);
+    if (!mounted) return;
     setState(() {
       _binRequirements.removeWhere((r) => r.id == id);
       _selectedIds.remove(id);
@@ -609,14 +725,14 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
       RepositoryCoordinator().refreshRequirements();
     } catch (_) {}
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('🗑 Lead permanently deleted'), backgroundColor: CRMColors.success),
-      );
-    }
+    _showToast('🗑 1 item deleted forever');
 
     try {
-      await _requirementsService.permanentDeleteRequirement(id);
+      if (widget.onPermanentDeleteRequirement != null) {
+        await widget.onPermanentDeleteRequirement!(id);
+      } else {
+        await _requirementsService.permanentDeleteRequirement(id);
+      }
     } catch (e) {
       debugPrint('⚠️ Permanent delete requirement error: $e');
     }
@@ -624,100 +740,200 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
 
   Future<void> _emptyCurrentBin() async {
     final total = _binProperties.length + _binRequirements.length;
-    if (total == 0 && _kind == 'prop') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('The bin is already empty')),
-      );
+    if (total == 0) {
+      _showToast('The bin is already empty');
       return;
     }
 
-    final ok = await _confirmDanger(
+    final ok = await showRbDangerDialog(
+      context: context,
       title: 'Empty the whole bin?',
-      body: _kind == 'prop'
-          ? 'All deleted properties in the bin will be removed permanently. There’s no undo.'
-          : 'All deleted leads in the bin will be removed permanently. There’s no undo.',
+      subtitle:
+          'All $total properties and leads in the bin will be removed permanently. There’s no undo.',
       confirmLabel: 'Empty bin',
+      warningBanner:
+          '${_binProperties.length} properties and ${_binRequirements.length} leads will be deleted.',
       requireDeleteTyped: true,
     );
     if (!ok) return;
 
     try {
-      if (_kind == 'prop') {
+      if (widget.onEmptyBin != null) {
+        await widget.onEmptyBin!(_kind);
+      } else if (_kind == 'prop') {
         await _propertiesService.emptyBin();
       } else {
         await _requirementsService.emptyBin();
       }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('🗑 Bin emptied'), backgroundColor: CRMColors.success),
-        );
+      if (!mounted) return;
+      _showToast('🗑 Bin emptied');
+      if (widget.overrideBinProperties != null ||
+          widget.overrideBinRequirements != null) {
+        setState(() {
+          if (_kind == 'prop') {
+            _binProperties.clear();
+          } else {
+            _binRequirements.clear();
+          }
+          _selectedIds.clear();
+        });
+      } else {
+        await _fetchAllBinData();
       }
-      await _fetchAllBinData();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to empty bin: $e'), backgroundColor: CRMColors.danger),
-        );
-      }
+      _showToast('Failed to empty bin: $e');
     }
   }
 
   Future<void> _restoreSelected() async {
     final ids = _selectedIds.toList();
+    if (ids.isEmpty) return;
+
     if (_kind == 'prop') {
-      for (final id in ids) {
-        await _restoreProperty(id);
+      final restored = <PropertyModel>[];
+      await _animateRowExit(_exitingRestoreIds, ids);
+      if (!mounted) return;
+      setState(() {
+        for (final id in ids) {
+          final item = _binProperties.firstWhereOrNull((p) => p.id == id);
+          if (item != null) {
+            restored.add(item);
+            _restoredSession.insert(
+              0,
+              _RestoredSessionItem(
+                id: item.propertyCode.isNotEmpty ? item.propertyCode : id,
+                name: item.title,
+                kind: 'prop',
+              ),
+            );
+          }
+          _binProperties.removeWhere((p) => p.id == id);
+        }
+        _selectedIds.clear();
+      });
+      for (final item in restored) {
+        try {
+          await RepositoryCoordinator().propertyLocal.saveProperties([
+            item.copyWith(portalStatus: 'Active').toLocal(),
+          ]);
+        } catch (_) {}
+        try {
+          if (widget.onRestoreProperty != null) {
+            await widget.onRestoreProperty!(item.id);
+          } else {
+            await _propertiesService.restoreProperty(item.id);
+          }
+        } catch (_) {}
       }
+      RepositoryCoordinator().refreshProperties();
+      RepositoryCoordinator().refreshDashboard();
+      _showToast('↺ ${ids.length} item${ids.length == 1 ? '' : 's'} restored to Properties');
     } else {
       final items = _visibleLeads.where((r) => ids.contains(r.id)).toList();
+      await _animateRowExit(_exitingRestoreIds, items.map((e) => e.id).toList());
+      if (!mounted) return;
+      setState(() {
+        for (final r in items) {
+          _binRequirements.removeWhere((item) => item.id == r.id);
+          _restoredSession.insert(
+            0,
+            _RestoredSessionItem(id: _leadDisplayCode(r), name: r.clientName, kind: 'lead'),
+          );
+          _binDeletedFrom.remove(r.id);
+        }
+        _selectedIds.clear();
+      });
       for (final r in items) {
-        await _restoreRequirement(r);
+        try {
+          await RepositoryCoordinator().requirementLocal.saveRequirements([
+            r.copyWith(status: r.status).toLocal(),
+          ]);
+        } catch (_) {}
+        try {
+          if (widget.onRestoreRequirement != null) {
+            await widget.onRestoreRequirement!(r);
+          } else {
+            await _requirementsService.restoreRequirement(r.id);
+          }
+        } catch (_) {}
       }
+      RepositoryCoordinator().refreshRequirements();
+      RepositoryCoordinator().refreshDashboard();
+      _showToast('↺ ${items.length} item${items.length == 1 ? '' : 's'} restored to Leads');
     }
   }
 
   Future<void> _deleteSelectedForever() async {
     final ids = _selectedIds.toList();
-    final ok = await _confirmDanger(
+    if (ids.isEmpty) return;
+
+    final previewItems = _kind == 'prop'
+        ? ids
+            .map((id) => _binProperties.firstWhereOrNull((p) => p.id == id))
+            .whereType<PropertyModel>()
+            .map((p) => (
+                  name: p.title.isNotEmpty ? p.title : 'Property',
+                  id: p.propertyCode.isNotEmpty ? p.propertyCode : p.id,
+                ))
+            .toList()
+        : ids
+            .map((id) => _binRequirements.firstWhereOrNull((r) => r.id == id))
+            .whereType<RequirementModel>()
+            .map((r) => (
+                  name: r.clientName.isNotEmpty ? r.clientName : 'Lead',
+                  id: _leadDisplayCode(r),
+                ))
+            .toList();
+
+    final ok = await showRbDangerDialog(
+      context: context,
       title: 'Delete ${ids.length} item${ids.length == 1 ? '' : 's'} forever?',
-      body: 'This can’t be undone.',
+      subtitle: 'This can’t be undone — the item will not come back to ${_kind == 'prop' ? 'Properties' : 'Leads'}.',
       confirmLabel: 'Delete forever',
+      items: previewItems,
     );
     if (!ok) return;
+
+    await _animateRowExit(_exitingDeleteIds, ids);
+    if (!mounted) return;
     if (_kind == 'prop') {
+      setState(() {
+        _binProperties.removeWhere((p) => ids.contains(p.id));
+        _selectedIds.clear();
+      });
       for (final id in ids) {
-        setState(() {
-          _binProperties.removeWhere((p) => p.id == id);
-          _selectedIds.remove(id);
-        });
         try {
           await RepositoryCoordinator().propertyLocal.deleteProperty(id);
         } catch (_) {}
         try {
-          await _propertiesService.permanentDeleteProperty(id);
+          if (widget.onPermanentDeleteProperty != null) {
+            await widget.onPermanentDeleteProperty!(id);
+          } else {
+            await _propertiesService.permanentDeleteProperty(id);
+          }
         } catch (_) {}
       }
       RepositoryCoordinator().refreshProperties();
     } else {
+      setState(() {
+        _binRequirements.removeWhere((r) => ids.contains(r.id));
+        _selectedIds.clear();
+      });
       for (final id in ids) {
-        setState(() {
-          _binRequirements.removeWhere((r) => r.id == id);
-          _selectedIds.remove(id);
-        });
         try {
           await RepositoryCoordinator().requirementLocal.deleteRequirement(id);
         } catch (_) {}
         try {
-          await _requirementsService.permanentDeleteRequirement(id);
+          if (widget.onPermanentDeleteRequirement != null) {
+            await widget.onPermanentDeleteRequirement!(id);
+          } else {
+            await _requirementsService.permanentDeleteRequirement(id);
+          }
         } catch (_) {}
       }
       RepositoryCoordinator().refreshRequirements();
     }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('🗑 ${ids.length} item${ids.length == 1 ? '' : 's'} deleted forever'), backgroundColor: CRMColors.success),
-      );
-    }
+    _showToast('🗑 ${ids.length} item${ids.length == 1 ? '' : 's'} deleted forever');
   }
 
   String get _crumbLabel {
@@ -761,7 +977,16 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
 
     final isMobile = CRMBreakpoints.isPhone(context);
     final wide = CRMBreakpoints.widthOf(context) >= 1200;
-    final hasData = _kind == 'prop' ? _binProperties.isNotEmpty : _binRequirements.isNotEmpty;
+    final canPermanentlyDeleteProps = currentUser != null &&
+        (currentUser.role.toLowerCase() == 'admin' ||
+            currentUser.role.toLowerCase() == 'super admin') &&
+        _can('page.recycle_bin.properties_delete');
+    final canRestoreCurrent = _kind == 'prop'
+        ? _can('page.recycle_bin.properties_restore')
+        : _can('page.recycle_bin.requirements_restore');
+    final canDeleteCurrent = _kind == 'prop'
+        ? canPermanentlyDeleteProps
+        : (isAdmin && _can('page.recycle_bin.requirements_delete'));
 
     final body = _buildPageBody(
       context: context,
@@ -769,27 +994,53 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
       wide: wide,
       isAdmin: isAdmin,
       currentUser: currentUser,
-      hasData: hasData,
+    );
+
+    final pagePad = CRMBreakpoints.pagePadding(context);
+    final bottomInset = _selectedIds.isNotEmpty ? 84.0 : pagePad;
+
+    final floatingBar = Positioned(
+      left: 0,
+      right: 0,
+      bottom: 20,
+      child: Center(
+        child: RbFloatingBulkBar(
+          count: _selectedIds.length,
+          onClear: () => setState(_selectedIds.clear),
+          onRestore: canRestoreCurrent ? _restoreSelected : null,
+          onDelete: canDeleteCurrent ? _deleteSelectedForever : null,
+        ),
+      ),
     );
 
     if (isMobile) {
-      return MobileScreenScaffold(
-        title: 'Recycle Bin',
-        onRefresh: _fetchAllBinData,
-        padding: EdgeInsets.all(CRMBreakpoints.pagePadding(context)),
-        body: body,
+      return Stack(
+        children: [
+          MobileScreenScaffold(
+            title: 'Recycle Bin',
+            onRefresh: _fetchAllBinData,
+            padding: EdgeInsets.fromLTRB(pagePad, pagePad, pagePad, bottomInset),
+            body: body,
+          ),
+          floatingBar,
+        ],
       );
     }
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: RefreshIndicator(
-        onRefresh: _fetchAllBinData,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.all(CRMBreakpoints.pagePadding(context)),
-          child: body,
-        ),
+      body: Stack(
+        children: [
+          RefreshIndicator(
+            onRefresh: _fetchAllBinData,
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(pagePad, pagePad, pagePad, bottomInset),
+              child: body,
+            ),
+          ),
+          floatingBar,
+        ],
       ),
     );
   }
@@ -800,117 +1051,128 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     required bool wide,
     required bool isAdmin,
     required auth_model.UserModel? currentUser,
-    required bool hasData,
   }) {
     final listingCount = _binRequirements.where(_isListingLead).where(_matchesTypeRequirement).length;
     final requirementCount = _binRequirements.where((r) => !_isListingLead(r)).where(_matchesTypeRequirement).length;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildHeader(context, isMobile: isMobile, isAdmin: isAdmin, hasData: hasData),
-        const SizedBox(height: CRMSpacing.m),
-        RbInfoBanner(
-          autoDeleteDays: _autoDeleteDays,
-          countLabel: '${_binProperties.length} properties · ${_binRequirements.length} leads in the bin',
-        ),
-        const SizedBox(height: CRMSpacing.m),
-        _buildTools(context, isMobile: isMobile),
-        if (_kind == 'lead') ...[
-          const SizedBox(height: CRMSpacing.m),
-          RbLeadKindCards(
-            selected: _leadKind,
-            listingCount: listingCount,
-            requirementCount: requirementCount,
-            listingSubtitle: _leadListingSubtitle,
-            requirementSubtitle: _leadRequirementSubtitle,
-            onChanged: (v) {
-              setState(() {
-                _leadKind = v;
-                _currentPage = 1;
-                _selectedIds.clear();
-              });
-            },
-          ),
-        ],
-        const SizedBox(height: CRMSpacing.m),
-        if (wide)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _buildListPanel(context, currentUser: currentUser)),
-              const SizedBox(width: 14),
-              SizedBox(width: 330, child: _buildSidebar(context)),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final contentWidth = constraints.maxWidth;
+        final twoColBody = contentWidth >= 900;
+        final inlineTools = contentWidth >= 760;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _staggerSection(
+              index: 0,
+              child: _buildHeader(context, isMobile: isMobile, isAdmin: isAdmin),
+            ),
+            const SizedBox(height: CRMSpacing.m),
+            _staggerSection(
+              index: 1,
+              child: RbInfoBanner(
+                autoDeleteDays: _autoDeleteDays,
+                countLabel: '${_binProperties.length} properties · ${_binRequirements.length} leads in the bin',
+              ),
+            ),
+            const SizedBox(height: CRMSpacing.m),
+            _staggerSection(
+              index: 2,
+              child: _buildTools(context, isMobile: isMobile, wide: inlineTools),
+            ),
+            if (_kind == 'lead') ...[
+              const SizedBox(height: CRMSpacing.m),
+              _staggerSection(
+                index: 3,
+                child: RbLeadKindCards(
+                  selected: _leadKind,
+                  listingCount: listingCount,
+                  requirementCount: requirementCount,
+                  listingSubtitle: _leadListingSubtitle,
+                  requirementSubtitle: _leadRequirementSubtitle,
+                  onChanged: (v) {
+                    setState(() {
+                      _leadKind = v;
+                      _currentPage = 1;
+                      _selectedIds.clear();
+                    });
+                  },
+                ),
+              ),
             ],
-          )
-        else ...[
-          _buildListPanel(context, currentUser: currentUser),
-          const SizedBox(height: CRMSpacing.m),
-          _buildSidebar(context),
-        ],
-      ],
+            const SizedBox(height: CRMSpacing.m),
+            _staggerSection(
+              index: 4,
+              child: twoColBody
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: _buildListPanel(context, currentUser: currentUser)),
+                        const SizedBox(width: 14),
+                        SizedBox(width: 330, child: _buildSidebar(context)),
+                      ],
+                    )
+                  : Column(
+                      children: [
+                        _buildListPanel(context, currentUser: currentUser),
+                        const SizedBox(height: CRMSpacing.m),
+                        _buildSidebar(context),
+                      ],
+                    ),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildHeader(BuildContext context, {required bool isMobile, required bool isAdmin, required bool hasData}) {
+  Widget _buildHeader(BuildContext context, {required bool isMobile, required bool isAdmin}) {
     final controls = Wrap(
       spacing: 10,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: RbTokens.panelBg(context),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: RbTokens.line(context)),
-          ),
-          child: Row(
+        RbDropdown<int>(
+          value: _autoDeleteDays,
+          height: 38,
+          borderRadius: 9,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          fontSize: 13.5,
+          matchTriggerWidth: true,
+          leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.schedule_rounded, size: 16, color: RbTokens.muted(context)),
-              const SizedBox(width: 8),
-              Text('Auto-delete after', style: CRMTypography.caption.copyWith(color: RbTokens.ink2(context))),
+              Icon(Icons.schedule_rounded, size: 15, color: RbTokens.muted(context)),
               const SizedBox(width: 6),
-              DropdownButtonHideUnderline(
-                child: DropdownButton<int>(
-                  value: _autoDeleteDays,
-                  isDense: true,
-                  items: const [
-                    DropdownMenuItem(value: 15, child: Text('15 days')),
-                    DropdownMenuItem(value: 30, child: Text('30 days')),
-                    DropdownMenuItem(value: 60, child: Text('60 days')),
-                  ],
-                  onChanged: !_can('page.recycle_bin.auto_delete')
-                      ? null
-                      : (v) {
-                          if (v == null) return;
-                          _saveAutoDeleteDays(v);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Auto-delete period set to $v days'),
-                              backgroundColor: CRMColors.success,
-                              duration: const Duration(seconds: 2),
-                            ),
-                          );
-                        },
+              Flexible(
+                child: Text(
+                  'Auto-delete after',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: RbTokens.text(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: RbTokens.muted(context),
+                  ),
                 ),
               ),
             ],
           ),
+          options: const [
+            RbDropdownOption(value: 15, label: '15 days'),
+            RbDropdownOption(value: 30, label: '30 days'),
+            RbDropdownOption(value: 60, label: '60 days'),
+          ],
+          onChanged: !_can('page.recycle_bin.auto_delete')
+              ? null
+              : (v) {
+                  _saveAutoDeleteDays(v);
+                  _showToast('Auto-delete period set to $v days');
+                },
         ),
-        if (hasData && isAdmin && _can('page.recycle_bin.empty_bin'))
-          OutlinedButton.icon(
-            onPressed: _emptyCurrentBin,
-            icon: const Icon(Icons.delete_forever_rounded, size: 16),
-            label: const Text('Empty bin'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: RbTokens.red,
-              backgroundColor: RbTokens.redBgOf(context),
-              side: BorderSide(color: RbTokens.redLineOf(context)),
-              visualDensity: VisualDensity.compact,
-            ),
-          ),
+        if (isAdmin && _can('page.recycle_bin.empty_bin'))
+          _EmptyBinButton(onTap: _emptyCurrentBin),
       ],
     );
 
@@ -919,37 +1181,51 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
       children: [
         Text.rich(
           TextSpan(
-            style: CRMTypography.caption.copyWith(fontSize: 12, fontWeight: FontWeight.w600, color: RbTokens.muted(context)),
+            style: RbTokens.text(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: RbTokens.muted(context),
+            ),
             children: [
               const TextSpan(text: 'Recycle Bin / '),
-              TextSpan(text: _crumbLabel, style: TextStyle(color: RbTokens.greenTextOf(context), fontWeight: FontWeight.w700)),
+              TextSpan(
+                text: _crumbLabel,
+                style: TextStyle(
+                  color: RbTokens.greenTextOf(context),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ],
           ),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 2),
         Text(
           'Recycle Bin',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: CRMTypography.pageTitle.copyWith(
+          style: RbTokens.text(
             color: RbTokens.ink(context),
-            fontWeight: FontWeight.w800,
-            fontSize: isMobile ? 24 : 28,
+            fontWeight: FontWeight.w700,
+            fontSize: isMobile ? 24 : 26,
+            letterSpacing: -0.4,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 2),
         Text(
           'Deleted properties and leads wait here, so nothing is lost by mistake.',
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: CRMTypography.body.copyWith(color: RbTokens.muted(context), fontSize: 13),
+          style: RbTokens.text(
+            color: RbTokens.muted(context),
+            fontSize: 13,
+          ),
         ),
       ],
     );
 
-    if (isMobile) {
+    if (isMobile || CRMBreakpoints.widthOf(context) < 960) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -970,90 +1246,148 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     );
   }
 
-  Widget _buildTools(BuildContext context, {required bool isMobile}) {
-    final search = SizedBox(
-      width: isMobile ? double.infinity : 380,
+  Widget _buildTools(
+    BuildContext context, {
+    required bool isMobile,
+    required bool wide,
+  }) {
+    final search = AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      width: double.infinity,
       height: 40,
-      child: TextField(
-        controller: _searchController,
-        style: CRMTypography.body.copyWith(color: RbTokens.ink(context)),
-        decoration: InputDecoration(
-          hintText: _kind == 'prop'
-              ? 'Search code, property name, owner or area'
-              : 'Search lead ID, client name, owner or area',
-          hintStyle: CRMTypography.caption.copyWith(color: RbTokens.muted(context)),
-          prefixIcon: const Icon(Icons.search_rounded, size: 18),
-          suffixIcon: _searchQuery.isEmpty
-              ? null
-              : IconButton(
-                  tooltip: 'Clear search',
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() {
-                      _searchQuery = '';
-                      _currentPage = 1;
-                    });
-                    _fetchAllBinData();
-                  },
-                ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-          filled: true,
-          fillColor: RbTokens.panelBg(context),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: RbTokens.line(context)),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: RbTokens.line(context)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: RbTokens.green),
-          ),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: RbTokens.panelBg(context),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+          color: _searchFocused ? RbTokens.green2 : RbTokens.line(context),
         ),
-        onChanged: (value) {
-          final next = value.trim().toLowerCase();
-          setState(() {
-            _searchQuery = next;
-            _currentPage = 1;
-          });
-          _binSearchDebounce?.cancel();
-          _binSearchDebounce = Timer(const Duration(milliseconds: 250), () {
-            if (mounted) _fetchAllBinData();
-          });
-        },
+        boxShadow: _searchFocused
+            ? [
+                BoxShadow(
+                  color: RbTokens.green2.withValues(alpha: 0.12),
+                  blurRadius: 0,
+                  spreadRadius: 3,
+                ),
+              ]
+            : null,
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.search_rounded, size: 16, color: RbTokens.muted(context)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              focusNode: _searchFocusNode,
+              controller: _searchController,
+              style: RbTokens.text(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+                color: RbTokens.ink(context),
+              ),
+              decoration: InputDecoration(
+                hintText: _kind == 'prop'
+                    ? 'Search code, property name, owner or area'
+                    : 'Search lead ID, client name, owner or area',
+                hintStyle: RbTokens.text(
+                  fontSize: 13.5,
+                  color: RbTokens.muted2(context),
+                ),
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+                border: InputBorder.none,
+              ),
+              onChanged: (value) {
+                final next = value.trim().toLowerCase();
+                setState(() {
+                  _searchQuery = next;
+                  _currentPage = 1;
+                });
+                _binSearchDebounce?.cancel();
+                _binSearchDebounce = Timer(const Duration(milliseconds: 250), () {
+                  if (mounted &&
+                      widget.overrideBinProperties == null &&
+                      widget.overrideBinRequirements == null) {
+                    _fetchAllBinData();
+                  }
+                });
+              },
+            ),
+          ),
+          if (_searchQuery.isNotEmpty)
+            GestureDetector(
+              onTap: () {
+                _searchController.clear();
+                setState(() {
+                  _searchQuery = '';
+                  _currentPage = 1;
+                });
+                if (widget.overrideBinProperties == null &&
+                    widget.overrideBinRequirements == null) {
+                  _fetchAllBinData();
+                }
+              },
+              child: Icon(Icons.close_rounded, size: 16, color: RbTokens.muted(context)),
+            ),
+        ],
       ),
     );
 
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    final kindSegment = RbKindSegment(
+      selected: _kind,
+      propertyCount: _binProperties.length,
+      leadCount: _binRequirements.length,
+      onChanged: (v) {
+        setState(() {
+          _kind = v;
+          _currentPage = 1;
+          _selectedIds.clear();
+        });
+      },
+    );
+
+    final typeChips = RbTypeChips(
+      selected: _typeFilter,
+      onChanged: (v) {
+        setState(() {
+          _typeFilter = v;
+          _currentPage = 1;
+          _selectedIds.clear();
+        });
+      },
+    );
+
+    if (wide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          kindSegment,
+          const SizedBox(width: 10),
+          typeChips,
+          const SizedBox(width: 16),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: search,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        RbKindSegment(
-          selected: _kind,
-          propertyCount: _binProperties.length,
-          leadCount: _binRequirements.length,
-          onChanged: (v) {
-            setState(() {
-              _kind = v;
-              _currentPage = 1;
-              _selectedIds.clear();
-            });
-          },
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [kindSegment, typeChips],
         ),
-        RbTypeChips(
-          selected: _typeFilter,
-          onChanged: (v) {
-            setState(() {
-              _typeFilter = v;
-              _currentPage = 1;
-              _selectedIds.clear();
-            });
-          },
-        ),
+        const SizedBox(height: 10),
         search,
       ],
     );
@@ -1078,13 +1412,17 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     final pageLead = _kind == 'lead' ? itemsLead.sublist(startIndex, endIndex) : const <RequirementModel>[];
 
     final pageIds = _kind == 'prop' ? pageProp.map((e) => e.id).toList() : pageLead.map((e) => e.id).toList();
-    final allSelected = pageIds.isNotEmpty && pageIds.every(_selectedIds.contains);
+    final selectedOnPage = pageIds.where(_selectedIds.contains).length;
+    final allSelected = pageIds.isNotEmpty && selectedOnPage == pageIds.length;
+    final bool? selectAllState = pageIds.isEmpty
+        ? false
+        : (allSelected ? true : (selectedOnPage > 0 ? null : false));
 
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: RbTokens.panelBg(context),
-        borderRadius: BorderRadius.circular(CRMBorderRadius.m),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: RbTokens.line(context)),
       ),
       clipBehavior: Clip.antiAlias,
@@ -1092,7 +1430,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
             child: Row(
               children: [
                 Expanded(
@@ -1103,7 +1441,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
                         _listTitle,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: CRMTypography.bodyMedium.copyWith(
+                        style: RbTokens.text(
                           fontWeight: FontWeight.w700,
                           fontSize: 15,
                           color: RbTokens.ink(context),
@@ -1112,64 +1450,78 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
                       const SizedBox(height: 2),
                       Text(
                         'Showing ${totalItems == 0 ? 0 : startIndex + 1}–$endIndex of $totalItems',
-                        style: CRMTypography.caption.copyWith(color: RbTokens.muted(context)),
+                        style: RbTokens.text(
+                          fontSize: 12,
+                          color: RbTokens.muted(context),
+                        ),
                       ),
                     ],
                   ),
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: Checkbox(
-                        value: allSelected,
-                        onChanged: pageIds.isEmpty
-                            ? null
-                            : (v) {
-                                setState(() {
-                                  if (v == true) {
-                                    _selectedIds.addAll(pageIds);
-                                  } else {
-                                    _selectedIds.removeAll(pageIds);
-                                  }
-                                });
-                              },
-                        activeColor: RbTokens.green,
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        visualDensity: VisualDensity.compact,
-                      ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: pageIds.isEmpty
+                      ? null
+                      : () {
+                          setState(() {
+                            if (allSelected) {
+                              _selectedIds.removeAll(pageIds);
+                            } else {
+                              _selectedIds.addAll(pageIds);
+                            }
+                          });
+                        },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: Checkbox(
+                            tristate: true,
+                            value: selectAllState,
+                            onChanged: pageIds.isEmpty
+                                ? null
+                                : (_) {
+                                    setState(() {
+                                      if (allSelected) {
+                                        _selectedIds.removeAll(pageIds);
+                                      } else {
+                                        _selectedIds.addAll(pageIds);
+                                      }
+                                    });
+                                  },
+                            activeColor: RbTokens.green,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Select all',
+                          style: RbTokens.text(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: RbTokens.ink(context),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Select all',
-                      style: CRMTypography.bodyMedium.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: RbBulkBar(
-              count: _selectedIds.length,
-              onClear: () => setState(_selectedIds.clear),
-              onRestore: (_kind == 'prop' ? _can('page.recycle_bin.properties_restore') : _can('page.recycle_bin.requirements_restore'))
-                  ? _restoreSelected
-                  : null,
-              onDelete: (_kind == 'prop'
-                      ? canPermanentlyDeleteProps
-                      : (isUserAdminOrSuperAdmin && _can('page.recycle_bin.requirements_delete')))
-                  ? _deleteSelectedForever
-                  : null,
-            ),
-          ),
           if (_isLoading)
-            const Padding(
-              padding: EdgeInsets.all(40),
-              child: Center(child: CircularProgressIndicator()),
+            Container(
+              padding: const EdgeInsets.all(40),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: RbTokens.line(context))),
+              ),
+              child: const Center(child: CircularProgressIndicator()),
             )
           else if (totalItems == 0)
             RbEmptyState(
@@ -1184,6 +1536,8 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
               final isRent = _isRentProperty(p);
               return RbItemRow(
                 selected: _selectedIds.contains(p.id),
+                exiting: _exitingRestoreIds.contains(p.id) || _exitingDeleteIds.contains(p.id),
+                exitingDelete: _exitingDeleteIds.contains(p.id),
                 onSelected: (v) {
                   setState(() {
                     if (v == true) {
@@ -1201,21 +1555,28 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
                     background: RbTokens.green,
                     foreground: Colors.white,
                   ),
-                  const RbBadge(label: 'Deleted', background: Color(0xFFFEE2E2), foreground: Color(0xFFB91C1C)),
+                  RbBadge(
+                    label: 'Deleted',
+                    background: RbTokens.redSoftBadgeBg(context),
+                    foreground: RbTokens.redTextOf(context),
+                  ),
                   RbBadge(
                     label: '$days days left',
-                    background: days <= 7 ? RbTokens.amberBg : const Color(0xFFE5E7EB),
-                    foreground: days <= 7 ? RbTokens.amber : RbTokens.ink2(context),
+                    background: days <= 7 ? RbTokens.amberBgOf(context) : RbTokens.soft(context),
+                    foreground: days <= 7 ? RbTokens.amberTextOf(context) : RbTokens.ink2(context),
+                    borderColor: days <= 7 ? RbTokens.amberLineOf(context) : null,
                   ),
                 ],
                 title: p.title.isNotEmpty ? p.title : 'Property (${p.propertyCode})',
-                metaSpans: _metaSpans(context, [
-                  ('📍 ', p.areaName.isEmpty ? '—' : p.areaName, false),
-                  ('Owner: ', p.ownerName.isEmpty ? '—' : p.ownerName, true),
-                  if (isUserAdminOrSuperAdmin) ('Listed by ', p.createdByName.isEmpty ? '—' : p.createdByName, true),
-                  if ((p.remarks ?? '').isNotEmpty) ('Reason: ', p.remarks!, false),
-                ]),
-                price: CRMCurrencyFormatter.formatShort(p.price),
+                metaItems: [
+                  (prefix: '📍 ', value: p.areaName.isEmpty ? '—' : p.areaName, bold: false),
+                  (prefix: 'Owner: ', value: p.ownerName.isEmpty ? '—' : p.ownerName, bold: true),
+                  if (isUserAdminOrSuperAdmin)
+                    (prefix: 'Listed by ', value: p.createdByName.isEmpty ? '—' : p.createdByName, bold: true),
+                  if ((p.remarks ?? '').trim().isNotEmpty)
+                    (prefix: 'Reason: ', value: p.remarks!.trim(), bold: false),
+                ],
+                price: _formatPropertyPrice(p.price),
                 priceHint: isRent ? 'per month' : 'price',
                 canRestore: _can('page.recycle_bin.properties_restore'),
                 canDeleteForever: canPermanentlyDeleteProps,
@@ -1229,11 +1590,17 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
               final isRent = _isRentRequirement(r);
               final isListing = _leadKind == 'list' || _isListingLead(r);
               final salesperson = r.creatorName ?? r.assigneeName ?? '—';
-              final budget = '${CRMCurrencyFormatter.formatShort(r.minBudget)} – ${CRMCurrencyFormatter.formatShort(r.maxBudget)}';
-              final config = '${r.configurationName ?? r.propertyTypeName} · $budget';
-              final source = _binDeletedFrom[r.id];
+              final reasonText = (r.rejectionRemark ?? r.remarks ?? '').trim();
+              final configRaw = (r.configurationName?.trim().isNotEmpty == true)
+                  ? r.configurationName!.trim()
+                  : r.propertyTypeName.trim();
+              final budgetText = _formatLeadBudget(r.minBudget, r.maxBudget, perMonth: isRent && isListing);
+              final priceLabel = configRaw.isNotEmpty ? '$configRaw · $budgetText' : budgetText;
+
               return RbItemRow(
                 selected: _selectedIds.contains(r.id),
+                exiting: _exitingRestoreIds.contains(r.id) || _exitingDeleteIds.contains(r.id),
+                exitingDelete: _exitingDeleteIds.contains(r.id),
                 onSelected: (v) {
                   setState(() {
                     if (v == true) {
@@ -1245,33 +1612,33 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
                 },
                 thumbIcon: isListing ? Icons.home_rounded : Icons.vpn_key_rounded,
                 tags: [
-                  RbBadge(label: r.id.length > 12 ? r.id.substring(0, 12) : r.id, mono: true),
+                  RbBadge(label: _leadDisplayCode(r), mono: true),
                   RbBadge(
                     label: isRent ? 'RENT' : 'RE-SALE',
                     background: RbTokens.green,
                     foreground: Colors.white,
                   ),
-                  const RbBadge(
+                  RbBadge(
                     label: 'Deleted',
-                    background: Color(0xFFFEE2E2),
-                    foreground: Color(0xFFB91C1C),
+                    background: RbTokens.redSoftBadgeBg(context),
+                    foreground: RbTokens.redTextOf(context),
                   ),
                   RbBadge(
                     label: '$days days left',
-                    background: days <= 7 ? RbTokens.amberBg : const Color(0xFFE5E7EB),
-                    foreground: days <= 7 ? RbTokens.amber : RbTokens.ink2(context),
+                    background: days <= 7 ? RbTokens.amberBgOf(context) : RbTokens.soft(context),
+                    foreground: days <= 7 ? RbTokens.amberTextOf(context) : RbTokens.ink2(context),
+                    borderColor: days <= 7 ? RbTokens.amberLineOf(context) : null,
                   ),
-                  if (source != null) RbBadge(label: RecycleBinSource.label(source)),
                 ],
                 title: r.clientName.isNotEmpty ? r.clientName : 'Lead',
-                metaSpans: _metaSpans(context, [
-                  ('📍 ', r.areaNames.isEmpty ? '—' : r.areaNames.join(', '), false),
-                  if (isUserAdminOrSuperAdmin) ('Salesperson: ', salesperson, true),
-                  ('Source ', (r.leadSource ?? '—'), true),
-                  if ((r.rejectionRemark ?? r.remarks ?? '').isNotEmpty)
-                    ('Reason: ', r.rejectionRemark ?? r.remarks!, false),
-                ]),
-                price: config,
+                metaItems: [
+                  (prefix: '📍 ', value: r.areaNames.isEmpty ? '—' : r.areaNames.join(', '), bold: false),
+                  if (isUserAdminOrSuperAdmin)
+                    (prefix: 'Salesperson: ', value: salesperson, bold: true),
+                  (prefix: 'Source ', value: (r.leadSource?.trim().isNotEmpty == true ? r.leadSource!.trim() : '—'), bold: true),
+                ],
+                secondaryMetaLine: reasonText.isNotEmpty ? 'Reason: $reasonText' : null,
+                price: priceLabel,
                 priceHint: isListing ? 'listing' : 'requirement',
                 canRestore: _can('page.recycle_bin.requirements_restore'),
                 canDeleteForever: isUserAdminOrSuperAdmin && _can('page.recycle_bin.requirements_delete'),
@@ -1279,89 +1646,203 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
                 onDeleteForever: () => _permanentDeleteRequirement(r.id),
               );
             }),
-          _buildPager(context, totalItems: totalItems, totalPages: totalPages, currentPage: safePage),
+          _buildPager(
+            context,
+            startIndex: totalItems == 0 ? 0 : startIndex + 1,
+            endIndex: endIndex,
+            totalItems: totalItems,
+            totalPages: totalPages,
+            currentPage: safePage,
+          ),
         ],
       ),
     );
   }
 
-  List<InlineSpan> _metaSpans(BuildContext context, List<(String, String, bool)> parts) {
-    final spans = <InlineSpan>[];
-    for (var i = 0; i < parts.length; i++) {
-      if (i > 0) {
-        spans.add(TextSpan(
-          text: '   ',
-          style: CRMTypography.caption.copyWith(fontSize: 12, color: RbTokens.muted(context)),
-        ));
-      }
-      final (prefix, value, boldValue) = parts[i];
-      spans.add(TextSpan(
-        text: prefix,
-        style: CRMTypography.caption.copyWith(fontSize: 12, color: RbTokens.muted(context)),
-      ));
-      spans.add(TextSpan(
-        text: value,
-        style: CRMTypography.caption.copyWith(
-          fontSize: 12,
-          color: boldValue ? RbTokens.ink(context) : RbTokens.muted(context),
-          fontWeight: boldValue ? FontWeight.w600 : FontWeight.w400,
-        ),
-      ));
+  String _formatCompactRupee(double amount) {
+    if (amount <= 0) return '₹0';
+    if (amount >= 10000000) {
+      final cr = amount / 10000000;
+      final str = cr.toStringAsFixed(cr == cr.toInt() ? 0 : 1);
+      return '₹${str}Cr';
     }
-    return spans;
+    if (amount >= 100000) {
+      final l = amount / 100000;
+      final str = l.toStringAsFixed(l == l.toInt() ? 0 : 1);
+      return '₹${str}L';
+    }
+    if (amount >= 1000) {
+      final k = amount / 1000;
+      final str = k.toStringAsFixed(k == k.toInt() ? 0 : 1);
+      return '₹${str}K';
+    }
+    return '₹${amount.toStringAsFixed(0)}';
   }
 
-  Widget _buildPager(BuildContext context, {required int totalItems, required int totalPages, required int currentPage}) {
+  String _formatPropertyPrice(double price) {
+    if (price <= 0) return '₹0';
+    if (price >= 10000000) return _formatCompactRupee(price);
+    return CRMCurrencyFormatter.format(price);
+  }
+
+  String _formatLeadBudget(double min, double max, {required bool perMonth}) {
+    if (min > 0 && max > 0 && min != max) {
+      return '${_formatCompactRupee(min)}–${_formatCompactRupee(max)}';
+    }
+    final single = max > 0 ? max : min;
+    if (single <= 0) return '₹0';
+    final formatted = _formatCompactRupee(single);
+    return perMonth ? '$formatted/mo' : formatted;
+  }
+
+  List<int> _pageNumbers(int page, int total) {
+    if (total <= 7) {
+      return [for (var i = 1; i <= total; i++) i];
+    }
+    final list = <int>[1];
+    if (page > 3) list.add(0);
+    final start = (page - 1).clamp(2, total - 1);
+    final end = (page + 1).clamp(2, total - 1);
+    for (var j = start; j <= end; j++) {
+      list.add(j);
+    }
+    if (page < total - 2) list.add(0);
+    list.add(total);
+    return list;
+  }
+
+  Widget _buildPager(
+    BuildContext context, {
+    required int startIndex,
+    required int endIndex,
+    required int totalItems,
+    required int totalPages,
+    required int currentPage,
+  }) {
+    if (totalItems == 0) return const SizedBox.shrink();
+    final nums = _pageNumbers(currentPage, totalPages);
+
+    final leftGroup = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 10,
+      runSpacing: 6,
+      children: [
+        Text.rich(
+          TextSpan(
+            style: RbTokens.text(fontSize: 12.5, color: RbTokens.muted(context)),
+            children: [
+              const TextSpan(text: 'Showing '),
+              TextSpan(
+                text: '$startIndex–$endIndex',
+                style: TextStyle(fontWeight: FontWeight.w600, color: RbTokens.ink(context)),
+              ),
+              const TextSpan(text: ' of '),
+              TextSpan(
+                text: '$totalItems',
+                style: TextStyle(fontWeight: FontWeight.w600, color: RbTokens.ink(context)),
+              ),
+              const TextSpan(text: ' items'),
+            ],
+          ),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Rows per page',
+              style: RbTokens.text(fontSize: 12.5, color: RbTokens.muted(context)),
+            ),
+            const SizedBox(width: 8),
+            RbDropdown<int>(
+              value: _perPage,
+              height: 30,
+              borderRadius: 8,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              fontSize: 12.5,
+              minMenuWidth: 110,
+              matchTriggerWidth: false,
+              options: const [
+                RbDropdownOption(value: 10, label: '10'),
+                RbDropdownOption(value: 25, label: '25'),
+                RbDropdownOption(value: 50, label: '50'),
+              ],
+              onChanged: (v) {
+                setState(() {
+                  _perPage = v;
+                  _currentPage = 1;
+                });
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final rightGroup = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _PagerNavButton(
+          label: '‹ Prev',
+          enabled: currentPage > 1,
+          onTap: () => setState(() => _currentPage = currentPage - 1),
+        ),
+        const SizedBox(width: 6),
+        for (final k in nums) ...[
+          if (k == 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                '…',
+                style: RbTokens.text(fontSize: 12.5, color: RbTokens.muted(context)),
+              ),
+            )
+          else
+            _PagerNavButton(
+              label: '$k',
+              active: k == currentPage,
+              onTap: () => setState(() => _currentPage = k),
+            ),
+          const SizedBox(width: 6),
+        ],
+        _PagerNavButton(
+          label: 'Next ›',
+          enabled: currentPage < totalPages,
+          onTap: () => setState(() => _currentPage = currentPage + 1),
+        ),
+      ],
+    );
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       decoration: BoxDecoration(
         color: RbTokens.pageBg(context),
         border: Border(top: BorderSide(color: RbTokens.line(context))),
       ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 8,
-        children: [
-          Text(
-            'Page $currentPage of $totalPages · $totalItems items',
-            style: CRMTypography.caption.copyWith(fontSize: 12.5, color: RbTokens.muted(context)),
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 560) {
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Flexible(child: leftGroup),
+                const SizedBox(width: 12),
+                rightGroup,
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Rows', style: CRMTypography.caption.copyWith(color: RbTokens.muted(context))),
-              const SizedBox(width: 6),
-              DropdownButton<int>(
-                value: _perPage,
-                underline: const SizedBox.shrink(),
-                items: const [
-                  DropdownMenuItem(value: 15, child: Text('15')),
-                  DropdownMenuItem(value: 30, child: Text('30')),
-                  DropdownMenuItem(value: 50, child: Text('50')),
-                ],
-                onChanged: (v) {
-                  if (v == null) return;
-                  setState(() {
-                    _perPage = v;
-                    _currentPage = 1;
-                  });
-                },
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: currentPage > 1 ? () => setState(() => _currentPage--) : null,
-                icon: const Icon(Icons.chevron_left_rounded),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: currentPage < totalPages ? () => setState(() => _currentPage++) : null,
-                icon: const Icon(Icons.chevron_right_rounded),
+              leftGroup,
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: rightGroup,
               ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -1381,11 +1862,11 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
           title: 'Restored this session',
           trailing: Text(
             '${_restoredSession.length} item${_restoredSession.length == 1 ? '' : 's'}',
-            style: CRMTypography.caption.copyWith(color: RbTokens.muted(context)),
+            style: RbTokens.text(fontSize: 12, color: RbTokens.muted(context)),
           ),
           child: Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: RbTokens.pageBg(context),
               borderRadius: BorderRadius.circular(9),
@@ -1393,12 +1874,19 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
             child: _restoredSession.isEmpty
                 ? Text.rich(
                     TextSpan(
-                      style: CRMTypography.caption.copyWith(fontSize: 12.5, color: RbTokens.ink2(context), height: 1.4),
+                      style: RbTokens.text(
+                        fontSize: 12.5,
+                        color: RbTokens.ink2(context),
+                        height: 1.4,
+                      ),
                       children: [
                         const TextSpan(text: 'Nothing restored yet. Click '),
                         TextSpan(
                           text: 'Restore',
-                          style: TextStyle(color: RbTokens.greenTextOf(context), fontWeight: FontWeight.w700),
+                          style: TextStyle(
+                            color: RbTokens.greenTextOf(context),
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         const TextSpan(text: ' on any item.'),
                       ],
@@ -1407,19 +1895,52 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: _restoredSession.take(8).map((x) {
+                      final destLabel = x.kind == 'prop' ? 'Properties' : 'Leads';
+                      final destRoute = x.kind == 'prop' ? '/properties' : '/requirements';
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: Text.rich(
-                          TextSpan(
-                            style: CRMTypography.caption.copyWith(fontSize: 12.5, color: RbTokens.ink2(context)),
-                            children: [
-                              const TextSpan(text: '✓ '),
-                              TextSpan(text: x.id, style: const TextStyle(fontWeight: FontWeight.w700)),
-                              TextSpan(text: ' ${x.name} → back in ${x.kind == 'prop' ? 'Properties' : 'Leads'}'),
-                            ],
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text.rich(
+                                    TextSpan(
+                                      style: RbTokens.text(
+                                        fontSize: 12.5,
+                                        color: RbTokens.ink2(context),
+                                        height: 1.4,
+                                      ),
+                                      children: [
+                                        const TextSpan(text: '✓ '),
+                                        TextSpan(
+                                          text: x.id,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: RbTokens.ink(context),
+                                          ),
+                                        ),
+                                        TextSpan(text: ' ${x.name} → back in '),
+                                      ],
+                                    ),
+                                  ),
+                                  GestureDetector(
+                                    onTap: () => GoRouter.maybeOf(context)?.go(destRoute),
+                                    child: Text(
+                                      destLabel,
+                                      style: RbTokens.text(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: RbTokens.greenTextOf(context),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       );
                     }).toList(),
@@ -1434,8 +1955,8 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
               _settingRow(
                 context,
                 icon: Icons.schedule_rounded,
-                iconBg: RbTokens.violetBg,
-                iconColor: RbTokens.violet,
+                iconBg: RbTokens.violetBgOf(context),
+                iconColor: RbTokens.violetTextOf(context),
                 title: 'Auto-delete after $_autoDeleteDays days',
                 subtitle: 'Change it from the menu at the top',
               ),
@@ -1443,8 +1964,8 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
               _settingRow(
                 context,
                 icon: Icons.replay_rounded,
-                iconBg: RbTokens.greenBg,
-                iconColor: RbTokens.green,
+                iconBg: RbTokens.greenBgOf(context),
+                iconColor: RbTokens.greenTextOf(context),
                 title: 'Restore returns it to its list',
                 subtitle: 'Find it again under Properties or Leads',
               ),
@@ -1455,16 +1976,26 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
         RbSidePanel(
           title: 'In the bin',
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _sumRow(context, '🏠 Properties · Rent', rentProps),
               _sumRow(context, '🏠 Properties · Re-sale', saleProps),
               _sumRow(context, '🏠 Property listing leads', listingLeads),
               _sumRow(context, '🔑 Requirement leads', reqLeads),
-              _sumRow(context, '⏳ Deleting within 7 days', deletingSoon, last: true),
+              _sumRow(context, '⏳ Deleting within 7 days', deletingSoon),
               const SizedBox(height: 8),
-              Text(
-                'To remove everything now, use Empty bin at the top of the page.',
-                style: CRMTypography.caption.copyWith(fontSize: 11.5, color: RbTokens.muted(context)),
+              Text.rich(
+                TextSpan(
+                  style: RbTokens.text(fontSize: 11.5, color: RbTokens.muted(context)),
+                  children: [
+                    const TextSpan(text: 'To remove everything now, use '),
+                    TextSpan(
+                      text: 'Empty bin',
+                      style: TextStyle(fontWeight: FontWeight.w700, color: RbTokens.ink2(context)),
+                    ),
+                    const TextSpan(text: ' at the top of the page.'),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1499,13 +2030,20 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
                 title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: CRMTypography.bodyMedium.copyWith(fontSize: 13, fontWeight: FontWeight.w700),
+                style: RbTokens.text(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: RbTokens.ink(context),
+                ),
               ),
               Text(
                 subtitle,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: CRMTypography.caption.copyWith(fontSize: 12, color: RbTokens.muted(context)),
+                style: RbTokens.text(
+                  fontSize: 12,
+                  color: RbTokens.muted(context),
+                ),
               ),
             ],
           ),
@@ -1514,29 +2052,158 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     );
   }
 
-  Widget _sumRow(BuildContext context, String label, int value, {bool last = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      decoration: BoxDecoration(
-        border: last
-            ? null
-            : Border(bottom: BorderSide(color: RbTokens.line(context), style: BorderStyle.solid)),
+  Widget _sumRow(BuildContext context, String label, int value) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: RbTokens.text(fontSize: 12.5, color: RbTokens.ink2(context)),
+                ),
+              ),
+              Text(
+                '$value',
+                style: RbTokens.text(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: RbTokens.ink(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+        RbDashedDivider(color: RbTokens.line(context)),
+      ],
+    );
+  }
+}
+
+class _EmptyBinButton extends StatefulWidget {
+  final VoidCallback onTap;
+
+  const _EmptyBinButton({required this.onTap});
+
+  @override
+  State<_EmptyBinButton> createState() => _EmptyBinButtonState();
+}
+
+class _EmptyBinButtonState extends State<_EmptyBinButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _hovered
+        ? (RbTokens.isDark(context) ? const Color(0xFF4C1D1D) : const Color(0xFFFEE2E2))
+        : RbTokens.redBgOf(context);
+    final fg = RbTokens.redTextOf(context);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: RbTokens.redLineOf(context)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.delete_outline_rounded, size: 15, color: fg),
+              const SizedBox(width: 8),
+              Text(
+                'Empty bin',
+                style: RbTokens.text(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: CRMTypography.caption.copyWith(fontSize: 12.5, color: RbTokens.ink2(context)),
+    );
+  }
+}
+
+class _PagerNavButton extends StatefulWidget {
+  final String label;
+  final bool active;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _PagerNavButton({
+    required this.label,
+    this.active = false,
+    this.enabled = true,
+    required this.onTap,
+  });
+
+  @override
+  State<_PagerNavButton> createState() => _PagerNavButtonState();
+}
+
+class _PagerNavButtonState extends State<_PagerNavButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = widget.active;
+    final enabled = widget.enabled;
+    final bg = on
+        ? RbTokens.ink(context)
+        : (_hovered && enabled ? RbTokens.pageBg(context) : RbTokens.panelBg(context));
+    final fg = on
+        ? (RbTokens.isDark(context) ? const Color(0xFF0F172A) : Colors.white)
+        : RbTokens.ink2(context);
+
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: enabled ? widget.onTap : null,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 120),
+          opacity: enabled ? 1.0 : 0.4,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            constraints: const BoxConstraints(minWidth: 32),
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: on ? RbTokens.ink(context) : RbTokens.line(context),
+              ),
+            ),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                widget.label,
+                style: RbTokens.text(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
             ),
           ),
-          Text(
-            '$value',
-            style: CRMTypography.captionBold.copyWith(fontSize: 12.5, color: RbTokens.ink(context)),
-          ),
-        ],
+        ),
       ),
     );
   }

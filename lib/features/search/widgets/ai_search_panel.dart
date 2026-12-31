@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/design_system/tokens/app_colors.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/design_system/tokens/app_spacing.dart';
+import '../../shell/widgets/header/header_icons.dart';
 import '../ai_search_suggestions.dart';
 
 class AiSearchChipData {
@@ -176,43 +178,59 @@ class AiSearchPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     try {
-    final trimmed = query.trim();
-    final border = CRMColors.borderOf(context);
-    final children = <Widget>[
-      _header(context, trimmed),
-      if (suggestLoading || (loading && !resultsMode)) _progress(context) else const SizedBox(height: 2),
-      if (stale) const _Banner('Showing the last saved results. This search did not complete.'),
-      if (uncertain && chips.isNotEmpty) const _Banner('Check these filters. You can remove one and search again.'),
-      if (chips.isNotEmpty) _chipsRow(context),
-      ..._body(context, trimmed),
-    ];
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      builder: (context, value, child) => Opacity(
-        opacity: value,
-        child: Transform.translate(offset: Offset(0, (1 - value) * -6), child: child),
-      ),
-      child: Material(
-        elevation: 6,
-        shadowColor: AiSearchTheme.accent(context).withValues(alpha: 0.25),
-        color: CRMColors.cardBgOf(context),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(CRMBorderRadius.input),
-          side: BorderSide(color: border),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 520),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.only(bottom: CRMSpacing.s),
-            children: children,
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final trimmed = query.trim();
+      final border = AppShellTokens.border(isDark);
+      final children = <Widget>[
+        _header(context, trimmed, isDark),
+        if (suggestLoading || (loading && !resultsMode))
+          _progress(context)
+        else
+          const SizedBox(height: 2),
+        if (stale)
+          const _Banner(
+            'Showing the last saved results. This search did not complete.',
+          ),
+        if (uncertain && chips.isNotEmpty)
+          const _Banner(
+            'Check these filters. You can remove one and search again.',
+          ),
+        if (chips.isNotEmpty) _chipsRow(context, isDark),
+        ..._body(context, trimmed),
+        _footer(isDark),
+      ];
+      return TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        builder: (context, value, child) => Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, (1 - value) * -6),
+            child: child,
           ),
         ),
-      ),
-    );
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppShellTokens.surface(isDark),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: border),
+            boxShadow: AppShellTokens.popoverShadow(isDark),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Material(
+            color: Colors.transparent,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 520),
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+                children: children,
+              ),
+            ),
+          ),
+        ),
+      );
     } catch (e, st) {
       debugPrint('⚠️ Error in AiSearchPanel.build: $e\n$st');
       return const SizedBox.shrink();
@@ -220,28 +238,20 @@ class AiSearchPanel extends StatelessWidget {
   }
 
   List<Widget> _body(BuildContext context, String trimmed) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     if (resultsMode) {
       final hasRows = groups.any((group) => group.rows.isNotEmpty);
       if (loading) {
-        return [
-          const Padding(
-            padding: EdgeInsets.all(CRMSpacing.m),
-            child: Column(
-              children: [
-                CircularProgressIndicator(),
-                SizedBox(height: 8),
-                Text('Searching…'),
-              ],
-            ),
-          ),
-        ];
+        return [_AiThinkingCard(isDark: isDark)];
       }
       if (trimmed.isEmpty) return _idle(context);
       if (failed && !hasRows) {
         return [
           _message(
             context,
-            offline ? 'You are offline. Search will use saved results when they exist.' : 'Search could not finish. Try again.',
+            offline
+                ? 'You are offline. Search will use saved results when they exist.'
+                : 'Search could not finish. Try again.',
           ),
         ];
       }
@@ -251,29 +261,31 @@ class AiSearchPanel extends StatelessWidget {
           if (onOpenFiltered != null) _openFiltered(context),
         ];
       }
-      return [..._groups(context), if (onOpenFiltered != null) _openFiltered(context)];
+      return [
+        ..._groups(context),
+        if (onOpenFiltered != null) _openFiltered(context),
+      ];
     }
     if (trimmed.isEmpty) return _idle(context);
     return _typing(context, trimmed);
   }
 
-  Widget _header(BuildContext context, String trimmed) {
-    final title = trimmed.isEmpty ? 'Suggestions' : (resultsMode ? 'Results' : 'Suggestions');
+  Widget _header(BuildContext context, String trimmed, bool isDark) {
+    final title = trimmed.isEmpty
+        ? 'Suggestions'
+        : (resultsMode ? 'Results' : 'Suggestions');
     return Padding(
-      padding: const EdgeInsets.fromLTRB(CRMSpacing.m, 6, 4, 0),
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 4),
       child: Row(
         children: [
-          ShaderMask(
-            shaderCallback: (rect) => AiSearchTheme.gradient(context).createShader(rect),
-            child: const Icon(Icons.auto_awesome_rounded, size: 16, color: Colors.white),
-          ),
-          const SizedBox(width: 6),
+          const AiSparkleIcon(size: 14),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
               title,
               style: TextStyle(
-                color: CRMColors.textSecondaryOf(context),
-                fontSize: 12,
+                color: AppShellTokens.textPrimary(isDark),
+                fontSize: 12.5,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -282,7 +294,12 @@ class AiSearchPanel extends StatelessWidget {
             key: const ValueKey('ai-search-close'),
             onPressed: onClose,
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.close_rounded, size: 18, semanticLabel: 'Close'),
+            icon: Icon(
+              Icons.close_rounded,
+              size: 17,
+              semanticLabel: 'Close',
+              color: AppShellTokens.textMuted(isDark),
+            ),
           ),
         ],
       ),
@@ -303,29 +320,127 @@ class AiSearchPanel extends StatelessWidget {
     );
   }
 
-  Widget _chipsRow(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(CRMSpacing.m, 6, CRMSpacing.m, 4),
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
+  Widget _chipsRow(BuildContext context, bool isDark) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [
+                  AppShellTokens.emeraldBgDark,
+                  const Color(0xFF16264A),
+                  const Color(0xFF221F45),
+                ]
+              : [
+                  AppShellTokens.bannerBgLight,
+                  const Color(0xFFF0F9FF),
+                  const Color(0xFFF5F3FF),
+                ],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+        border: Border.all(
+          color: isDark
+              ? AppShellTokens.emerald2.withValues(alpha: 0.25)
+              : const Color(0xFFD1FAE5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Understood:',
-            style: TextStyle(color: CRMColors.textSecondaryOf(context), fontSize: 11, fontWeight: FontWeight.w600),
+          Row(
+            children: [
+              const AiSparkleIcon(size: 13),
+              const SizedBox(width: 6),
+              Text(
+                'Understood:',
+                style: TextStyle(
+                  color: isDark
+                      ? AppShellTokens.emeraldLightText
+                      : const Color(0xFF0F766E),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
           ),
-          for (final chip in chips)
-            InputChip(
-              label: Text(chip.label),
-              labelStyle: TextStyle(fontSize: 12, color: AiSearchTheme.accent(context), fontWeight: FontWeight.w600),
-              backgroundColor: AiSearchTheme.accent(context).withValues(alpha: 0.08),
-              side: BorderSide(color: AiSearchTheme.accent(context).withValues(alpha: 0.3)),
-              visualDensity: VisualDensity.compact,
-              deleteIcon: const Icon(Icons.close_rounded, size: 16),
-              deleteButtonTooltipMessage: '',
-              onDeleted: onRemoveChip == null ? null : () => onRemoveChip!(chip.keyName),
-            ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final chip in chips)
+                InputChip(
+                  label: Text(chip.label),
+                  labelStyle: TextStyle(
+                    fontSize: 11.5,
+                    color: isDark
+                        ? AppShellTokens.emeraldLightText
+                        : AppShellTokens.emerald,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  backgroundColor: isDark
+                      ? AppShellTokens.darkPopoverSurface
+                      : Colors.white,
+                  side: BorderSide(color: AppShellTokens.border(isDark)),
+                  visualDensity: VisualDensity.compact,
+                  deleteIcon: const Icon(Icons.close_rounded, size: 15),
+                  deleteButtonTooltipMessage: '',
+                  onDeleted:
+                      onRemoveChip == null ? null : () => onRemoveChip!(chip.keyName),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _footer(bool isDark) {
+    final border = AppShellTokens.softBg(isDark);
+    final muted = isDark ? AppShellTokens.darkMuted : AppShellTokens.lightMuted2;
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: border)),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _FooterKbd(label: '↑', isDark: isDark),
+              _FooterKbd(label: '↓', isDark: isDark),
+              Text(
+                'navigate',
+                style: TextStyle(fontSize: 10.5, color: muted),
+              ),
+              const SizedBox(width: 10),
+              _FooterKbd(label: '↵', isDark: isDark),
+              Text(
+                'ask AI',
+                style: TextStyle(fontSize: 10.5, color: muted),
+              ),
+              const SizedBox(width: 10),
+              _FooterKbd(label: 'esc', isDark: isDark),
+              Text(
+                'close',
+                style: TextStyle(fontSize: 10.5, color: muted),
+              ),
+            ],
+          ),
+          Text(
+            '✦ Answers use live dashboard data',
+            style: TextStyle(fontSize: 10.5, color: muted),
+          ),
         ],
       ),
     );
@@ -374,7 +489,7 @@ class AiSearchPanel extends StatelessWidget {
         dense: true,
         selected: selected,
         selectedTileColor: AiSearchTheme.accent(context).withValues(alpha: 0.08),
-        leading: Icon(Icons.auto_awesome_outlined, size: 18, color: AiSearchTheme.violet(context)),
+        leading: const AiSparkleIcon(size: 14),
         title: Text(example),
         onTap: onExample == null ? null : () => onExample!(example),
       ));
@@ -427,16 +542,34 @@ class AiSearchPanel extends StatelessWidget {
           for (final row in group.rows)
             ListTile(
               dense: true,
-              leading: _iconBadge(context, group.icon),
-              title: _highlighted(context, row.title, resultsMode ? '' : query.trim(), maxLines: 1),
-              subtitle: Text(row.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+              leading: _categoryIconBadge(context, group.category, group.icon),
+              title: _highlighted(
+                context,
+                row.title,
+                resultsMode ? '' : query.trim(),
+                maxLines: 1,
+                markHighlight: true,
+              ),
+              subtitle: Text(
+                row.subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               trailing: row.badge == null
-                  ? Icon(Icons.chevron_right_rounded, size: 18, color: CRMColors.textSecondaryOf(context))
+                  ? Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: CRMColors.textSecondaryOf(context),
+                    )
                   : Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _badge(context, row.badge!, row.badgeColor),
-                        Icon(Icons.chevron_right_rounded, size: 18, color: CRMColors.textSecondaryOf(context)),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: CRMColors.textSecondaryOf(context),
+                        ),
                       ],
                     ),
               onTap: row.onTap,
@@ -510,7 +643,10 @@ class AiSearchPanel extends StatelessWidget {
                   style: TextStyle(color: AiSearchTheme.accent(context), fontWeight: FontWeight.w700, fontSize: 13),
                 ),
               ),
-              Text('Enter', style: TextStyle(fontSize: 11, color: CRMColors.textSecondaryOf(context))),
+              _FooterKbd(
+                label: '↵ Enter',
+                isDark: Theme.of(context).brightness == Brightness.dark,
+              ),
             ],
           ),
         ),
@@ -556,6 +692,50 @@ class AiSearchPanel extends StatelessWidget {
     );
   }
 
+  Widget _categoryIconBadge(
+    BuildContext context,
+    String category,
+    IconData icon,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final (Color bg, Color fg) = switch (category) {
+      'properties' => (
+          isDark ? AppShellTokens.emeraldBgDark : AppShellTokens.emeraldBg,
+          isDark ? AppShellTokens.emeraldLightText : AppShellTokens.emerald,
+        ),
+      'requirements' || 'leads' => (
+          isDark ? const Color(0xFF16264A) : AppShellTokens.skyBg,
+          isDark ? const Color(0xFF93C5FD) : AppShellTokens.blue,
+        ),
+      'owners' || 'clients' => (
+          isDark ? const Color(0xFF221F45) : AppShellTokens.violetBg,
+          isDark ? const Color(0xFFC4B5FD) : AppShellTokens.violetDark,
+        ),
+      'employees' => (
+          isDark ? const Color(0xFF2E2A22) : AppShellTokens.amberBg,
+          isDark ? const Color(0xFFFBBF24) : AppShellTokens.amber,
+        ),
+      'recycle_bin' => (
+          isDark ? AppShellTokens.dangerBgDark : AppShellTokens.dangerBg,
+          isDark ? AppShellTokens.dangerLightText : AppShellTokens.danger,
+        ),
+      _ => (
+          AiSearchTheme.accent(context).withValues(alpha: 0.10),
+          AiSearchTheme.accent(context),
+        ),
+    };
+
+    return Container(
+      width: 30,
+      height: 30,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Icon(icon, size: 16, color: fg),
+    );
+  }
+
   Widget _iconBadge(BuildContext context, IconData icon) {
     return Container(
       width: 30,
@@ -584,17 +764,42 @@ class AiSearchPanel extends StatelessWidget {
     );
   }
 
-  Widget _highlighted(BuildContext context, String text, String query, {int maxLines = 2}) {
+  Widget _highlighted(
+    BuildContext context,
+    String text,
+    String query, {
+    int maxLines = 2,
+    bool markHighlight = false,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final base = TextStyle(color: CRMColors.textOf(context), fontSize: 13.5);
     final needle = query.trim().toLowerCase();
     final at = needle.isEmpty ? -1 : text.toLowerCase().indexOf(needle);
-    if (at < 0) return Text(text, maxLines: maxLines, overflow: TextOverflow.ellipsis, style: base);
+    if (at < 0) {
+      return Text(
+        text,
+        maxLines: maxLines,
+        overflow: TextOverflow.ellipsis,
+        style: base,
+      );
+    }
     return Text.rich(
-      TextSpan(style: base, children: [
-        TextSpan(text: text.substring(0, at)),
-        TextSpan(text: text.substring(at, at + needle.length), style: const TextStyle(fontWeight: FontWeight.w800)),
-        TextSpan(text: text.substring(at + needle.length)),
-      ]),
+      TextSpan(
+        style: base,
+        children: [
+          TextSpan(text: text.substring(0, at)),
+          TextSpan(
+            text: text.substring(at, at + needle.length),
+            style: TextStyle(
+              fontWeight: markHighlight ? FontWeight.w600 : FontWeight.w800,
+              backgroundColor: markHighlight
+                  ? (isDark ? const Color(0xFF451A03) : const Color(0xFFFEF3C7))
+                  : null,
+            ),
+          ),
+          TextSpan(text: text.substring(at + needle.length)),
+        ],
+      ),
       maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
     );
@@ -643,6 +848,167 @@ class _Banner extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(CRMSpacing.m, 4, CRMSpacing.m, 8),
       child: Text(text, style: TextStyle(color: CRMColors.textSecondaryOf(context), fontSize: 12)),
+    );
+  }
+}
+
+class _AiThinkingCard extends StatefulWidget {
+  final bool isDark;
+
+  const _AiThinkingCard({required this.isDark});
+
+  @override
+  State<_AiThinkingCard> createState() => _AiThinkingCardState();
+}
+
+class _AiThinkingCardState extends State<_AiThinkingCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimController;
+
+  @override
+  void initState() {
+    super.initState();
+    _shimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _shimController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [
+                  AppShellTokens.emeraldBgDark,
+                  const Color(0xFF16264A),
+                  const Color(0xFF221F45),
+                ]
+              : [
+                  AppShellTokens.bannerBgLight,
+                  const Color(0xFFF0F9FF),
+                  const Color(0xFFF5F3FF),
+                ],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+        border: Border.all(
+          color: isDark
+              ? AppShellTokens.emerald2.withValues(alpha: 0.25)
+              : const Color(0xFFD1FAE5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const AiSparkleIcon(size: 13),
+              const SizedBox(width: 6),
+              Text(
+                'PropKart AI is thinking…',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: isDark
+                      ? AppShellTokens.emeraldLightText
+                      : const Color(0xFF0F766E),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Searching…',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: AppShellTokens.textMuted(isDark),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          AnimatedBuilder(
+            animation: _shimController,
+            builder: (context, _) {
+              final slide = _shimController.value * 2.0 - 1.0;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final factor in const [0.92, 0.78, 0.55])
+                    Container(
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      height: 10,
+                      child: FractionallySizedBox(
+                        widthFactor: factor,
+                        alignment: Alignment.centerLeft,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(5),
+                            gradient: LinearGradient(
+                              begin: Alignment(-1.0 + slide, 0),
+                              end: Alignment(1.0 + slide, 0),
+                              tileMode: TileMode.mirror,
+                              colors: isDark
+                                  ? const [
+                                      Color(0xFF1E2947),
+                                      Color(0xFF334155),
+                                      Color(0xFF1E2947),
+                                    ]
+                                  : const [
+                                      Color(0xFFE2E8F0),
+                                      Color(0xFFF1F5F9),
+                                      Color(0xFFE2E8F0),
+                                    ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FooterKbd extends StatelessWidget {
+  final String label;
+  final bool isDark;
+
+  const _FooterKbd({required this.label, required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        color: isDark ? AppShellTokens.darkInputFill : Colors.white,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: AppShellTokens.border(isDark)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          color: AppShellTokens.textMuted(isDark),
+        ),
+      ),
     );
   }
 }

@@ -1,45 +1,95 @@
-import 'package:go_router/go_router.dart';
-import '../../../core/security/role_guard.dart';
-import '../../../core/security/admin_action_gate.dart';
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:go_router/go_router.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:image_picker/image_picker.dart';
 
-import '../../../core/api/dio_client.dart';
 import '../../../core/api/cloudinary_uploader.dart';
-import '../../../core/design_system/tokens/app_breakpoints.dart';
+import '../../../core/api/dio_client.dart';
 import '../../../core/design_system/tokens/app_colors.dart';
-import '../../../core/design_system/tokens/app_spacing.dart';
-import '../../../core/design_system/tokens/app_typography.dart';
-import '../../../core/design_system/mobile/mobile_screen.dart';
-import '../../../core/design_system/widgets/buttons.dart';
-import '../../../core/design_system/widgets/cards.dart';
-import '../../../core/design_system/widgets/crm_page_header.dart';
-import '../../../core/design_system/widgets/inputs.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/design_system/widgets/dialogs.dart';
-import '../../../core/design_system/widgets/crm_network_image.dart';
+import '../../../core/security/role_guard.dart';
+import '../../../core/storage/secure_storage.dart';
+import '../../../core/utils/dates.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../../auth/models/user_model.dart';
-import '../widgets/mfa_security_card.dart';
-import '../../../core/utils/dates.dart';
+import '../../auth/repository/auth_repository.dart';
+import '../../auth/services/auth_service.dart';
+import '../widgets/profile_hero_card.dart';
+import '../widgets/profile_personal_details_card.dart';
+import '../widgets/profile_security_card.dart';
+import '../widgets/profile_sidebar_cards.dart';
 
+/// Complete My Profile screen (`/profile`) matching `profile.html`,
+/// `assets/pages.css`, and `assets/dark-fix.css` while preserving all
+/// PropKart auth, photo upload, RBAC, MFA, and session behaviors.
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  final UserModel? overrideUser;
+  final String? overrideAdminName;
+  final String? overrideAdminEmail;
+  final String? overrideAdminRole;
+  final int? overrideSessionHours;
+  final Future<void> Function(String fullName, String mobile)? onSaveProfile;
+  final Future<String?> Function()? onUploadPhoto;
+  final Future<void> Function()? onRemovePhoto;
+  final Future<({String secret, String otpauthUrl})> Function()?
+      onStartMfaSetup;
+  final Future<void> Function(String code)? onConfirmMfa;
+  final Future<void> Function(String password)? onDisableMfa;
+  final Future<void> Function(String newPassword)? onChangePassword;
+  final Future<void> Function(String? reason)? onRequestPasswordChange;
+  final bool initialHasPendingPasswordRequest;
+  final Future<void> Function()? onSignOutOthers;
+  final VoidCallback? onLogout;
+  final ValueChanged<String>? onNavigateRoute;
+  final bool Function(String action)? canAction;
+
+  const ProfileScreen({
+    super.key,
+    this.overrideUser,
+    this.overrideAdminName,
+    this.overrideAdminEmail,
+    this.overrideAdminRole,
+    this.overrideSessionHours,
+    this.onSaveProfile,
+    this.onUploadPhoto,
+    this.onRemovePhoto,
+    this.onStartMfaSetup,
+    this.onConfirmMfa,
+    this.onDisableMfa,
+    this.onChangePassword,
+    this.onRequestPasswordChange,
+    this.initialHasPendingPasswordRequest = false,
+    this.onSignOutOthers,
+    this.onLogout,
+    this.onNavigateRoute,
+    this.canAction,
+  });
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen>
+    with SingleTickerProviderStateMixin {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final GlobalKey _securityCardKey = GlobalKey();
   final TextEditingController _fullNameController = TextEditingController();
   final TextEditingController _mobileController = TextEditingController();
+  final FocusNode _mobileFocusNode = FocusNode();
+  final AuthService _authService = AuthService();
+
+  late final AnimationController _enterController;
 
   bool _isUploadingPhoto = false;
   bool _isSavingDetails = false;
+  bool _justSaved = false;
   bool _isLoadingAdminInfo = false;
+
   String? _loadedAdminName;
   String? _loadedAdminEmail;
   String? _loadedAdminRole;
@@ -47,15 +97,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _lastUserId;
   bool _isHealing = false;
 
+  int _autoLogoutHours = 8;
+  String? _photoMessage;
+  bool _photoMessageIsError = false;
+  UserModel? _localUserOverride;
+
+  // Inline 2FA setup state
+  bool _showQrPanel = false;
+  bool _mfaLoading = false;
+  String? _mfaSecret;
+  String? _mfaOtpAuthUrl;
+  String? _mfaError;
+  bool _hasPendingPasswordRequest = false;
+
+  Timer? _savedResetTimer;
+  Timer? _photoMsgTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _enterController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 450),
+    );
+    _autoLogoutHours = widget.overrideSessionHours ?? 8;
+    _localUserOverride = widget.overrideUser;
+    _hasPendingPasswordRequest = widget.initialHasPendingPasswordRequest;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+        _enterController.value = 1.0;
+      } else {
+        _enterController.forward();
+      }
+      if (widget.overrideSessionHours == null && widget.overrideUser == null) {
+        _loadAutoLogoutHours();
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _savedResetTimer?.cancel();
+    _photoMsgTimer?.cancel();
+    _enterController.dispose();
     _fullNameController.dispose();
     _mobileController.dispose();
+    _mobileFocusNode.dispose();
     super.dispose();
   }
 
+  Future<void> _loadAutoLogoutHours() async {
+    try {
+      final hours = await SecureStorage().getSessionExpirationHours();
+      if (mounted && hours != _autoLogoutHours) {
+        setState(() => _autoLogoutHours = hours);
+      }
+    } catch (_) {}
+  }
+
   String _formatCreatedDate(String? rawDate) {
-    final dateStr = (rawDate != null && rawDate.isNotEmpty) ? rawDate : _loadedCreatedAt;
+    final dateStr =
+        (rawDate != null && rawDate.isNotEmpty) ? rawDate : _loadedCreatedAt;
     return CRMDatesHelper.formatToIST(dateStr);
   }
 
@@ -65,26 +169,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _fullNameController.text = user.fullName;
       _mobileController.text = user.mobile ?? '';
 
-      _loadedAdminName = user.adminName;
-      _loadedAdminEmail = user.adminEmail;
-      _loadedAdminRole = user.adminRole;
+      _loadedAdminName = widget.overrideAdminName ?? user.adminName;
+      _loadedAdminEmail = widget.overrideAdminEmail ?? user.adminEmail;
+      _loadedAdminRole = widget.overrideAdminRole ?? user.adminRole;
       _loadedCreatedAt = user.createdAt;
 
-      _fetchUserExtraDetails(user);
-    } else {
+      if (widget.overrideUser == null) {
+        _fetchUserExtraDetails(user);
+        final roleLower = user.role.toLowerCase();
+        if (roleLower == 'sales' || roleLower == 'telecaller') {
+          _fetchPasswordChangeRequestStatus();
+        }
+      }
+    } else if (widget.overrideUser == null) {
       if (_fullNameController.text != user.fullName && !_isSavingDetails) {
         _fullNameController.text = user.fullName;
       }
       if (_mobileController.text != (user.mobile ?? '') && !_isSavingDetails) {
         _mobileController.text = user.mobile ?? '';
       }
-      if (_loadedAdminName != user.adminName) {
+      if (widget.overrideAdminName == null &&
+          _loadedAdminName != user.adminName) {
         _loadedAdminName = user.adminName;
       }
-      if (_loadedAdminEmail != user.adminEmail) {
+      if (widget.overrideAdminEmail == null &&
+          _loadedAdminEmail != user.adminEmail) {
         _loadedAdminEmail = user.adminEmail;
       }
-      if (_loadedAdminRole != user.adminRole) {
+      if (widget.overrideAdminRole == null &&
+          _loadedAdminRole != user.adminRole) {
         _loadedAdminRole = user.adminRole;
       }
       if (_loadedCreatedAt != user.createdAt) {
@@ -92,12 +205,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
     }
 
-    final isEmployee = user.role == 'Sales' || user.role == 'Telecaller';
-    final hasSalesOrTelecallerCreator = _loadedAdminRole == 'Sales' || _loadedAdminRole == 'Telecaller';
-    if (((user.role == 'Admin' && _loadedAdminRole == 'Sales') ||
-        (isEmployee && hasSalesOrTelecallerCreator)) && !_isHealing) {
-      _isHealing = true;
-      _healDatabaseHierarchy(user);
+    if (widget.overrideUser == null) {
+      final isEmployee = user.role == 'Sales' || user.role == 'Telecaller';
+      final hasSalesOrTelecallerCreator =
+          _loadedAdminRole == 'Sales' || _loadedAdminRole == 'Telecaller';
+      if (((user.role == 'Admin' && _loadedAdminRole == 'Sales') ||
+              (isEmployee && hasSalesOrTelecallerCreator)) &&
+          !_isHealing) {
+        _isHealing = true;
+        _healDatabaseHierarchy(user);
+      }
     }
   }
 
@@ -107,41 +224,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (mounted) {
         context.read<AuthBloc>().add(AuthCheckStatus());
       }
-    } catch (_) {
-      // Fail silently
-    }
+    } catch (_) {}
   }
 
   Future<void> _fetchUserExtraDetails(UserModel user) async {
     if (_isLoadingAdminInfo) return;
-    setState(() {
-      _isLoadingAdminInfo = true;
-    });
+    setState(() => _isLoadingAdminInfo = true);
 
     try {
-      // 1. Fetch authenticated profile from /auth/me to get the exact created_at timestamp
       final meRes = await DioClient.dio.get('/auth/me');
       if (meRes.data != null && meRes.data['data'] != null) {
         final userData = meRes.data['data']['user'] ?? meRes.data['data'];
         if (userData is Map) {
-          final serverCreatedAt = userData['created_at']?.toString() ?? userData['createdAt']?.toString();
+          final serverCreatedAt = userData['created_at']?.toString() ??
+              userData['createdAt']?.toString();
           if (serverCreatedAt != null && serverCreatedAt.isNotEmpty) {
             _loadedCreatedAt = serverCreatedAt;
           }
           if (userData['admin'] is Map) {
             final adm = userData['admin'] as Map;
-            _loadedAdminName = adm['full_name']?.toString() ?? adm['fullName']?.toString();
+            _loadedAdminName =
+                adm['full_name']?.toString() ?? adm['fullName']?.toString();
             _loadedAdminEmail = adm['email']?.toString();
-            _loadedAdminRole = adm['role']?.toString() ?? adm['roleName']?.toString();
+            _loadedAdminRole =
+                adm['role']?.toString() ?? adm['roleName']?.toString();
           }
         }
       }
-    } catch (_) {
-      // Non-critical fallback
-    }
+    } catch (_) {}
 
     try {
-      // 2. Fallback check from /users if created_at was still empty
       if (_loadedCreatedAt == null || _loadedCreatedAt!.isEmpty) {
         final response = await DioClient.dio.get('/users');
         if (response.data != null && response.data['data'] != null) {
@@ -155,18 +267,51 @@ class _ProfileScreenState extends State<ProfileScreen> {
           }
         }
       }
-    } catch (_) {
-      // Non-critical fallback
-    }
+    } catch (_) {}
 
     if (mounted) {
-      setState(() {
-        _isLoadingAdminInfo = false;
+      setState(() => _isLoadingAdminInfo = false);
+    }
+  }
+
+  void _setPhotoStatus(String message, {bool isError = false}) {
+    _photoMsgTimer?.cancel();
+    setState(() {
+      _photoMessage = message;
+      _photoMessageIsError = isError;
+    });
+    if (!isError) {
+      _photoMsgTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) {
+          setState(() => _photoMessage = null);
+        }
       });
     }
   }
 
   Future<void> _pickAndUploadPhoto(UserModel user) async {
+    if (widget.onUploadPhoto != null) {
+      setState(() => _isUploadingPhoto = true);
+      try {
+        final url = await widget.onUploadPhoto!();
+        if (!mounted) return;
+        if (url != null && url.isNotEmpty && _localUserOverride != null) {
+          _localUserOverride = _localUserOverride!.copyWith(profilePhoto: url);
+        }
+        _setPhotoStatus('Photo updated');
+      } catch (e) {
+        if (mounted) {
+          _setPhotoStatus(
+            e.toString().replaceAll('Exception: ', ''),
+            isError: true,
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isUploadingPhoto = false);
+      }
+      return;
+    }
+
     final picker = ImagePicker();
     final pickedFile = await picker.pickImage(
       source: ImageSource.gallery,
@@ -176,40 +321,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     if (pickedFile == null) return;
 
-    setState(() {
-      _isUploadingPhoto = true;
-    });
-
+    setState(() => _isUploadingPhoto = true);
     try {
-      final String fileExt = pickedFile.name.contains('.')
+      final fileExt = pickedFile.name.contains('.')
           ? pickedFile.name.split('.').last.toLowerCase()
           : 'jpg';
-      String mimeType = 'image/jpeg';
-      if (fileExt == 'png') {
-        mimeType = 'image/png';
-      } else if (fileExt == 'webp') {
-        mimeType = 'image/webp';
-      } else if (fileExt == 'gif') {
-        mimeType = 'image/gif';
-      } else if (fileExt == 'bmp') {
-        mimeType = 'image/bmp';
-      } else if (fileExt == 'heic') {
-        mimeType = 'image/heic';
-      } else if (fileExt == 'avif') {
-        mimeType = 'image/avif';
+      const allowedExts = {'png', 'jpg', 'jpeg', 'webp'};
+      if (!allowedExts.contains(fileExt)) {
+        throw Exception('Please choose a JPG, PNG or WebP image.');
       }
+      final mimeType = switch (fileExt) {
+        'png' => 'image/png',
+        'webp' => 'image/webp',
+        _ => 'image/jpeg',
+      };
 
       final bytes = await pickedFile.readAsBytes();
       if (bytes.length > 5 * 1024 * 1024) {
-        throw Exception("Image size must be less than 5 MB.");
+        throw Exception('That image is over 5 MB. Please choose a smaller one.');
       }
 
       String? publicUrl;
-      final String filename = pickedFile.name.isNotEmpty
+      final filename = pickedFile.name.isNotEmpty
           ? pickedFile.name
           : 'profile_photo.$fileExt';
 
-      // 1. Try Cloudinary direct signed upload
       try {
         publicUrl = await CloudinaryUploader.upload(
           bytes: bytes,
@@ -221,163 +357,182 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
       } catch (cloudErr) {
         if (kDebugMode) {
-          print('⚠️ Cloudinary direct upload failed, attempting direct backend upload: $cloudErr');
+          debugPrint('Cloudinary upload fallback: $cloudErr');
         }
       }
 
-      // 2. Fallback to direct backend upload if needed
       if (publicUrl == null || publicUrl.isEmpty) {
         final multipartFile = MultipartFile.fromBytes(
           bytes,
           filename: filename,
           contentType: MediaType.parse(mimeType),
         );
-
         final formData = FormData.fromMap({'file': multipartFile});
-        final response = await DioClient.dio.post('/users/upload-profile', data: formData);
-
-        if (response.data != null && response.data['data'] != null) {
-          final data = response.data['data'];
-          if (data is Map) {
-            publicUrl = data['url'] ?? data['publicUrl'];
-          }
+        final response =
+            await DioClient.dio.post('/users/upload-profile', data: formData);
+        final data = response.data?['data'];
+        if (data is Map) {
+          publicUrl = (data['url'] ?? data['publicUrl'])?.toString();
         }
       }
 
-      if (publicUrl != null && publicUrl.isNotEmpty) {
-        // Save updated profile photo to user profile
-        try {
-          await DioClient.dio.put('/users/${user.id}', data: {'profile_photo': publicUrl});
-        } catch (_) {
-          await DioClient.dio.patch('/auth/me', data: {'profile_photo': publicUrl});
-        }
-
-        if (mounted) {
-          context.read<AuthBloc>().add(AuthCheckStatus());
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text("Profile picture updated successfully!"),
-              backgroundColor: CRMColors.success,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-      } else {
-        throw Exception("Upload succeeded but failed to retrieve image URL.");
+      if (publicUrl == null || publicUrl.isEmpty) {
+        throw Exception('Upload succeeded but failed to retrieve image URL.');
       }
+
+      try {
+        await DioClient.dio
+            .put('/users/${user.id}', data: {'profile_photo': publicUrl});
+      } catch (_) {
+        await DioClient.dio
+            .patch('/auth/me', data: {'profile_photo': publicUrl});
+      }
+
+      if (!mounted) return;
+      context.read<AuthBloc>().add(AuthCheckStatus());
+      _setPhotoStatus('Photo updated');
     } catch (e) {
-      String errorMsg = 'Failed to upload photo.';
+      var errorMsg = 'Failed to upload photo.';
       if (e is DioException) {
-        errorMsg = e.response?.data['message'] ?? e.message ?? errorMsg;
+        errorMsg = e.response?.data?['message']?.toString() ??
+            e.message ??
+            errorMsg;
       } else if (e is Exception) {
-        errorMsg = e.toString().replaceAll("Exception: ", "");
+        errorMsg = e.toString().replaceAll('Exception: ', '');
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(errorMsg),
-            backgroundColor: CRMColors.danger,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        _setPhotoStatus(errorMsg, isError: true);
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _isUploadingPhoto = false;
-        });
-      }
+      if (mounted) setState(() => _isUploadingPhoto = false);
     }
   }
 
   Future<void> _deletePhoto(UserModel user) async {
+    if (widget.onRemovePhoto != null) {
+      setState(() => _isUploadingPhoto = true);
+      try {
+        await widget.onRemovePhoto!();
+        if (!mounted) return;
+        if (_localUserOverride != null) {
+          _localUserOverride = UserModel(
+            id: _localUserOverride!.id,
+            email: _localUserOverride!.email,
+            token: _localUserOverride!.token,
+            role: _localUserOverride!.role,
+            permissions: _localUserOverride!.permissions,
+            fullName: _localUserOverride!.fullName,
+            mobile: _localUserOverride!.mobile,
+            isActive: _localUserOverride!.isActive,
+            profilePhoto: null,
+            createdAt: _localUserOverride!.createdAt,
+            adminId: _localUserOverride!.adminId,
+            organizationId: _localUserOverride!.organizationId,
+            organizationName: _localUserOverride!.organizationName,
+            campaignEnabled: _localUserOverride!.campaignEnabled,
+            adminName: _localUserOverride!.adminName,
+            adminEmail: _localUserOverride!.adminEmail,
+            adminRole: _localUserOverride!.adminRole,
+            mfaEnabled: _localUserOverride!.mfaEnabled,
+          );
+        }
+        _setPhotoStatus('Photo removed');
+      } finally {
+        if (mounted) setState(() => _isUploadingPhoto = false);
+      }
+      return;
+    }
+
     final confirm = await CRMDialogs.showDeleteConfirmation(
       context,
-      title: "Remove Profile Photo",
-      content: "Are you sure you want to remove your profile picture? Default avatar will be restored.",
+      title: 'Remove Profile Photo',
+      content:
+          'Are you sure you want to remove your profile picture? Default avatar will be restored.',
     );
-
     if (confirm != true) return;
 
-    setState(() {
-      _isUploadingPhoto = true;
-    });
-
+    setState(() => _isUploadingPhoto = true);
     try {
       try {
-        await DioClient.dio.put('/users/${user.id}', data: {'profile_photo': null});
+        await DioClient.dio
+            .put('/users/${user.id}', data: {'profile_photo': null});
       } catch (_) {
         await DioClient.dio.patch('/auth/me', data: {'profile_photo': null});
       }
-
+      if (!mounted) return;
+      context.read<AuthBloc>().add(AuthCheckStatus());
+      _setPhotoStatus('Photo removed');
+    } catch (_) {
       if (mounted) {
-        context.read<AuthBloc>().add(AuthCheckStatus());
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Profile picture removed."),
-            backgroundColor: CRMColors.success,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Failed to remove profile picture."),
-            backgroundColor: CRMColors.danger,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        _setPhotoStatus('Failed to remove profile picture.', isError: true);
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _isUploadingPhoto = false;
-        });
-      }
+      if (mounted) setState(() => _isUploadingPhoto = false);
     }
+  }
+
+  void _cancelProfileChanges(UserModel user) {
+    _fullNameController.text = user.fullName;
+    _mobileController.text = user.mobile ?? '';
+    _formKey.currentState?.validate();
   }
 
   Future<void> _saveProfileDetails(UserModel user) async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    setState(() {
-      _isSavingDetails = true;
-    });
+    final nextName = _fullNameController.text.trim();
+    final nextMobile = _mobileController.text.trim();
 
+    setState(() => _isSavingDetails = true);
     try {
-      final updatedData = {
-        'full_name': _fullNameController.text.trim(),
-        'mobile': _mobileController.text.trim(),
-      };
-
-      try {
-        await DioClient.dio.put('/users/${user.id}', data: updatedData);
-      } catch (_) {
-        await DioClient.dio.patch('/auth/me', data: {
-          'fullName': _fullNameController.text.trim(),
-          'mobile': _mobileController.text.trim(),
-        });
+      if (widget.onSaveProfile != null) {
+        await widget.onSaveProfile!(nextName, nextMobile);
+        if (!mounted) return;
+        if (_localUserOverride != null) {
+          _localUserOverride = _localUserOverride!.copyWith(
+            fullName: nextName,
+            mobile: nextMobile,
+          );
+        }
+      } else {
+        try {
+          await DioClient.dio.put(
+            '/users/${user.id}',
+            data: {'full_name': nextName, 'mobile': nextMobile},
+          );
+        } catch (_) {
+          await DioClient.dio.patch(
+            '/auth/me',
+            data: {'fullName': nextName, 'mobile': nextMobile},
+          );
+        }
+        if (mounted) {
+          context.read<AuthBloc>().add(AuthCheckStatus());
+        }
       }
 
-      if (mounted) {
-        context.read<AuthBloc>().add(AuthCheckStatus());
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Profile details saved successfully!"),
-            backgroundColor: CRMColors.success,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      if (!mounted) return;
+      _savedResetTimer?.cancel();
+      setState(() => _justSaved = true);
+      _savedResetTimer = Timer(const Duration(milliseconds: 1300), () {
+        if (mounted) setState(() => _justSaved = false);
+      });
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Profile details saved successfully!'),
+          backgroundColor: CRMColors.success,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     } catch (e) {
-      String errorMsg = "Failed to update profile details.";
+      var errorMsg = 'Failed to update profile details.';
       if (e is DioException) {
-        errorMsg = e.response?.data['message'] ?? e.message ?? errorMsg;
+        errorMsg = e.response?.data?['message']?.toString() ??
+            e.message ??
+            errorMsg;
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(
             content: Text(errorMsg),
             backgroundColor: CRMColors.danger,
@@ -386,713 +541,1005 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
       }
     } finally {
+      if (mounted) setState(() => _isSavingDetails = false);
+    }
+  }
+
+  Future<void> _startMfaSetup(UserModel user) async {
+    setState(() {
+      _mfaLoading = true;
+      _mfaError = null;
+    });
+    try {
+      if (widget.onStartMfaSetup != null) {
+        final setup = await widget.onStartMfaSetup!();
+        if (!mounted) return;
+        setState(() {
+          _mfaLoading = false;
+          _mfaSecret = setup.secret;
+          _mfaOtpAuthUrl = setup.otpauthUrl;
+          _showQrPanel = true;
+        });
+        return;
+      }
+
+      final res = await _authService.setupMfa();
+      final data = res['data'] is Map<String, dynamic>
+          ? res['data'] as Map<String, dynamic>
+          : <String, dynamic>{};
+      final secret = data['secret']?.toString() ?? '';
+      final otpauthUrl = data['otpauthUrl']?.toString() ?? '';
+      if (!mounted) return;
+      if (secret.isEmpty) {
+        setState(() {
+          _mfaLoading = false;
+          _mfaError = 'Failed to generate MFA secret key.';
+        });
+        return;
+      }
+      setState(() {
+        _mfaLoading = false;
+        _mfaSecret = secret;
+        _mfaOtpAuthUrl = otpauthUrl;
+        _showQrPanel = true;
+      });
+    } catch (e) {
       if (mounted) {
         setState(() {
-          _isSavingDetails = false;
+          _mfaLoading = false;
+          _mfaError = e.toString().replaceAll('Exception: ', '');
+        });
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text('Failed to initiate 2FA setup: $_mfaError'),
+            backgroundColor: CRMColors.danger,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _verifyMfa(String code) async {
+    setState(() {
+      _mfaLoading = true;
+      _mfaError = null;
+    });
+    try {
+      if (widget.onConfirmMfa != null) {
+        await widget.onConfirmMfa!(code);
+        if (!mounted) return;
+        if (_localUserOverride != null) {
+          _localUserOverride = _localUserOverride!.copyWith(mfaEnabled: true);
+        }
+      } else {
+        await _authService.confirmMfa(code);
+        if (!mounted) return;
+        context.read<AuthBloc>().add(AuthCheckStatus());
+      }
+      setState(() {
+        _mfaLoading = false;
+        _showQrPanel = false;
+        _mfaError = null;
+      });
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Two-Factor Authentication is now enabled!'),
+          backgroundColor: CRMColors.success,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _mfaLoading = false;
+          _mfaError = e.toString().replaceAll('Exception: ', '');
         });
       }
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    Theme.of(context); // Register theme dependency
-    final authState = context.watch<AuthBloc>().state;
-
-    if (authState is! Authenticated) {
-      return Scaffold(
-        backgroundColor: CRMColors.backgroundOf(context),
-        body: const Center(
-          child: CircularProgressIndicator(),
-        ),
-      );
-    }
-
-    final user = authState.user;
-    _syncUserData(user);
-
-    final bool isMobile = CRMBreakpoints.isPhone(context);
-
-    if (isMobile) {
-      return MobileScreenScaffold(
-        title: 'Profile',
-        showBack: true,
-        onBack: () {
-          if (context.canPop()) {
-            context.pop();
+  Future<void> _showDisableMfaDialog() async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => _DisableMfaDialog(
+        onSubmit: (pw) async {
+          if (widget.onDisableMfa != null) {
+            await widget.onDisableMfa!(pw);
+            if (_localUserOverride != null) {
+              _localUserOverride =
+                  _localUserOverride!.copyWith(mfaEnabled: false);
+            }
           } else {
-            context.go('/dashboard');
+            await _authService.disableMfa(pw);
+            if (mounted) {
+              context.read<AuthBloc>().add(AuthCheckStatus());
+            }
           }
+          if (mounted) setState(() {});
         },
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout_rounded, color: CRMColors.danger),
-            tooltip: 'Logout',
-            onPressed: () {
-              RoleGuard.currentUser = null;
-              context.read<AuthBloc>().add(LogoutRequested());
-            },
-          ),
-        ],
-        padding: const EdgeInsets.all(CRMSpacing.m),
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildProfileAvatarHeaderCard(user, isMobile),
-            const SizedBox(height: CRMSpacing.l),
-            _buildPersonalDetailsCard(user),
-            const SizedBox(height: CRMSpacing.l),
-            _buildCreatorAdminCard(user),
-            if (user.role == 'Super Admin' || user.role == 'Admin') ...[
-              const SizedBox(height: CRMSpacing.l),
-              MfaSecurityCard(user: user),
-            ],
-          ],
-        ),
-      );
-    }
-
-    return Scaffold(
-      backgroundColor: CRMColors.backgroundOf(context),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(CRMSpacing.xl),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Expanded(
-                  child: CRMPageHeader(
-                    title: 'Profile',
-                  ),
-                ),
-                const SizedBox(width: 12),
-                CRMButton(
-                  label: 'Logout',
-                  prefixIcon: Icons.logout_rounded,
-                  variant: CRMButtonVariant.danger,
-                  height: 40,
-                  onPressed: () {
-                    RoleGuard.currentUser = null;
-                    context.read<AuthBloc>().add(LogoutRequested());
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: CRMSpacing.l),
-
-            // Profile Card Header with Avatar, Pencil Edit, Trash Delete & Badges
-            _buildProfileAvatarHeaderCard(user, isMobile),
-            const SizedBox(height: CRMSpacing.l),
-
-            // Personal Information Card & Creator Admin Card Layout
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: _buildPersonalDetailsCard(user),
-                ),
-                const SizedBox(width: CRMSpacing.l),
-                Expanded(
-                  flex: 2,
-                  child: _buildCreatorAdminCard(user),
-                ),
-              ],
-            ),
-            if (user.role == 'Super Admin' || user.role == 'Admin') ...[
-              const SizedBox(height: CRMSpacing.l),
-              MfaSecurityCard(user: user),
-            ],
-          ],
-        ),
       ),
     );
   }
 
-  Widget _buildProfileAvatarHeaderCard(UserModel user, bool isMobile) {
-    final bool hasPhoto = user.profilePhoto != null && user.profilePhoto!.isNotEmpty;
-    final String roleLower = user.role.toLowerCase();
+  Future<void> _fetchPasswordChangeRequestStatus() async {
+    try {
+      final res = await _authService.getPasswordChangeRequestStatus();
+      final data = res['data'] is Map<String, dynamic>
+          ? res['data'] as Map<String, dynamic>
+          : res;
+      if (mounted) {
+        setState(() {
+          _hasPendingPasswordRequest = data['hasPending'] == true;
+        });
+      }
+    } catch (_) {}
+  }
 
-    Color roleColor = CRMColors.primaryOf(context);
-    if (roleLower.contains('super')) {
-      roleColor = CRMColors.secondary; // Secondary accent for Super Admin
-    } else if (roleLower.contains('admin')) {
-      roleColor = CRMColors.info; // Blue for Admin
+  Future<void> _showChangePasswordDialog(UserModel user) async {
+    final roleLower = user.role.toLowerCase();
+    final isEmployeeManaged = roleLower == 'sales' || roleLower == 'telecaller';
+
+    if (isEmployeeManaged) {
+      if (_hasPendingPasswordRequest) {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogCtx) {
+            final isDark = Theme.of(dialogCtx).brightness == Brightness.dark;
+            return AlertDialog(
+              backgroundColor: isDark
+                  ? AppShellTokens.darkPopoverSurface
+                  : AppShellTokens.lightSurface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              title: Text(
+                'Password Request Pending',
+                style: AppShellTokens.inter(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: AppShellTokens.textPrimary(isDark),
+                ),
+              ),
+              content: Text(
+                'A password change request is already pending for your account. Your administrator has been notified and will update your password shortly.',
+                style: AppShellTokens.inter(
+                  fontSize: 13,
+                  color: AppShellTokens.textSecondary(isDark),
+                ),
+              ),
+              actions: [
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                  child: const Text('OK'),
+                ),
+              ],
+            );
+          },
+        );
+        return;
+      }
+
+      final submitted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogCtx) => _RequestPasswordChangeDialog(
+          email: user.email,
+          onSubmit: (reason) async {
+            if (widget.onRequestPasswordChange != null) {
+              await widget.onRequestPasswordChange!(reason);
+            } else {
+              await _authService.submitPasswordChangeRequest(reason: reason);
+            }
+          },
+        ),
+      );
+      if (submitted == true && mounted) {
+        setState(() => _hasPendingPasswordRequest = true);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('Password change request sent to your administrator.'),
+            backgroundColor: CRMColors.success,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
     }
 
-    return CRMCard(
-      elevated: true,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: CRMSpacing.m),
-        child: Column(
-          children: [
-            // Avatar Stack with Edit Pencil & Delete Trash Buttons
-            Center(
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  // Outer Ring Container
-                  Container(
-                    width: 110,
-                    height: 110,
-                    decoration: BoxDecoration(
-                      color: CRMColors.backgroundOf(context),
-                      borderRadius: BorderRadius.circular(55),
-                      border: Border.all(color: roleColor.withOpacity(0.3), width: 3),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.06),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: ClipOval(
-                      child: _isUploadingPhoto
-                          ? Center(
-                              child: SizedBox(
-                                width: 28,
-                                height: 28,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                  color: CRMColors.primary,
-                                ),
-                              ),
-                            )
-                          : (hasPhoto
-                              ? CrmNetworkImage(
-                                  url: user.profilePhoto!,
-                                  fit: BoxFit.cover,
-                                  width: 110,
-                                  height: 110,
-                                  cacheLogicalWidth: 110,
-                                  error: (context) => _buildDefaultAvatarIcon(),
-                                )
-                              : _buildDefaultAvatarIcon()),
-                    ),
-                  ),
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => _ChangePasswordDialog(
+        email: user.email,
+        onSubmit: (pass) async {
+          if (widget.onChangePassword != null) {
+            await widget.onChangePassword!(pass);
+          } else {
+            await _authService.changeOwnPassword(password: pass);
+          }
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Password updated successfully'),
+          backgroundColor: CRMColors.success,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
 
-                  // Edit Pencil Button (Bottom Right) with Popup Menu
-                  Positioned(
-                    bottom: 0,
-                    right: 0,
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: PopupMenuButton<String>(
-                        tooltip: "Edit profile picture",
-                        onSelected: (value) {
-                          if (value == 'change') {
-                            if (!_isUploadingPhoto) _pickAndUploadPhoto(user);
-                          } else if (value == 'delete') {
-                            _deletePhoto(user);
-                          }
-                        },
-                        itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-                          PopupMenuItem<String>(
-                            value: 'change',
-                            child: Row(
-                              children: [
-                                Icon(Icons.photo_library_rounded, size: 18, color: CRMColors.textOf(context)),
-                                const SizedBox(width: 8),
-                                Text('Change profile picture', style: CRMTypography.body.copyWith(color: CRMColors.textOf(context))),
-                              ],
+  Future<void> _signOutOtherSessions() async {
+    if (widget.onSignOutOthers != null) {
+      await widget.onSignOutOthers!();
+      return;
+    }
+    try {
+      await AuthRepository().logoutOthers();
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('Signed out of all other devices.'),
+            backgroundColor: CRMColors.success,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              e.toString().replaceAll('Exception: ', ''),
+            ),
+            backgroundColor: CRMColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _showLogoutConfirmDialog() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) {
+        final isDark = Theme.of(dialogCtx).brightness == Brightness.dark;
+        return AlertDialog(
+          backgroundColor: isDark
+              ? AppShellTokens.darkPopoverSurface
+              : AppShellTokens.lightSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          title: Text(
+            'Log out of PropKart?',
+            style: AppShellTokens.inter(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: AppShellTokens.textPrimary(isDark),
+            ),
+          ),
+          content: Text(
+            'You’ll need your email and password to sign back in.',
+            style: AppShellTokens.inter(
+              fontSize: 13,
+              color: AppShellTokens.textSecondary(isDark),
+            ),
+          ),
+          actions: [
+            OutlinedButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: AppShellTokens.border(isDark)),
+                foregroundColor: AppShellTokens.textPrimary(isDark),
+              ),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppShellTokens.danger,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Log out'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true && mounted) {
+      if (widget.onLogout != null) {
+        widget.onLogout!();
+      } else {
+        RoleGuard.currentUser = null;
+        context.read<AuthBloc>().add(LogoutRequested());
+      }
+    }
+  }
+
+  void _navigateTo(String route) {
+    if (widget.onNavigateRoute != null) {
+      widget.onNavigateRoute!(route);
+      return;
+    }
+    GoRouter.maybeOf(context)?.go(route);
+  }
+
+  Widget _staggerSection({required int index, required Widget child}) {
+    final start = (index * 0.1).clamp(0.0, 0.5);
+    final curve = CurvedAnimation(
+      parent: _enterController,
+      curve: Interval(start, 1.0, curve: Curves.easeOutCubic),
+    );
+    return AnimatedBuilder(
+      animation: curve,
+      builder: (context, inner) {
+        return Opacity(
+          opacity: curve.value,
+          child: Transform.translate(
+            offset: Offset(0, 8 * (1 - curve.value)),
+            child: inner,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UserModel? resolvedUser;
+    if (_localUserOverride != null) {
+      resolvedUser = _localUserOverride;
+    } else {
+      final authState = context.watch<AuthBloc>().state;
+      resolvedUser = authState is Authenticated ? authState.user : null;
+    }
+
+    if (resolvedUser == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final user = resolvedUser;
+    _syncUserData(user);
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final formattedJoined = _formatCreatedDate(user.createdAt);
+    final orgName = (user.organizationName?.trim().isNotEmpty == true)
+        ? user.organizationName!
+        : 'NB PropertyTech';
+    final roleLower = user.role.toLowerCase();
+    final isAdminOrSuper = roleLower == 'admin' || roleLower == 'super admin';
+    final managedByLabel = isAdminOrSuper
+        ? orgName
+        : (_loadedAdminName?.trim().isNotEmpty == true
+              ? _loadedAdminName!
+              : orgName);
+
+    return AppShellTokens.applyHeaderTypography(
+      context,
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompactGrid = constraints.maxWidth < 1200;
+          final isMobile = constraints.maxWidth < 768;
+          final padding = isMobile
+              ? const EdgeInsets.fromLTRB(14, 16, 14, 24)
+              : const EdgeInsets.fromLTRB(24, 20, 24, 28);
+
+          final personalCard = ProfilePersonalDetailsCard(
+            formKey: _formKey,
+            user: user,
+            fullNameController: _fullNameController,
+            mobileController: _mobileController,
+            mobileFocusNode: _mobileFocusNode,
+            formattedCreatedDate: formattedJoined,
+            managedByLabel: managedByLabel,
+            isSaving: _isSavingDetails,
+            justSaved: _justSaved,
+            canAction: widget.canAction,
+            onCancel: () => _cancelProfileChanges(user),
+            onSave: () => _saveProfileDetails(user),
+          );
+
+          final securityCard = ProfileSecurityCard(
+            key: _securityCardKey,
+            user: user,
+            autoLogoutHours: _autoLogoutHours,
+            showQrPanel: _showQrPanel,
+            mfaSecret: _mfaSecret,
+            mfaOtpAuthUrl: _mfaOtpAuthUrl,
+            mfaLoading: _mfaLoading,
+            mfaError: _mfaError,
+            onStartMfaSetup: () => _startMfaSetup(user),
+            onVerifyMfa: _verifyMfa,
+            onDisableMfa: _showDisableMfaDialog,
+            onChangePassword: () => _showChangePasswordDialog(user),
+            canEditAutoLogout: RoleGuard.isAdmin(user.role),
+            onEditAutoLogout: () => _navigateTo(
+              RoleGuard.isAdmin(user.role)
+                  ? '/admin/lead-allocation'
+                  : '/settings',
+            ),
+            onSignOutOthers: _signOutOtherSessions,
+            hasPendingPasswordRequest: _hasPendingPasswordRequest,
+          );
+
+          final orgCard = ProfileOrganisationCard(
+            user: user,
+            loadedAdminName: _loadedAdminName,
+            loadedAdminEmail: _loadedAdminEmail,
+            loadedAdminRole: _loadedAdminRole,
+            isLoadingAdminInfo: _isLoadingAdminInfo,
+          );
+
+          final checklistCard = ProfileChecklistCard(
+            user: user,
+            onAddMobile: () => _mobileFocusNode.requestFocus(),
+            onEnableTwoFactor: () {
+              final secContext = _securityCardKey.currentContext;
+              if (secContext != null) {
+                Scrollable.ensureVisible(
+                  secContext,
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                );
+              }
+              if (!user.mfaEnabled) {
+                _startMfaSetup(user);
+              }
+            },
+          );
+
+          return SingleChildScrollView(
+            padding: padding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // .pg-head
+                _staggerSection(
+                  index: 0,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Account / Profile',
+                              style: AppShellTokens.inter(
+                                fontSize: 12,
+                                color: AppShellTokens.textMuted(isDark),
+                              ),
                             ),
-                          ),
-                          if (hasPhoto)
-                            PopupMenuItem<String>(
-                              value: 'delete',
-                              child: Row(
+                            const SizedBox(height: 2),
+                            Text(
+                              'My Profile',
+                              style: AppShellTokens.inter(
+                                fontSize: isMobile ? 22 : 26,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.4,
+                                color: AppShellTokens.textPrimary(isDark),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      _LogoutHeaderButton(
+                        isDark: isDark,
+                        onTap: _showLogoutConfirmDialog,
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 18),
+
+                // .pf-hero
+                _staggerSection(
+                  index: 1,
+                  child: ProfileHeroCard(
+                    user: user,
+                    formattedCreatedDate: formattedJoined,
+                    organisationName: orgName,
+                    autoLogoutHours: _autoLogoutHours,
+                    isUploadingPhoto: _isUploadingPhoto,
+                    photoMessage: _photoMessage,
+                    photoMessageIsError: _photoMessageIsError,
+                    onUploadPhoto: () => _pickAndUploadPhoto(user),
+                    onRemovePhoto: () => _deletePhoto(user),
+                  ),
+                ),
+
+                const SizedBox(height: 18),
+
+                // .pf-grid
+                _staggerSection(
+                  index: 2,
+                  child: isCompactGrid
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            personalCard,
+                            const SizedBox(height: 14),
+                            securityCard,
+                            const SizedBox(height: 14),
+                            orgCard,
+                            const SizedBox(height: 14),
+                            checklistCard,
+                          ],
+                        )
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Icon(Icons.delete_rounded, size: 18, color: CRMColors.danger),
-                                  const SizedBox(width: 8),
-                                  Text('Delete profile picture', style: CRMTypography.body.copyWith(color: CRMColors.danger)),
+                                  personalCard,
+                                  const SizedBox(height: 14),
+                                  securityCard,
                                 ],
                               ),
                             ),
-                        ],
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: CRMColors.primary,
-                            borderRadius: BorderRadius.circular(999),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.2),
-                                blurRadius: 4,
-                                offset: const Offset(0, 2),
+                            const SizedBox(width: 14),
+                            SizedBox(
+                              width: 400,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  orgCard,
+                                  const SizedBox(height: 14),
+                                  checklistCard,
+                                ],
                               ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.edit_rounded,
-                            size: 16,
-                            color: Colors.white,
-                          ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(height: CRMSpacing.m),
+          );
+        },
+      ),
+    );
+  }
+}
 
-            // User Name
-            Text(
-              user.fullName,
-              style: CRMTypography.sectionTitle.copyWith(
-                color: CRMColors.textOf(context),
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-              ),
-              textAlign: TextAlign.center,
+class _LogoutHeaderButton extends StatefulWidget {
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _LogoutHeaderButton({
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  State<_LogoutHeaderButton> createState() => _LogoutHeaderButtonState();
+}
+
+class _LogoutHeaderButtonState extends State<_LogoutHeaderButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = widget.isDark
+        ? AppShellTokens.dangerLightText
+        : AppShellTokens.danger;
+    final borderColor = widget.isDark
+        ? const Color(0xFF7F1D1D)
+        : const Color(0xFFFECACA);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(9),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: _hovered
+                  ? AppShellTokens.hoverBg(widget.isDark)
+                  : (widget.isDark
+                        ? AppShellTokens.surface(true)
+                        : AppShellTokens.lightSurface),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: borderColor),
             ),
-            const SizedBox(height: CRMSpacing.xs),
-
-            // Email text
-            Text(
-              user.email,
-              style: CRMTypography.body.copyWith(
-                color: CRMColors.textSecondaryOf(context),
-                fontSize: 14,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: CRMSpacing.m),
-
-            // Badges Row: Role Badge, Active Status Badge, and Account Creation Date Badge
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: CRMSpacing.s,
-              runSpacing: CRMSpacing.xs,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                // Role Badge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: roleColor.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(CRMBorderRadius.round),
-                    border: Border.all(color: roleColor.withOpacity(0.3)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        roleLower.contains('admin')
-                            ? Icons.admin_panel_settings_rounded
-                            : Icons.badge_rounded,
-                        size: 14,
-                        color: roleColor,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        user.role,
-                        style: CRMTypography.captionBold.copyWith(
-                          color: roleColor,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Active / Inactive Status Badge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: user.isActive
-                        ? CRMColors.success.withOpacity(0.12)
-                        : CRMColors.danger.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(CRMBorderRadius.round),
-                    border: Border.all(
-                      color: (user.isActive ? CRMColors.success : CRMColors.danger).withOpacity(0.3),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: user.isActive ? CRMColors.success : CRMColors.danger,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        user.isActive ? "Active Account" : "Inactive Account",
-                        style: CRMTypography.captionBold.copyWith(
-                          color: user.isActive ? CRMColors.success : CRMColors.danger,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Account Creation Date Badge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: CRMColors.info.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(CRMBorderRadius.round),
-                    border: Border.all(color: CRMColors.info.withOpacity(0.3)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.calendar_today_rounded,
-                        size: 13,
-                        color: CRMColors.info,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        "Joined: ${_formatCreatedDate(user.createdAt)}",
-                        style: CRMTypography.captionBold.copyWith(
-                          color: CRMColors.info,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
+                Icon(Icons.logout_rounded, size: 15, color: fg),
+                const SizedBox(width: 7),
+                Text(
+                  'Log out',
+                  style: AppShellTokens.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
                   ),
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildDefaultAvatarIcon() {
-    return Container(
-      color: CRMColors.primary.withOpacity(0.08),
-      child: Icon(
-        Icons.person_rounded,
-        size: 56,
-        color: CRMColors.primary,
-      ),
-    );
+class _DisableMfaDialog extends StatefulWidget {
+  final Future<void> Function(String password) onSubmit;
+
+  const _DisableMfaDialog({required this.onSubmit});
+
+  @override
+  State<_DisableMfaDialog> createState() => _DisableMfaDialogState();
+}
+
+class _DisableMfaDialogState extends State<_DisableMfaDialog> {
+  final TextEditingController _passwordController = TextEditingController();
+  bool _isDisabling = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    super.dispose();
   }
 
-  Widget _lockedFieldIcon(String message) => Tooltip(
-        message: message,
-        child: Icon(Icons.lock_rounded, size: 16, color: CRMColors.textMuted),
-      );
-
-  Widget _buildPersonalDetailsCard(UserModel user) {
-    return CRMCard(
-      child: Form(
-        key: _formKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.person_pin_rounded, color: CRMColors.primary, size: 22),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    "Personal Details",
-                    style: CRMTypography.sectionTitle.copyWith(
-                      color: CRMColors.textOf(context),
-                      fontSize: 18,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: CRMSpacing.xs),
-            Text(
-              "Update your display name and contact phone number.",
-              style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-            ),
-            const SizedBox(height: CRMSpacing.l),
-            Divider(color: CRMColors.borderOf(context).withOpacity(0.5)),
-            const SizedBox(height: CRMSpacing.l),
-
-            // Full Name Input
-            AdminActionBuilder(
-              actionKey: 'page.settings.profile.name',
-              builder: (context, canEdit) => CRMTextField(
-                controller: _fullNameController,
-                labelText: 'Full Name *',
-                hintText: 'Enter your full name',
-                prefixIcon: Icons.person_rounded,
-                readOnly: !canEdit,
-                suffixIcon: canEdit ? null : _lockedFieldIcon('Name editing is disabled by Super Admin'),
-                validator: (val) => val == null || val.trim().isEmpty ? "Full name required" : null,
-              ),
-            ),
-            const SizedBox(height: CRMSpacing.m),
-
-            // Mobile Phone Input
-            AdminActionBuilder(
-              actionKey: 'page.settings.profile.mobile',
-              builder: (context, canEdit) => CRMTextField(
-                controller: _mobileController,
-                labelText: 'Mobile Phone Number',
-                hintText: '+91 XXXXX XXXXX',
-                prefixIcon: Icons.phone_rounded,
-                keyboardType: TextInputType.phone,
-                readOnly: !canEdit,
-                suffixIcon: canEdit ? null : _lockedFieldIcon('Mobile editing is disabled by Super Admin'),
-              ),
-            ),
-            const SizedBox(height: CRMSpacing.m),
-
-            // Email Address (Read-only)
-            CRMTextField(
-              controller: TextEditingController(text: user.email),
-              labelText: 'Email Address (System Login)',
-              hintText: user.email,
-              prefixIcon: Icons.email_rounded,
-              readOnly: true,
-              suffixIcon: Tooltip(
-                message: "Email cannot be changed",
-                child: Icon(Icons.lock_rounded, size: 16, color: CRMColors.textMuted),
-              ),
-            ),
-            const SizedBox(height: CRMSpacing.m),
-
-            // System Role (Read-only)
-            CRMTextField(
-              controller: TextEditingController(text: user.role),
-              labelText: 'System Access Role',
-              hintText: user.role,
-              prefixIcon: Icons.admin_panel_settings_rounded,
-              readOnly: true,
-              suffixIcon: Tooltip(
-                message: "Assigned by Administrator",
-                child: Icon(Icons.verified_user_rounded, size: 16, color: CRMColors.primary),
-              ),
-            ),
-            const SizedBox(height: CRMSpacing.m),
-
-            // Account Created Date (Read-only)
-            CRMTextField(
-              controller: TextEditingController(text: _formatCreatedDate(user.createdAt)),
-              labelText: 'Account Registration Date (IST)',
-              hintText: 'Creation timestamp in IST',
-              prefixIcon: Icons.calendar_today_rounded,
-              readOnly: true,
-              suffixIcon: Tooltip(
-                message: "System registration timestamp in Indian Standard Time (IST, UTC+5:30)",
-                child: Icon(Icons.access_time_filled_rounded, size: 16, color: CRMColors.info),
-              ),
-            ),
-            const SizedBox(height: CRMSpacing.xl),
-
-            // Action Button
-            Align(
-              alignment: Alignment.centerRight,
-              child: CRMButton(
-                label: "Save Profile Changes",
-                prefixIcon: Icons.check_circle_rounded,
-                isLoading: _isSavingDetails,
-                onPressed: _isSavingDetails ? null : () => _saveProfileDetails(user),
-              ),
-            ),
-          ],
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return AlertDialog(
+      backgroundColor: isDark
+          ? AppShellTokens.darkPopoverSurface
+          : AppShellTokens.lightSurface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      title: Text(
+        'Disable Two-Factor Authentication',
+        style: AppShellTokens.inter(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: AppShellTokens.textPrimary(isDark),
         ),
       ),
-    );
-  }
-
-  Widget _buildCreatorAdminCard(UserModel user) {
-    final String roleLower = user.role.toLowerCase();
-    final bool isSuperAdmin = roleLower.contains('super');
-    final bool isAdmin = roleLower == 'admin';
-
-    String cardTitle = "Assigned Administrator";
-    String cardSub = "Details of the administrator who added and manages this account.";
-
-    if (isSuperAdmin) {
-      cardTitle = "Account Hierarchy";
-      cardSub = "Primary Enterprise Root Super Administrator Account.";
-    } else if (isAdmin) {
-      cardTitle = "NB PropertyTech";
-      cardSub = "Enterprise Platform & Technology Infrastructure Provider.";
-    }
-
-    return CRMCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      content: SizedBox(
+        width: 380,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                isSuperAdmin
-                    ? Icons.workspace_premium_rounded
-                    : (isAdmin ? Icons.verified_rounded : Icons.supervisor_account_rounded),
-                color: isSuperAdmin
-                    ? CRMColors.secondary
-                    : (isAdmin ? CRMColors.primary : CRMColors.info),
-                size: 22,
+              Text(
+                'Enter your account password to disable 2FA.',
+                style: AppShellTokens.inter(
+                  fontSize: 13,
+                  color: AppShellTokens.textSecondary(isDark),
+                ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  cardTitle,
-                  style: CRMTypography.sectionTitle.copyWith(
-                    color: CRMColors.textOf(context),
-                    fontSize: 18,
+              const SizedBox(height: 12),
+              TextField(
+                controller: _passwordController,
+                obscureText: true,
+                decoration: InputDecoration(
+                  hintText: 'Current account password',
+                  errorText: _errorText,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                ),
+                onChanged: (_) {
+                  if (_errorText != null) setState(() => _errorText = null);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isDisabling ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppShellTokens.danger,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _isDisabling
+              ? null
+              : () async {
+                  final pw = _passwordController.text;
+                  if (pw.isEmpty) {
+                    setState(() => _errorText = 'Password is required');
+                    return;
+                  }
+                  setState(() {
+                    _isDisabling = true;
+                    _errorText = null;
+                  });
+                  try {
+                    final nav = Navigator.of(context);
+                    await widget.onSubmit(pw);
+                    if (mounted) nav.pop();
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() {
+                        _isDisabling = false;
+                        _errorText = e.toString().replaceAll('Exception: ', '');
+                      });
+                    }
+                  }
+                },
+          child: const Text('Disable 2FA'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ChangePasswordDialog extends StatefulWidget {
+  final String email;
+  final Future<void> Function(String password) onSubmit;
+
+  const _ChangePasswordDialog({
+    required this.email,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final TextEditingController _newPassController = TextEditingController();
+  final TextEditingController _confirmPassController = TextEditingController();
+  bool _isSaving = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _newPassController.dispose();
+    _confirmPassController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return AlertDialog(
+      backgroundColor: isDark
+          ? AppShellTokens.darkPopoverSurface
+          : AppShellTokens.lightSurface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      title: Text(
+        'Change Password',
+        style: AppShellTokens.inter(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: AppShellTokens.textPrimary(isDark),
+        ),
+      ),
+      content: SizedBox(
+        width: 380,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Choose a new password for ${widget.email}.',
+                style: AppShellTokens.inter(
+                  fontSize: 13,
+                  color: AppShellTokens.textSecondary(isDark),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _newPassController,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'New password',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _confirmPassController,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'Confirm new password',
+                  errorText: _errorText,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(9),
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: CRMSpacing.xs),
-          Text(
-            cardSub,
-            style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-          ),
-          const SizedBox(height: CRMSpacing.l),
-          Divider(color: CRMColors.borderOf(context).withOpacity(0.5)),
-          const SizedBox(height: CRMSpacing.l),
-
-          if (isSuperAdmin) ...[
-            // Root Account Badge Container
-            Container(
-              padding: const EdgeInsets.all(CRMSpacing.m),
-              decoration: BoxDecoration(
-                color: CRMColors.secondary.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-                border: Border.all(color: CRMColors.secondary.withOpacity(0.2)),
-              ),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.security_rounded,
-                    size: 40,
-                    color: CRMColors.secondary,
-                  ),
-                  const SizedBox(height: CRMSpacing.s),
-                  Text(
-                    "Primary Workspace Root",
-                    style: CRMTypography.bodyMedium.copyWith(
-                      color: CRMColors.textOf(context),
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    "You hold full Super Administrator credentials for this enterprise workspace.",
-                    style: CRMTypography.caption.copyWith(
-                      color: CRMColors.textSecondaryOf(context),
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-            ),
-          ] else if (_isLoadingAdminInfo) ...[
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: CircularProgressIndicator(),
-              ),
-            ),
-          ] else ...[
-            // Creator / Administrator Profile View
-            Container(
-              padding: const EdgeInsets.all(CRMSpacing.m),
-              decoration: BoxDecoration(
-                color: CRMColors.backgroundOf(context),
-                borderRadius: BorderRadius.circular(CRMBorderRadius.m),
-                border: Border.all(color: CRMColors.borderOf(context).withOpacity(0.6)),
-              ),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    backgroundColor: (isAdmin ? CRMColors.primary : CRMColors.info).withOpacity(0.12),
-                    radius: 22,
-                    child: Icon(
-                      isAdmin ? Icons.business_rounded : Icons.admin_panel_settings_rounded,
-                      color: isAdmin ? CRMColors.primary : CRMColors.info,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: CRMSpacing.m),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          isAdmin ? "NB PropertyTech" : (_loadedAdminName ?? "Workspace Administrator"),
-                          style: CRMTypography.bodyMedium.copyWith(
-                            color: CRMColors.textOf(context),
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          isAdmin ? "broker-support@nbpropertytech.com" : (_loadedAdminEmail ?? ""),
-                          style: CRMTypography.caption.copyWith(
-                            color: CRMColors.textSecondaryOf(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: (isAdmin ? CRMColors.primary : CRMColors.info).withOpacity(0.12),
-                      borderRadius: BorderRadius.circular(CRMBorderRadius.round),
-                    ),
-                    child: Text(
-                      isAdmin ? "Platform Provider" : (_loadedAdminRole ?? "Admin"),
-                      style: CRMTypography.captionBold.copyWith(
-                        color: isAdmin ? CRMColors.primary : CRMColors.info,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: CRMSpacing.m),
-
-            // Relation detail pill
-            Container(
-              padding: const EdgeInsets.all(CRMSpacing.m),
-              decoration: BoxDecoration(
-                color: CRMColors.primary.withOpacity(0.05),
-                borderRadius: BorderRadius.circular(CRMBorderRadius.s),
-                border: Border.all(color: CRMColors.primary.withOpacity(0.15)),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    isAdmin ? Icons.verified_user_rounded : Icons.info_outline_rounded,
-                    size: 18,
-                    color: CRMColors.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isAdmin
-                          ? "This broker workspace was onboarded, verified & authorized by NB PropertyTech."
-                          : "This sales user account was added & onboarded by the Administrator shown above.",
-                      style: CRMTypography.caption.copyWith(
-                        color: CRMColors.textOf(context),
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF16A34A),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _isSaving
+              ? null
+              : () async {
+                  final pass = _newPassController.text;
+                  final confirm = _confirmPassController.text;
+                  if (pass.length < 8 ||
+                      !RegExp(r'[A-Za-z]').hasMatch(pass) ||
+                      !RegExp(r'\d').hasMatch(pass)) {
+                    setState(
+                      () => _errorText =
+                          'Password must be at least 8 characters and include letters and numbers',
+                    );
+                    return;
+                  }
+                  if (pass != confirm) {
+                    setState(() => _errorText = 'Passwords do not match');
+                    return;
+                  }
+                  setState(() {
+                    _isSaving = true;
+                    _errorText = null;
+                  });
+                  try {
+                    final nav = Navigator.of(context);
+                    await widget.onSubmit(pass);
+                    if (mounted) nav.pop(true);
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() {
+                        _isSaving = false;
+                        _errorText = e.toString().replaceAll('Exception: ', '');
+                      });
+                    }
+                  }
+                },
+          child: const Text('Update password'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RequestPasswordChangeDialog extends StatefulWidget {
+  final String email;
+  final Future<void> Function(String? reason) onSubmit;
+
+  const _RequestPasswordChangeDialog({
+    required this.email,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_RequestPasswordChangeDialog> createState() =>
+      _RequestPasswordChangeDialogState();
+}
+
+class _RequestPasswordChangeDialogState
+    extends State<_RequestPasswordChangeDialog> {
+  final TextEditingController _reasonController = TextEditingController();
+  bool _isSubmitting = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return AlertDialog(
+      backgroundColor: isDark
+          ? AppShellTokens.darkPopoverSurface
+          : AppShellTokens.lightSurface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      title: Text(
+        'Request Password Change',
+        style: AppShellTokens.inter(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: AppShellTokens.textPrimary(isDark),
+        ),
+      ),
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Password updates for your role are managed by your Administrator. Submit a request for ${widget.email}, and your admin will update your password.',
+                style: AppShellTokens.inter(
+                  fontSize: 13,
+                  color: AppShellTokens.textSecondary(isDark),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _reasonController,
+                maxLines: 3,
+                maxLength: 240,
+                decoration: InputDecoration(
+                  labelText: 'Reason (optional)',
+                  hintText: 'e.g., Rotating account credentials',
+                  errorText: _errorText,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF16A34A),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _isSubmitting
+              ? null
+              : () async {
+                  setState(() {
+                    _isSubmitting = true;
+                    _errorText = null;
+                  });
+                  try {
+                    final nav = Navigator.of(context);
+                    final reason = _reasonController.text.trim();
+                    await widget.onSubmit(reason.isEmpty ? null : reason);
+                    if (mounted) nav.pop(true);
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() {
+                        _isSubmitting = false;
+                        _errorText = e.toString().replaceAll('Exception: ', '');
+                      });
+                    }
+                  }
+                },
+          child: const Text('Send Request'),
+        ),
+      ],
     );
   }
 }

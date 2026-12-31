@@ -149,6 +149,115 @@ class AuthService {
     }
   }
 
+  Future<Map<String, dynamic>> _wrapRequest(
+    Future<Response> Function() request,
+    String fallbackError,
+  ) async {
+    try {
+      final response = await request();
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      throw ApiException(message: fallbackError);
+    } on DioException catch (e) {
+      throw ApiException.fromDioException(e);
+    } catch (e) {
+      throw ApiException(message: e.toString());
+    }
+  }
+
+  Future<Map<String, dynamic>> logoutOthers({String? refreshToken}) {
+    return _wrapRequest(
+      () => _apiClient.post(
+        ApiConstants.logoutOthers,
+        {
+          if (refreshToken != null && refreshToken.isNotEmpty)
+            'refreshToken': refreshToken,
+        },
+      ),
+      'Invalid sign-out-others response.',
+    );
+  }
+
+  Future<Map<String, dynamic>> changeOwnPassword({
+    required String password,
+    String? currentPassword,
+  }) {
+    return _wrapRequest(
+      () => _apiClient.patch(
+        ApiConstants.me,
+        {
+          'password': password,
+          if (currentPassword != null && currentPassword.isNotEmpty)
+            'currentPassword': currentPassword,
+        },
+      ),
+      'Invalid password update response.',
+    );
+  }
+
+  Future<Map<String, dynamic>> submitPasswordChangeRequest({String? reason}) {
+    return _wrapRequest(
+      () => _apiClient.post(
+        ApiConstants.passwordChangeRequest,
+        {
+          if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+        },
+      ),
+      'Invalid password change request response.',
+    );
+  }
+
+  Future<Map<String, dynamic>> getPasswordChangeRequestStatus() {
+    return _wrapRequest(
+      () => _apiClient.get(ApiConstants.passwordChangeRequestStatus),
+      'Invalid password request status response.',
+    );
+  }
+
+  Future<Map<String, dynamic>> forgotPassword(String email) {
+    return _wrapRequest(
+      () => _apiClient.post(
+        ApiConstants.forgotPassword,
+        {'email': email.trim()},
+      ),
+      'Invalid forgot-password response.',
+    );
+  }
+
+  Future<Map<String, dynamic>> verifyRecoveryCode({
+    required String email,
+    required String code,
+  }) {
+    return _wrapRequest(
+      () => _apiClient.post(
+        ApiConstants.resetPasswordVerify,
+        {'email': email.trim(), 'code': code.trim()},
+      ),
+      'Invalid verification response.',
+    );
+  }
+
+  Future<Map<String, dynamic>> resetPassword({
+    String? token,
+    String? email,
+    String? code,
+    required String password,
+  }) {
+    return _wrapRequest(
+      () => _apiClient.post(
+        ApiConstants.resetPassword,
+        {
+          if (token != null && token.isNotEmpty) 'token': token,
+          if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+          if (code != null && code.trim().isNotEmpty) 'code': code.trim(),
+          'password': password,
+        },
+      ),
+      'Invalid password reset response.',
+    );
+  }
+
   Future<Map<String, dynamic>> disableMfa(String password) async {
     try {
       final response = await _apiClient.post(

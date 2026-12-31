@@ -21,6 +21,9 @@ class SuTokens {
   static const Color emailBg = Color(0xFFFEF3C7);
   static const Color emailFg = Color(0xFFB45309);
 
+  static bool isDark(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark;
+
   static Color panel(BuildContext context) => CRMColors.cardBgOf(context);
   static Color ink(BuildContext context) => CRMColors.textOf(context);
   static Color ink2(BuildContext context) => CRMColors.textSecondaryOf(context);

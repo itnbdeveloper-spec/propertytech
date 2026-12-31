@@ -236,85 +236,78 @@ class _FollowupsCardState extends State<FollowupsCard> {
               // ── Card Header ──────────────────────────────────────
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 8,
+                child: Row(
                   children: [
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.event_available_rounded,
-                            size: 18,
-                            color: ThemeManager().primaryColor,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Scheduled',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: isDark
-                                  ? const Color(0xFFF8FAFC)
-                                  : const Color(0xFF14213D),
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: ThemeManager().primaryColor.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              '$totalPending Pending',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: ThemeManager().primaryColor,
-                              ),
-                            ),
-                          ),
-                        ],
+                    Icon(
+                      Icons.event_available_rounded,
+                      size: 18,
+                      color: ThemeManager().primaryColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Scheduled',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: isDark
+                            ? const Color(0xFFF8FAFC)
+                            : const Color(0xFF14213D),
+                        letterSpacing: -0.2,
                       ),
                     ),
-                    if (widget.onAddFollowup != null && canAddInSection)
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ThemeManager().primaryColor.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '$totalPending Pending',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: ThemeManager().primaryColor,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (canViewSiteVisits)
                       InkWell(
-                        onTap: widget.onAddFollowup,
+                        onTap: () => context.go(
+                          '/requirements?tab=Follow-ups&section=Site%20Visit%20Scheduled',
+                        ),
                         borderRadius: BorderRadius.circular(8),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
+                            horizontal: 10,
+                            vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: ThemeManager().primaryColor.withValues(alpha: 0.1),
+                            color: ThemeManager()
+                                .primaryColor
+                                .withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
-                                Icons.add_rounded,
-                                size: 14,
-                                color: ThemeManager().primaryColor,
-                              ),
-                              const SizedBox(width: 2),
                               Text(
-                                'Add',
+                                'Site visits',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                   color: ThemeManager().primaryColor,
                                 ),
+                              ),
+                              const SizedBox(width: 3),
+                              Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 13,
+                                color: ThemeManager().primaryColor,
                               ),
                             ],
                           ),

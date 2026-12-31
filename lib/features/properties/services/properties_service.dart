@@ -248,6 +248,16 @@ class PropertiesService {
     }
   }
 
+  Future<void> deleteLookup(String masterType, String id) async {
+    try {
+      await _apiClient.delete('/lookup/$masterType/$id');
+    } on DioException catch (e) {
+      throw ApiException.fromDioException(e);
+    } catch (e) {
+      throw ApiException(message: e.toString());
+    }
+  }
+
   Future<Map<String, dynamic>> checkDuplicate(Map<String, dynamic> checkParams) async {
     try {
       final response = await _apiClient.post('/properties/check-duplicate', checkParams);

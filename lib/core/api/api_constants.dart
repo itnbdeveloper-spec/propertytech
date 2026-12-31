@@ -32,6 +32,12 @@ class ApiConstants {
   static const me = "/auth/me";
   static const refresh = "/auth/refresh";
   static const logout = "/auth/logout";
+  static const logoutOthers = "/auth/logout-others";
+  static const forgotPassword = "/auth/forgot-password";
+  static const resetPasswordVerify = "/auth/reset-password/verify";
+  static const resetPassword = "/auth/reset-password";
+  static const passwordChangeRequest = "/auth/password-change-request";
+  static const passwordChangeRequestStatus = "/auth/password-change-request/status";
   static const mfaVerify = "/auth/mfa/verify";
   static const mfaSetup = "/auth/mfa/setup";
   static const mfaConfirm = "/auth/mfa/confirm";

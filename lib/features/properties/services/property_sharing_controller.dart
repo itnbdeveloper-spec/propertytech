@@ -45,6 +45,35 @@ class PropertySharingController extends ChangeNotifier {
     return _inFlight ??= _fetch(userId).whenComplete(() => _inFlight = null);
   }
 
+  /// Triggers an initial load if [RoleGuard.currentUser] became available after
+  /// [PropertiesScreen.initState] ran (e.g. cold boot or hot restart directly on `/properties`).
+  void ensureLoaded() {
+    final userId = RoleGuard.currentUser?.id;
+    if (!(_eligible || _isSuperAdmin) || userId == null) return;
+    if (_loadedForUserId == userId || _inFlight != null) return;
+    final last = _lastFetchAt;
+    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 5)) {
+      return;
+    }
+    Future.microtask(() => load());
+  }
+
+  @visibleForTesting
+  void setTestState({
+    bool? canManage,
+    bool? canManageProperties,
+    bool? shareRent,
+    String? loadedForUserId,
+  }) {
+    if (canManage != null) this.canManage = canManage;
+    if (canManageProperties != null) {
+      this.canManageProperties = canManageProperties;
+    }
+    if (shareRent != null) this.shareRent = shareRent;
+    _loadedForUserId = loadedForUserId;
+    notifyListeners();
+  }
+
   Future<void> _fetch(String userId) async {
     _lastFetchAt = DateTime.now();
     try {

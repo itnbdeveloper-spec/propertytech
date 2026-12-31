@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/api/dio_client.dart';
-import '../../../core/design_system/tokens/app_colors.dart';
 import '../../../core/design_system/tokens/app_spacing.dart';
 import '../../../core/design_system/widgets/dialogs.dart';
 import '../../../core/design_system/widgets/app_status_snackbar.dart';
@@ -19,6 +18,7 @@ import '../../requirements/services/requirements_service.dart';
 import '../bloc/users_bloc.dart';
 import '../models/user_model.dart';
 import '../utils/employee_activity.dart';
+import '../widgets/employees_ui/employees_widgets.dart';
 import '../widgets/employee_detail_ui/employee_detail_tokens.dart';
 import '../widgets/employee_detail_ui/employee_detail_widgets.dart';
 import '../../../core/security/role_guard.dart';
@@ -485,6 +485,26 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
     return '${dt.day} ${months[dt.month - 1]} ${dt.year}';
   }
 
+  String? _formatLastLoginDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final dt = DateTime.tryParse(raw.trim())?.toLocal();
+    if (dt == null) return raw;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(dt.year, dt.month, dt.day);
+    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final min = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    final hasTime = dt.hour != 0 || dt.minute != 0;
+    if (day == today) {
+      return hasTime ? 'Today, $hour12:$min $ampm' : 'Today';
+    }
+    if (day == today.subtract(const Duration(days: 1))) {
+      return hasTime ? 'Yesterday, $hour12:$min $ampm' : 'Yesterday';
+    }
+    return '${_formatCreatedDate(raw)}${hasTime ? ', $hour12:$min $ampm' : ''}';
+  }
+
   String _formatFollowup(String? raw) {
     if (raw == null || raw.isEmpty) return '';
     final dt = DateTime.tryParse(raw);
@@ -509,7 +529,7 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: CRMColors.backgroundOf(context),
+      backgroundColor: EmTokens.pageBg(context),
       body: SafeArea(
         child: BlocListener<UsersBloc, UsersState>(
           listener: (context, state) {
@@ -862,7 +882,7 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
     final focusChips = <_LeadFocus, String>{
       _LeadFocus.all: 'All',
       _LeadFocus.won: 'Won',
-      if (isSalesRole) _LeadFocus.rejected: 'Rejected',
+      _LeadFocus.rejected: 'Rejected',
       _LeadFocus.followup: 'Follow-up',
       _LeadFocus.overdue: 'Overdue',
       _LeadFocus.visits: 'Site visits',
@@ -941,15 +961,14 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
         hint: '${conversion.toStringAsFixed(0)}% conversion',
         focus: _LeadFocus.won,
       ),
-      if (isSalesRole)
-        leadKpi(
-          title: 'Rejected',
-          icon: Icons.person_off_outlined,
-          color: EmTokens.redText,
-          value: rejectedCount.toString(),
-          hint: 'Leads they marked rejected',
-          focus: _LeadFocus.rejected,
-        ),
+      leadKpi(
+        title: 'Rejected',
+        icon: Icons.person_off_outlined,
+        color: EmTokens.redText,
+        value: rejectedCount.toString(),
+        hint: 'Leads they marked rejected',
+        focus: _LeadFocus.rejected,
+      ),
       leadKpi(
         title: 'Follow-ups',
         icon: Icons.event_available_rounded,
@@ -1137,51 +1156,80 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!isMobile) ...[
-          EvBreadcrumb(
-            current: user.fullName,
-            onEmployees: () => context.go('/users'),
+          EmEntranceItem(
+            index: 0,
+            child: EvBreadcrumb(
+              current: user.fullName,
+              onEmployees: () => context.go('/users'),
+            ),
           ),
           const SizedBox(height: 10),
         ],
-        EvHead(
-          title: user.fullName,
-          subtitle:
-              '${user.roleName}  •  ${user.isActive ? 'Active login' : 'Login off'}',
-          showTitle: !isMobile,
-          onBack: isMobile ? null : _goBack,
-          onCall: hasMobile ? () => _call(user.mobile) : null,
-          onWhatsapp: hasMobile ? () => _whatsapp(user.mobile) : null,
-          onEmail: () => _email(user.email),
+        EmEntranceItem(
+          index: 1,
+          child: EvHead(
+            title: user.fullName,
+            subtitle:
+                '${user.roleName}  •  ${user.isActive ? 'Active login' : 'Login off'}',
+            showTitle: !isMobile,
+            onBack: isMobile ? null : _goBack,
+            onCall: hasMobile ? () => _call(user.mobile) : null,
+            onWhatsapp: hasMobile ? () => _whatsapp(user.mobile) : null,
+            onEmail: () => _email(user.email),
+          ),
         ),
         gap,
-        EvProfileCard(
-          user: user,
-          joinedLabel: _formatCreatedDate(user.createdAt),
-          reportingLabel: (user.createdByName ?? '').trim().isEmpty
-              ? '—'
-              : user.createdByName!,
-          onToggleLogin: canToggle
-              ? (val) => context.read<UsersBloc>().add(
-                    ToggleUserStatusRequested(id: user.id, isActive: val),
-                  )
-              : null,
-          onEmail: () => _email(user.email),
-          onCall: () => _call(user.mobile),
-          onEdit: canEdit ? () => _editDetails(user) : null,
-          onReset: canEdit ? () => _resetPassword(user) : null,
-          onRemove: canDelete ? () => _remove(user) : null,
+        EmEntranceItem(
+          index: 2,
+          child: EvProfileCard(
+            user: user,
+            joinedLabel: _formatCreatedDate(user.createdAt),
+            lastLoginLabel: _formatLastLoginDate(user.lastLoginAt),
+            reportingLabel: () {
+              final raw = (user.createdByName ?? '').trim();
+              if (raw.isNotEmpty) return raw;
+              final adminId = (user.adminId ?? '').trim();
+              if (adminId.isNotEmpty) {
+                if (usersState is UsersLoaded) {
+                  for (final u in usersState.users) {
+                    if (u.id == adminId && u.fullName.trim().isNotEmpty) {
+                      return u.fullName;
+                    }
+                  }
+                }
+                final cur = RoleGuard.currentUser;
+                if (cur != null && cur.id == adminId && cur.fullName.trim().isNotEmpty) {
+                  return cur.fullName;
+                }
+              }
+              return '—';
+            }(),
+            onToggleLogin: canToggle
+                ? (val) => context.read<UsersBloc>().add(
+                      ToggleUserStatusRequested(id: user.id, isActive: val),
+                    )
+                : null,
+            onEmail: () => _email(user.email),
+            onCall: () => _call(user.mobile),
+            onEdit: canEdit ? () => _editDetails(user) : null,
+            onReset: canEdit ? () => _resetPassword(user) : null,
+            onRemove: canDelete ? () => _remove(user) : null,
+          ),
         ),
         if (RoleGuard.isSuperAdmin(RoleGuard.currentUser?.role) &&
             user.roleName.toLowerCase() == 'admin') ...[
           gap,
-          _WorkspaceAccessCard(
-            organizationName: _adminStats?['organizationName']?.toString() ??
-                user.organizationName ??
-                'Isolated admin workspace',
-            enabled: (_adminStats?['campaignEnabled'] as bool?) ??
-                user.campaignEnabled,
-            busy: _updatingAccess,
-            onChanged: (val) => _setCampaignAccess(user, val),
+          EmEntranceItem(
+            index: 3,
+            child: _WorkspaceAccessCard(
+              organizationName: _adminStats?['organizationName']?.toString() ??
+                  user.organizationName ??
+                  'Isolated admin workspace',
+              enabled: (_adminStats?['campaignEnabled'] as bool?) ??
+                  user.campaignEnabled,
+              busy: _updatingAccess,
+              onChanged: (val) => _setCampaignAccess(user, val),
+            ),
           ),
         ],
         gap,
@@ -1204,44 +1252,62 @@ class _EmployeeDetailScreenState extends State<EmployeeDetailScreen> {
             ],
           )
         else ...[
-          EvBizSeg(
-            options: const ['All', 'Rent', 'Re-Sale'],
-            labels: const {'Re-Sale': 'Re-sale'},
-            selected: _listingFilter,
-            onChanged: (v) => setState(() => _listingFilter = v),
+          EmEntranceItem(
+            index: 4,
+            child: EvBizSeg(
+              options: const ['All', 'Rent', 'Re-Sale'],
+              labels: const {'Re-Sale': 'Re-sale'},
+              selected: _listingFilter,
+              onChanged: (v) => setState(() => _listingFilter = v),
+            ),
           ),
           gap,
-          EvKpiGrid(items: primaryKpis),
+          EmEntranceItem(
+            index: 5,
+            child: EvKpiGrid(items: primaryKpis),
+          ),
           gap,
-          EvSummaryPair(left: assignedSummary, right: createdSummary),
+          EmEntranceItem(
+            index: 6,
+            child: EvSummaryPair(left: assignedSummary, right: createdSummary),
+          ),
           if (adminKpis.isNotEmpty) ...[
             gap,
-            EvKpiGrid(items: adminKpis),
+            EmEntranceItem(
+              index: 7,
+              child: EvKpiGrid(items: adminKpis),
+            ),
           ],
           gap,
-          LayoutBuilder(
-            builder: (context, c) {
-              if (c.maxWidth >= 900) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 5, child: propertiesCard),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 7, child: leadsCard),
-                  ],
+          EmEntranceItem(
+            index: 8,
+            child: LayoutBuilder(
+              builder: (context, c) {
+                if (c.maxWidth >= 900) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 5, child: propertiesCard),
+                      const SizedBox(width: 16),
+                      Expanded(flex: 7, child: leadsCard),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [propertiesCard, gap, leadsCard],
                 );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [propertiesCard, gap, leadsCard],
-              );
-            },
+              },
+            ),
           ),
           if (isAdminRole || team.isNotEmpty) ...[
             gap,
-            KeyedSubtree(
-              key: _teamKey,
-              child: _TeamSection(members: team),
+            EmEntranceItem(
+              index: 9,
+              child: KeyedSubtree(
+                key: _teamKey,
+                child: _TeamSection(members: team),
+              ),
             ),
           ],
         ],
@@ -1455,33 +1521,46 @@ class _PropertiesSectionState extends State<_PropertiesSection> {
       actionLabel: 'Open in Properties →',
       onAction: widget.onOpenAll,
       children: [
-        if (total == 0)
-          EvEmpty(
-            title: 'No properties yet',
-            message: 'Properties $first adds will show up here.',
-          )
-        else ...[
-          for (final p in paged)
-            EvPropRow(
-              title: p.title,
-              subtitle:
-                  '${p.propertyCode}  •  ${p.areaName}  •  ${p.configurationName ?? '${p.bedrooms} BHK'}  •  ${EmployeeActivity.propertyListingBucket(p)}',
-              price: '₹${BudgetFormatter.format(p.price)}',
-              priceSuffix:
-                  EmployeeActivity.propertyListingBucket(p) == 'Rent' ? '/mo' : null,
-              onTap: () => showCRMPropertyDrawer(context, p),
-            ),
-          EvPager(
-            total: total,
-            page: _page,
-            pageSize: _pageSize,
-            onPageChanged: (v) => setState(() => _page = v),
-            onPageSizeChanged: (v) => setState(() {
-              _pageSize = v;
-              _page = 1;
-            }),
-          ),
-        ],
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: total == 0
+              ? EvEmpty(
+                  key: const ValueKey('props-empty'),
+                  title: 'No properties yet',
+                  message: 'Properties $first adds will show up here.',
+                )
+              : Column(
+                  key: ValueKey('props-$_page-$_pageSize-$total'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final p in paged)
+                      EvPropRow(
+                        title: p.title,
+                        subtitle:
+                            '${p.propertyCode}  •  ${p.areaName}  •  ${p.configurationName ?? '${p.bedrooms} BHK'}  •  ${EmployeeActivity.propertyListingBucket(p)}',
+                        price: '₹${BudgetFormatter.format(p.price)}',
+                        priceSuffix:
+                            EmployeeActivity.propertyListingBucket(p) == 'Rent'
+                                ? '/mo'
+                                : null,
+                        onTap: () => showCRMPropertyDrawer(context, p),
+                      ),
+                    EvPager(
+                      total: total,
+                      page: _page,
+                      pageSize: _pageSize,
+                      onPageChanged: (v) => setState(() => _page = v),
+                      onPageSizeChanged: (v) => setState(() {
+                        _pageSize = v;
+                        _page = 1;
+                      }),
+                    ),
+                  ],
+                ),
+        ),
       ],
     );
   }
@@ -1559,21 +1638,37 @@ class _LeadsSectionState extends State<_LeadsSection> {
               ),
           ],
         ),
-        if (total == 0)
-          const EvEmpty(title: 'No leads here', message: 'Try another filter.')
-        else ...[
-          for (final lead in paged) _row(context, lead),
-          EvPager(
-            total: total,
-            page: _page,
-            pageSize: _pageSize,
-            onPageChanged: (v) => setState(() => _page = v),
-            onPageSizeChanged: (v) => setState(() {
-              _pageSize = v;
-              _page = 1;
-            }),
-          ),
-        ],
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: total == 0
+              ? EvEmpty(
+                  key: ValueKey('leads-empty-${widget.focus.name}'),
+                  title: 'No leads here',
+                  message: 'Try another filter.',
+                )
+              : Column(
+                  key: ValueKey(
+                    'leads-${widget.focus.name}-$_page-$_pageSize-$total',
+                  ),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final lead in paged) _row(context, lead),
+                    EvPager(
+                      total: total,
+                      page: _page,
+                      pageSize: _pageSize,
+                      onPageChanged: (v) => setState(() => _page = v),
+                      onPageSizeChanged: (v) => setState(() {
+                        _pageSize = v;
+                        _page = 1;
+                      }),
+                    ),
+                  ],
+                ),
+        ),
       ],
     );
   }
@@ -1648,11 +1743,13 @@ InputDecoration _fieldDecoration(BuildContext context, String label) {
   return InputDecoration(
     labelText: label,
     isDense: true,
+    filled: true,
+    fillColor: EmTokens.soft(context).withValues(alpha: 0.45),
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
     border: border,
     enabledBorder: border,
     focusedBorder: border.copyWith(
-      borderSide: const BorderSide(color: EmTokens.green, width: 1.5),
+      borderSide: const BorderSide(color: EmTokens.greenBright, width: 1.5),
     ),
     labelStyle: EvTokens.text(size: 13, color: EmTokens.muted(context)),
   );

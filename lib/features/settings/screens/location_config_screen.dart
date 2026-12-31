@@ -13,10 +13,14 @@ import '../../properties/repository/properties_repository.dart';
 import '../../properties/services/properties_service.dart';
 import '../../../core/storage/local_repositories.dart';
 import '../../../core/design_system/tokens/app_breakpoints.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/design_system/mobile/mobile_layout.dart';
+import '../widgets/settings_toast.dart';
 
 class LocationConfigScreen extends StatefulWidget {
-  const LocationConfigScreen({super.key});
+  final bool isEmbedded;
+
+  const LocationConfigScreen({super.key, this.isEmbedded = false});
 
   @override
   State<LocationConfigScreen> createState() => _LocationConfigScreenState();
@@ -36,6 +40,7 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
 
   // Form State / Editing State
   bool _isCityFormOpen = false;
+  bool _cityFormIsModal = false;
   LookupItem? _editingCity;
   final _cityFormKey = GlobalKey<FormState>();
   final _cityNameController = TextEditingController();
@@ -66,12 +71,20 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(_onTabChanged);
     _loadData();
     _areaPincodeController.addListener(_onPincodeChanged);
   }
 
+  void _onTabChanged() {
+    if (widget.isEmbedded && mounted) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _cityNameController.dispose();
     _cityStateController.dispose();
@@ -146,13 +159,8 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
 
   void _showSnackBar(String message, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: isError ? CRMColors.danger : CRMColors.success,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    final text = message.startsWith('✓') || isError ? message : '✓ $message';
+    showSettingsToast(context, text);
   }
 
   String _digitsOnlyPincode(String raw) =>
@@ -379,6 +387,7 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
 
     final bool isMobile = MediaQuery.of(context).size.width < 600;
     if (isMobile) {
+      _cityFormIsModal = true;
       showModalBottomSheet(
         context: context,
         backgroundColor: Colors.transparent,
@@ -400,8 +409,11 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
             ),
           );
         },
-      );
+      ).whenComplete(() {
+        _cityFormIsModal = false;
+      });
     } else {
+      _cityFormIsModal = false;
       setState(() {
         _isCityFormOpen = true;
       });
@@ -409,12 +421,13 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
   }
 
   void _closeCityForm() {
+    final shouldPopModal = _cityFormIsModal;
     setState(() {
       _isCityFormOpen = false;
       _editingCity = null;
       _cityNameController.clear();
     });
-    if (Navigator.of(context).canPop()) {
+    if (shouldPopModal && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
   }
@@ -674,7 +687,7 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
   }
 
   // --- Rendering UI Panels ---
-  Widget _buildCitySection() {
+  Widget _buildCitySection({bool scrollable = true}) {
     final filtered = _cities.where((c) {
       if (_citySearchQuery.isEmpty) return true;
       return c.name.toLowerCase().contains(_citySearchQuery.toLowerCase()) ||
@@ -683,60 +696,61 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
 
     final bool isMobile = MediaQuery.of(context).size.width < 600;
 
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Title and Add button
-          if (isMobile)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('City Records', style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context))),
-                const SizedBox(height: CRMSpacing.xxs),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${filtered.length} active cities configured',
-                        style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-                      ),
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Title and Add button
+        if (isMobile)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('City Records', style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context))),
+              const SizedBox(height: CRMSpacing.xxs),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${filtered.length} active cities configured',
+                      style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
                     ),
-                    AdminActionGate(
-                      actionKey: 'page.settings.location.add_city',
-                      child: CRMButton(
-                        label: 'Add New City',
-                        prefixIcon: Icons.add_rounded,
-                        onPressed: () => _openCityForm(),
-                      ),
+                  ),
+                  AdminActionGate(
+                    actionKey: 'page.settings.location.add_city',
+                    child: CRMButton(
+                      label: 'Add New City',
+                      prefixIcon: Icons.add_rounded,
+                      onPressed: () => _openCityForm(),
                     ),
-                  ],
-                ),
-              ],
-            )
-          else
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
+                  ),
+                ],
+              ),
+            ],
+          )
+        else
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('City Records', style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context))),
                     Text('${filtered.length} active cities configured', style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context))),
                   ],
                 ),
-                AdminActionGate(
-                  actionKey: 'page.settings.location.add_city',
-                  child: CRMButton(
-                    label: 'Add New City',
-                    prefixIcon: Icons.add_rounded,
-                    onPressed: () => _openCityForm(),
-                  ),
+              ),
+              const SizedBox(width: CRMSpacing.s),
+              AdminActionGate(
+                actionKey: 'page.settings.location.add_city',
+                child: CRMButton(
+                  label: 'Add New City',
+                  prefixIcon: Icons.add_rounded,
+                  onPressed: () => _openCityForm(),
                 ),
-              ],
-            ),
+              ),
+            ],
+          ),
           const SizedBox(height: CRMSpacing.m),
 
           // Inline Form Editor Panel
@@ -920,9 +934,14 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
               },
             ),
           ),
-        ],
-      ),
+      ],
     );
+    return scrollable
+        ? SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: content,
+          )
+        : content;
   }
 
   Widget _buildCityFormPanel() {
@@ -1088,7 +1107,7 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
     );
   }
 
-  Widget _buildAreaSection() {
+  Widget _buildAreaSection({bool scrollable = true}) {
     final filtered = _areas.where((a) {
       if (_areaSearchQuery.isEmpty) return true;
       final city = _cities.firstWhere((c) => c.id == a.cityId, orElse: () => LookupItem(id: '', name: '')).name;
@@ -1099,60 +1118,61 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
 
     final bool isMobile = MediaQuery.of(context).size.width < 600;
 
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Title and Add button
-          if (isMobile)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Area Mapping & Postal Config', style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context))),
-                const SizedBox(height: CRMSpacing.xxs),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${filtered.length} areas mapped to active cities',
-                        style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
-                      ),
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Title and Add button
+        if (isMobile)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Area Mapping & Postal Config', style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context))),
+              const SizedBox(height: CRMSpacing.xxs),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${filtered.length} areas mapped to active cities',
+                      style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context)),
                     ),
-                    AdminActionGate(
-                      actionKey: 'page.settings.location.add_area',
-                      child: CRMButton(
-                        label: 'Add New Area',
-                        prefixIcon: Icons.add_rounded,
-                        onPressed: () => _openAreaForm(),
-                      ),
+                  ),
+                  AdminActionGate(
+                    actionKey: 'page.settings.location.add_area',
+                    child: CRMButton(
+                      label: 'Add New Area',
+                      prefixIcon: Icons.add_rounded,
+                      onPressed: () => _openAreaForm(),
                     ),
-                  ],
-                ),
-              ],
-            )
-          else
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
+                  ),
+                ],
+              ),
+            ],
+          )
+        else
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Area Mapping & Postal Config', style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context))),
                     Text('${filtered.length} areas mapped to active cities', style: CRMTypography.caption.copyWith(color: CRMColors.textSecondaryOf(context))),
                   ],
                 ),
-                AdminActionGate(
-                  actionKey: 'page.settings.location.add_area',
-                  child: CRMButton(
-                    label: 'Add New Area',
-                    prefixIcon: Icons.add_rounded,
-                    onPressed: () => _openAreaForm(),
-                  ),
+              ),
+              const SizedBox(width: CRMSpacing.s),
+              AdminActionGate(
+                actionKey: 'page.settings.location.add_area',
+                child: CRMButton(
+                  label: 'Add New Area',
+                  prefixIcon: Icons.add_rounded,
+                  onPressed: () => _openAreaForm(),
                 ),
-              ],
-            ),
+              ),
+            ],
+          ),
           const SizedBox(height: CRMSpacing.m),
 
           // Inline Form Editor Panel
@@ -1338,9 +1358,14 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
               },
             ),
           ),
-        ],
-      ),
+      ],
     );
+    return scrollable
+        ? SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: content,
+          )
+        : content;
   }
 
   Widget _buildPincodeAreaSuggestions() {
@@ -1818,12 +1843,10 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
     );
   }
 
-  Widget _buildZoneSection() {
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+  Widget _buildZoneSection({bool scrollable = true}) {
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
           // Section 1: Regional Zones
           Wrap(
             alignment: WrapAlignment.spaceBetween,
@@ -2019,15 +2042,115 @@ class _LocationConfigScreenState extends State<LocationConfigScreen> with Single
                 );
               },
             ),
-        ],
-      ),
+      ],
     );
+    return scrollable
+        ? SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: content,
+          )
+        : content;
+  }
+
+  Widget _buildActiveEmbeddedTab() {
+    switch (_tabController.index) {
+      case 1:
+        return _buildAreaSection(scrollable: false);
+      case 2:
+        return _buildZoneSection(scrollable: false);
+      case 0:
+      default:
+        return _buildCitySection(scrollable: false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final inShell = MobileShellScope.isInShell(context);
     final isMobile = CRMBreakpoints.isPhone(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent =
+        isDark ? AppShellTokens.emeraldLightText : AppShellTokens.emerald;
+
+    if (widget.isEmbedded) {
+      return Container(
+        decoration: BoxDecoration(
+          color: isDark
+              ? AppShellTokens.darkPopoverSurface
+              : AppShellTokens.lightSurface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppShellTokens.border(isDark)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth < 520;
+                return Container(
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? AppShellTokens.darkPopoverSurface
+                        : AppShellTokens.lightSurface,
+                    border: Border(
+                      bottom: BorderSide(color: AppShellTokens.border(isDark)),
+                    ),
+                  ),
+                  child: TabBar(
+                    controller: _tabController,
+                    isScrollable: narrow,
+                    tabAlignment: narrow ? TabAlignment.start : null,
+                    labelColor: accent,
+                    unselectedLabelColor: AppShellTokens.textMuted(isDark),
+                    indicatorColor: accent,
+                    indicatorWeight: 2.5,
+                    dividerColor: Colors.transparent,
+                    labelStyle: AppShellTokens.inter(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    unselectedLabelStyle: AppShellTokens.inter(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    tabs: const [
+                      Tab(
+                        icon: Icon(Icons.location_city_rounded, size: 18),
+                        iconMargin: EdgeInsets.only(bottom: 4),
+                        text: 'Cities',
+                      ),
+                      Tab(
+                        icon: Icon(Icons.map_outlined, size: 18),
+                        iconMargin: EdgeInsets.only(bottom: 4),
+                        text: 'Areas / Micro-markets',
+                      ),
+                      Tab(
+                        icon: Icon(Icons.hub_outlined, size: 18),
+                        iconMargin: EdgeInsets.only(bottom: 4),
+                        text: 'Zones & Aliases',
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            if (_isLoading)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 48),
+                child: Center(
+                  child: CircularProgressIndicator(color: accent),
+                ),
+              )
+            else
+              Padding(
+                padding: EdgeInsets.all(isMobile ? 14 : 18),
+                child: _buildActiveEmbeddedTab(),
+              ),
+          ],
+        ),
+      );
+    }
 
     final tabBar = TabBar(
       controller: _tabController,

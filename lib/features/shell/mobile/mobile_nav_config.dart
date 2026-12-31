@@ -432,6 +432,16 @@ class MobileNavConfig {
       );
     }
 
+    if (location == '/notifications' ||
+        location.startsWith('/notifications/')) {
+      return MobileLocationInfo(
+        selectedIndex: -1,
+        title: 'Notifications',
+        isSecondary: true,
+        backFallback: homeRoute,
+      );
+    }
+
     if (location.startsWith('/campaign/meta') ||
         location.startsWith('/campaign/leads') ||
         location.startsWith('/campaign/housing')) {

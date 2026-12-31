@@ -9,7 +9,12 @@ import '../../../core/design_system/widgets/drawers.dart';
 
 class PropertyDetailScreen extends StatefulWidget {
   final String propertyId;
-  const PropertyDetailScreen({super.key, required this.propertyId});
+  final PropertyModel? initialProperty;
+  const PropertyDetailScreen({
+    super.key,
+    required this.propertyId,
+    this.initialProperty,
+  });
 
   @override
   State<PropertyDetailScreen> createState() => _PropertyDetailScreenState();
@@ -25,6 +30,8 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _property = widget.initialProperty;
+    _isLoading = _property == null;
     _loadProperty();
     _propertiesSubscription =
         RepositoryCoordinator().propertiesStream.listen((_) {
