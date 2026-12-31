@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/api/dio_client.dart';
 import '../../../../core/design_system/tokens/app_shell_tokens.dart';
+import '../../../../core/design_system/widgets/app_status_snackbar.dart';
+import '../../../../core/storage/repository_coordinator.dart';
 import 'header_popover_anchor.dart';
 
 /// Emerald gradient split-pill "+ Create ⌄" button (`#ddCreate`) and its
@@ -27,6 +30,124 @@ class _CreateActionMenuState extends State<CreateActionMenu> {
   void _navigateTo(BuildContext context, String route) {
     final router = GoRouter.maybeOf(context);
     router?.go(route);
+  }
+
+  Future<void> _showAddPersonalNoteDialog(BuildContext context) async {
+    final controller = TextEditingController();
+    bool saving = false;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          Future<void> submit() async {
+            final text = controller.text.trim();
+            if (text.isEmpty) {
+              setDialogState(() => errorText = 'Please enter a note or reminder.');
+              return;
+            }
+            setDialogState(() {
+              saving = true;
+              errorText = null;
+            });
+            try {
+              await DioClient.dio.post('/dashboard/notes', data: {'content': text});
+              RepositoryCoordinator().refreshDashboard();
+              if (ctx.mounted) Navigator.of(ctx).pop();
+              if (context.mounted) {
+                AppStatusSnackBar.show(
+                  context,
+                  message: 'Personal note added.',
+                  isSuccess: true,
+                );
+              }
+            } catch (e) {
+              if (ctx.mounted) {
+                setDialogState(() {
+                  saving = false;
+                  errorText = e.toString().replaceFirst('Exception: ', '');
+                });
+              }
+            }
+          }
+
+          return AlertDialog(
+            backgroundColor: isDark ? const Color(0xFF131B33) : Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF2E1E4A) : const Color(0xFFF3E8FF),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.checklist_rounded,
+                    size: 17,
+                    color: isDark ? const Color(0xFFC4B5FD) : const Color(0xFF8B5CF6),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  'Personal Notes & Tasks',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    maxLines: 3,
+                    minLines: 1,
+                    onSubmitted: (_) => saving ? null : submit(),
+                    decoration: InputDecoration(
+                      hintText: 'Add a personal note or reminder...',
+                      errorText: errorText,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: saving ? null : submit,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF8B5CF6),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                ),
+                child: Text(
+                  saving ? 'Adding...' : 'Add',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    controller.dispose();
   }
 
   @override
@@ -95,20 +216,20 @@ class _CreateActionMenuState extends State<CreateActionMenu> {
                 },
               ),
               _CreateMenuItem(
-                icon: Icons.event_available_outlined,
+                icon: Icons.note_add_outlined,
                 iconBg: isDark
-                    ? const Color(0xFF2E2A22)
-                    : AppShellTokens.amberBg,
+                    ? const Color(0xFF2E1E4A)
+                    : const Color(0xFFF3E8FF),
                 iconColor: isDark
-                    ? const Color(0xFFFBBF24)
-                    : AppShellTokens.amber,
-                title: 'Schedule site visit',
-                subtitle: 'Book a property visit with a client',
-                shortcut: 'F',
+                    ? const Color(0xFFC4B5FD)
+                    : const Color(0xFF8B5CF6),
+                title: 'Add note',
+                subtitle: 'Add a personal note or reminder',
+                shortcut: 'N',
                 isDark: isDark,
                 onTap: () {
                   close();
-                  _navigateTo(context, '/dashboard');
+                  _showAddPersonalNoteDialog(context);
                 },
               ),
             ],

@@ -13,6 +13,7 @@ class AppConfigModel {
   final String iosLink;
   final String minVersion;
   final String maxVersion;
+  final String buildNumber;
   final int latestTermsVersion;
   final int latestPrivacyVersion;
   final bool enableAi;
@@ -28,6 +29,7 @@ class AppConfigModel {
     required this.iosLink,
     required this.minVersion,
     required this.maxVersion,
+    this.buildNumber = AppConstants.buildNumber,
     required this.latestTermsVersion,
     required this.latestPrivacyVersion,
     required this.enableAi,
@@ -46,7 +48,10 @@ class AppConfigModel {
           : 'https://play.google.com/store/apps/details?id=com.nbpropertytech.propkart',
       iosLink: json['ios_link'] ?? 'comingsoon',
       minVersion: json['min_version'] ?? '1.0.0',
-      maxVersion: json['max_version'] ?? '1.1.6',
+      maxVersion: json['max_version'] ?? AppConstants.appVersion,
+      buildNumber: (json['build_number']?.toString().trim().isNotEmpty == true)
+          ? json['build_number'].toString().trim()
+          : AppConstants.buildNumber,
       latestTermsVersion: json['latest_terms_version'] ?? 1,
       latestPrivacyVersion: json['latest_privacy_version'] ?? 1,
       enableAi: json['enable_ai'] ?? true,
@@ -65,6 +70,7 @@ class AppConfigModel {
       'ios_link': iosLink,
       'min_version': minVersion,
       'max_version': maxVersion,
+      'build_number': buildNumber,
       'latest_terms_version': latestTermsVersion,
       'latest_privacy_version': latestPrivacyVersion,
       'enable_ai': enableAi,
@@ -90,7 +96,8 @@ class ConfigService {
           androidLink: 'https://play.google.com/store/apps/details?id=com.nbpropertytech.propkart',
           iosLink: 'comingsoon',
           minVersion: '1.0.0',
-          maxVersion: '1.1.6',
+          maxVersion: AppConstants.appVersion,
+          buildNumber: AppConstants.buildNumber,
           latestTermsVersion: 1,
           latestPrivacyVersion: 1,
           enableAi: true,
@@ -136,7 +143,7 @@ class ConfigService {
         final recalculatedStatus = _calculateVersionStatus(
           currentVersion: currentVersion,
           minVersion: payload['min_version']?.toString() ?? '1.0.0',
-          maxVersion: payload['max_version']?.toString() ?? '1.1.6',
+          maxVersion: payload['max_version']?.toString() ?? AppConstants.appVersion,
         );
         payload['versionStatus'] = recalculatedStatus;
 
@@ -172,7 +179,8 @@ class ConfigService {
       androidLink: 'https://play.google.com/store/apps/details?id=com.nbpropertytech.propkart',
       iosLink: 'comingsoon',
       minVersion: '1.0.0',
-      maxVersion: '1.1.6',
+      maxVersion: AppConstants.appVersion,
+      buildNumber: AppConstants.buildNumber,
       latestTermsVersion: 1,
       latestPrivacyVersion: 1,
       enableAi: true,
@@ -213,5 +221,27 @@ class ConfigService {
       return "Today, $timeStr";
     }
     return "Never Checked";
+  }
+
+  /// Super Admin: updates app version & build number in PostgreSQL (`app_config`)
+  /// and refreshes the local SharedPreferences cache so the entire app reflects it.
+  Future<AppConfigModel> updateAppVersion({
+    required String version,
+    required String buildNumber,
+  }) async {
+    final cleanVersion = version.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    final cleanBuild = buildNumber.trim();
+    final response = await DioClient.dio.put(
+      '/config/version',
+      data: {
+        'version': cleanVersion,
+        'build_number': cleanBuild,
+      },
+    );
+    final payload = Map<String, dynamic>.from((response.data['data'] as Map?) ?? const {});
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_cacheKey, json.encode(payload));
+    await prefs.setString(_lastCheckedKey, DateTime.now().toIso8601String());
+    return AppConfigModel.fromJson(payload);
   }
 }

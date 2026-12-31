@@ -81,6 +81,8 @@ class ApiConstants {
   static const salesDashboardSummary = "/sales/dashboard-summary";
   static const superAdminMetrics = "/super-admin/metrics";
   static const superAdminPlatformOverview = "/dashboard/platform-overview";
+  static const propertyShortlistsMe = "/properties/shortlists/me";
+  static String togglePropertyShortlist(String id) => "/properties/${Uri.encodeComponent(id)}/shortlist/toggle";
 
   /// Public web URL used in password-recovery emails.
   static const passwordResetRedirectTo = 'https://propkart.nbpropertytech.com/reset-password';

@@ -534,20 +534,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildAboutCard() {
+    final isSuperAdmin = RoleGuard.isSuperAdmin(RoleGuard.currentUser?.role);
     return FutureBuilder<AppConfigModel>(
         future: _configService.fetchAppConfig(),
         builder: (context, configSnapshot) {
           return FutureBuilder<PackageInfo>(
             future: PackageInfo.fromPlatform(),
             builder: (context, snapshot) {
+              final dbVersion = configSnapshot.data?.maxVersion.trim();
               final rawVersion = snapshot.data?.version;
-              final version = (rawVersion != null && rawVersion.isNotEmpty && rawVersion != '1.0.0' && rawVersion != '1.1.1' && rawVersion != '1.1.2' && rawVersion != '1.1.3' && rawVersion != '1.1.4' && rawVersion != '1.1.5' && rawVersion != '1.1.6' && rawVersion != '1.1.7' && rawVersion != '2.0.0' && rawVersion != '2.0.1')
+              final fallbackVersion = (rawVersion != null && rawVersion.isNotEmpty && rawVersion != '1.0.0' && rawVersion != '1.1.1' && rawVersion != '1.1.2' && rawVersion != '1.1.3' && rawVersion != '1.1.4' && rawVersion != '1.1.5' && rawVersion != '1.1.6' && rawVersion != '1.1.7' && rawVersion != '2.0.0' && rawVersion != '2.0.1')
                   ? rawVersion
                   : AppConstants.appVersion;
+              final version = (dbVersion != null && dbVersion.isNotEmpty) ? dbVersion : fallbackVersion;
+
+              final dbBuild = configSnapshot.data?.buildNumber.trim();
               final rawBuild = snapshot.data?.buildNumber;
-              final buildNumber = (rawBuild != null && rawBuild.isNotEmpty && rawBuild != '1' && rawBuild != '3' && rawBuild != '4' && rawBuild != '5' && rawBuild != '6' && rawBuild != '7' && rawBuild != '8' && rawBuild != '9' && rawBuild != '14')
+              final fallbackBuild = (rawBuild != null && rawBuild.isNotEmpty && rawBuild != '1' && rawBuild != '3' && rawBuild != '4' && rawBuild != '5' && rawBuild != '6' && rawBuild != '7' && rawBuild != '8' && rawBuild != '9' && rawBuild != '14')
                   ? rawBuild
                   : AppConstants.buildNumber;
+              final buildNumber = (dbBuild != null && dbBuild.isNotEmpty) ? dbBuild : fallbackBuild;
 
               return FutureBuilder<String>(
                 future: _configService.getLastCheckedTime(),
@@ -557,9 +563,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   final shownVersion = version.startsWith('v') ? version : 'v$version';
                   return _SystemStatusCard(
                     version: shownVersion,
+                    rawVersion: version.replaceFirst(RegExp(r'^[vV]'), ''),
                     buildNumber: buildNumber,
                     lastChecked: lastChecked,
                     onCheckUpdates: () => _checkForUpdates(context),
+                    isSuperAdmin: isSuperAdmin,
+                    onUpdateVersion: isSuperAdmin
+                        ? (newVer, newBuild) async {
+                            await _configService.updateAppVersion(
+                              version: newVer,
+                              buildNumber: newBuild,
+                            );
+                            if (mounted) {
+                              setState(() {});
+                              showSettingsToast(
+                                context,
+                                'App version updated to v$newVer (Build $newBuild) in database.',
+                              );
+                            }
+                          }
+                        : null,
                   );
                 },
               );
@@ -575,18 +598,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) {
         setState(() {}); // refresh "Last Checked"
         
-        if (config.versionStatus == "forceUpdate" || config.versionStatus == "softUpdate") {
+        final isUpToDate = config.versionStatus == 'latest' ||
+            AppConstants.appVersion.trim() == config.maxVersion.trim();
+        if (!isUpToDate &&
+            (config.versionStatus == "forceUpdate" || config.versionStatus == "softUpdate")) {
           showDialog(
             context: context,
             builder: (dialogContext) => UpdateDialog(
               isForceUpdate: config.versionStatus == "forceUpdate",
               androidLink: config.androidLink,
               iosLink: config.iosLink,
+              newVersion: config.maxVersion,
+              releaseNotes: config.releaseNotes,
               onDismiss: () => Navigator.pop(dialogContext),
             ),
           );
         } else {
-          showSettingsToast(context, '✓ Your application is up to date.');
+          showSettingsToast(context, '✓ Your application is up to date (v${config.maxVersion}).');
         }
       }
     } catch (e) {
@@ -1754,18 +1782,87 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-class _SystemStatusCard extends StatelessWidget {
+class _SystemStatusCard extends StatefulWidget {
   final String version;
+  final String rawVersion;
   final String buildNumber;
   final String lastChecked;
   final VoidCallback onCheckUpdates;
+  final bool isSuperAdmin;
+  final Future<void> Function(String version, String buildNumber)? onUpdateVersion;
 
   const _SystemStatusCard({
     required this.version,
+    required this.rawVersion,
     required this.buildNumber,
     required this.lastChecked,
     required this.onCheckUpdates,
+    this.isSuperAdmin = false,
+    this.onUpdateVersion,
   });
+
+  @override
+  State<_SystemStatusCard> createState() => _SystemStatusCardState();
+}
+
+class _SystemStatusCardState extends State<_SystemStatusCard> {
+  late final TextEditingController _versionController;
+  late final TextEditingController _buildController;
+  bool _saving = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _versionController = TextEditingController(text: widget.rawVersion);
+    _buildController = TextEditingController(text: widget.buildNumber);
+  }
+
+  @override
+  void didUpdateWidget(_SystemStatusCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rawVersion != widget.rawVersion && !_saving) {
+      _versionController.text = widget.rawVersion;
+    }
+    if (oldWidget.buildNumber != widget.buildNumber && !_saving) {
+      _buildController.text = widget.buildNumber;
+    }
+  }
+
+  @override
+  void dispose() {
+    _versionController.dispose();
+    _buildController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitVersion() async {
+    final ver = _versionController.text.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    final build = _buildController.text.trim();
+    if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(ver)) {
+      setState(() => _errorText = 'Enter a valid version like 1.1.9');
+      return;
+    }
+    if (!RegExp(r'^\d+$').hasMatch(build)) {
+      setState(() => _errorText = 'Enter a valid integer build number like 11');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
+    try {
+      await widget.onUpdateVersion?.call(ver, build);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorText = 'Failed to update version in database.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1826,19 +1923,96 @@ class _SystemStatusCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          row('App version', valueText(version)),
-          row('Build Number', valueText(buildNumber)),
+          row('App version', valueText(widget.version)),
+          row('Build Number', valueText(widget.buildNumber)),
           row('Live CRM sync', valueText('● Active', color: green)),
-          row('Last Checked', valueText(lastChecked)),
+          row('Last Checked', valueText(widget.lastChecked)),
           const SizedBox(height: 16),
           Align(
             alignment: Alignment.centerRight,
             child: action(
               label: 'Check for updates',
-              onTap: onCheckUpdates,
+              onTap: widget.onCheckUpdates,
               primary: true,
             ),
           ),
+          if (widget.isSuperAdmin && widget.onUpdateVersion != null) ...[
+            const SizedBox(height: 18),
+            Divider(height: 1, color: line),
+            const SizedBox(height: 14),
+            Text(
+              'Update App Version (Super Admin)',
+              style: AppShellTokens.inter(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppShellTokens.textPrimary(isDark),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Update the version and build number in the database so all users see the latest version.',
+              style: AppShellTokens.inter(
+                fontSize: 12,
+                color: AppShellTokens.textMuted(isDark),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _versionController,
+                    enabled: !_saving,
+                    decoration: InputDecoration(
+                      labelText: 'App Version (e.g. 1.1.9)',
+                      isDense: true,
+                      filled: true,
+                      fillColor: isDark ? AppShellTokens.darkInputFill : AppShellTokens.lightBg,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide(color: AppShellTokens.border(isDark)),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _buildController,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Build Number (e.g. 11)',
+                      isDense: true,
+                      filled: true,
+                      fillColor: isDark ? AppShellTokens.darkInputFill : AppShellTokens.lightBg,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide(color: AppShellTokens.border(isDark)),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                action(
+                  label: _saving ? 'Updating...' : 'Update Version',
+                  onTap: _saving ? () {} : _submitVersion,
+                  primary: true,
+                ),
+              ],
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: AppShellTokens.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFFDC2626),
+                ),
+              ),
+            ],
+          ],
         ],
       ),
     );

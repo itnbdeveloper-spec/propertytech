@@ -2222,6 +2222,7 @@ class _RequirementsScreenState extends State<RequirementsScreen> {
 
   Future<void> _loadPropertiesForMatches() async {
     try {
+      await PropertyDealClientStore.preloadAllExternalDeals();
       final properties = await _propertiesRepository.getProperties();
       if (mounted) {
         setState(() {
@@ -2597,6 +2598,11 @@ class _RequirementsScreenState extends State<RequirementsScreen> {
                 duration: const Duration(seconds: 4),
               );
             }
+            _patchCachedRequirement(
+              baseReq.copyWith(
+                status: isReFollowup ? 'Re-Followup' : 'Follow-up',
+              ),
+            );
             _triggerFetch();
             unawaited(_fetchRequirementFollowups());
           },
@@ -2611,6 +2617,7 @@ class _RequirementsScreenState extends State<RequirementsScreen> {
           updateStatusOnSave: true,
           isSiteVisit: true,
           onSaved: () {
+            _patchCachedRequirement(baseReq.copyWith(status: 'Site Visit'));
             _triggerFetch();
           },
         ),
@@ -2621,8 +2628,16 @@ class _RequirementsScreenState extends State<RequirementsScreen> {
         builder: (dialogContext) => RequirementWinPropertySelectionDialog(
           requirement: baseReq,
           onConfirmed: (List<PropertyModel> selectedProperties) async {
+            final isExternalDeal = selectedProperties.isEmpty;
+            final wonMeta = Map<String, dynamic>.from(baseReq.metaCustomFields ?? {});
+            wonMeta['external_deal'] = isExternalDeal;
+            final wonReq = baseReq.copyWith(
+              status: 'Won',
+              metaCustomFields: wonMeta,
+            );
+            _patchCachedRequirement(wonReq);
             context.read<RequirementsBloc>().add(
-              PatchRequirementStatusEvent(baseReq.copyWith(status: 'Won')),
+              PatchRequirementStatusEvent(wonReq),
             );
 
             final selectedIds = selectedProperties.map((p) => p.id).toList();
@@ -2759,7 +2774,6 @@ class _RequirementsScreenState extends State<RequirementsScreen> {
       final bool remarkMatches = (localRemark == null || localRemark.trim().isEmpty) ||
           (remoteRemark != null && remoteRemark.trim() == localRemark.trim());
       final serverStatus = r.status.trim();
-      final resolvedStatus = resolveStoredRequirementStatus(local.status, serverStatus);
       final statusSettled = serverStatus.isEmpty || _sameStoredStatus(local.status, serverStatus);
       final assignedSettled = (r.assignedTo ?? '') == (local.assignedTo ?? '');
       if (statusSettled &&
@@ -2767,10 +2781,6 @@ class _RequirementsScreenState extends State<RequirementsScreen> {
           localHandled == remoteHandled &&
           localReassign == remoteReassign &&
           remarkMatches) {
-        _localRequirementOverrides.remove(r.id);
-        return _withServerAuthority(r, local);
-      }
-      if (serverStatus.isNotEmpty && !statusSettled && _sameStoredStatus(resolvedStatus, serverStatus)) {
         _localRequirementOverrides.remove(r.id);
         return _withServerAuthority(r, local);
       }
@@ -6378,6 +6388,11 @@ _recomputeFilteredRequirements();
     final isWonReq = req.status.toLowerCase() == 'won' || req.status.toLowerCase() == 'closed';
 
     if (isWonReq) {
+      final isExternal = (req.metaCustomFields?['external_deal'] == true) ||
+          await PropertyDealClientStore.isExternalDeal(req.id);
+      if (isExternal) {
+        return false;
+      }
       final wonPropertyIds = await PropertyDealClientStore.getWonPropertyIds(req.id);
       if (wonPropertyIds.isNotEmpty) {
         return wonPropertyIds.contains(p.id);
@@ -6616,7 +6631,11 @@ _recomputeFilteredRequirements();
     );
   }
 
-  Widget _buildMobileAssignToDropdown(RequirementModel req, {bool isReassign = false}) {
+  Widget _buildMobileAssignToDropdown(
+    RequirementModel req, {
+    bool isReassign = false,
+    bool compact = false,
+  }) {
     return BlocBuilder<UsersBloc, UsersState>(
       builder: (context, state) {
         final authState = context.read<AuthBloc>().state;
@@ -6648,8 +6667,13 @@ _recomputeFilteredRequirements();
         final dropdownValue = hasValue ? currentAssignedTo : (!isReassign ? '__unassigned__' : null);
         return LeadsFilterSelect<String>(
           value: dropdownValue,
-          height: 34,
+          height: compact ? 28 : 34,
           minMenuWidth: 185,
+          shrinkWrap: compact,
+          fontSize: compact ? 11.5 : 13,
+          padding: compact ? const EdgeInsets.symmetric(horizontal: 8) : null,
+          iconSize: compact ? 15 : 17,
+          borderRadius: compact ? 7 : 9,
           hintText: isReassign ? 'Re-Assign' : 'Assign to',
           options: [
             if (!isReassign || dropdownValue == null)
@@ -8977,6 +9001,8 @@ _recomputeFilteredRequirements();
 
     return _ListingStatusMenu(
       value: mainLabel,
+      selectedValue: currentStatus,
+      allowReselect: true,
       minMenuWidth: 190,
       options: [
         'New',
@@ -10029,7 +10055,12 @@ _recomputeFilteredRequirements();
                                       ),
                                     ),
                                     child: Text(
-                                      isWon ? 'Deal Won' : 'Lead Closed',
+                                      isWon
+                                          ? ((PropertyDealClientStore.isExternalDealSync(req.id) ||
+                                                  req.metaCustomFields?['external_deal'] == true)
+                                              ? 'Deal Won • Another side property deal final'
+                                              : 'Deal Won')
+                                          : 'Lead Closed',
                                       style: TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.bold,
@@ -11705,11 +11736,12 @@ _recomputeFilteredRequirements();
                           ),
                         ),
                         const SizedBox(width: 6),
-                        SizedBox(
-                          width: 132,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 96, maxWidth: 195),
                           child: _buildMobileAssignToDropdown(
                             req,
                             isReassign: _canSalesReassignLead(currentUser),
+                            compact: true,
                           ),
                         ),
                       ],
@@ -11741,7 +11773,10 @@ _recomputeFilteredRequirements();
                   isWon: isWon,
                   closedReasonText: isClosed
                       ? (isWon
-                          ? 'Deal Won (Closed) • Lead is locked'
+                          ? ((PropertyDealClientStore.isExternalDealSync(req.id) ||
+                                  req.metaCustomFields?['external_deal'] == true)
+                              ? 'Deal Won (Closed) • Another side property deal final'
+                              : 'Deal Won (Closed) • Lead is locked')
                           : 'Lead Closed (${req.status}) • Locked')
                       : null,
                   closedMetaText: isWon
@@ -12113,6 +12148,9 @@ _recomputeFilteredRequirements();
       remarksText: effRemarks,
       isClosed: isClosed,
       isWon: isWonReq,
+      isExternalDeal: isWonReq &&
+          (PropertyDealClientStore.isExternalDealSync(req.id) ||
+              req.metaCustomFields?['external_deal'] == true),
       statusControl: _buildRequirementInspectorStatusControl(req, currentUser),
       assignControl: canAssign
           ? _buildMobileAssignToDropdown(
@@ -20029,6 +20067,7 @@ _recomputeFilteredRequirements();
               item['sales_listing_status'] = newStatus;
             }
           }
+          _pendingListingFollowupsByLead.remove(leadId);
           _salesUpdatingStatusLeads.remove(leadId);
         });
         unawaited(_fetchListingFollowups());
@@ -22572,6 +22611,7 @@ class _RunMatchesButtonWithBadge extends StatefulWidget {
 
 class _RunMatchesButtonWithBadgeState extends State<_RunMatchesButtonWithBadge> {
   int? _matchCount;
+  bool _isExternalDeal = false;
   static List<PropertyModel>? _cachedSharedProps;
   static DateTime? _lastPropsFetch;
   static Future<List<PropertyModel>>? _inFlightFetch;
@@ -22636,6 +22676,17 @@ class _RunMatchesButtonWithBadgeState extends State<_RunMatchesButtonWithBadge> 
 
     int count = 0;
     if (isWonReq) {
+      final isExternal = (req.metaCustomFields?['external_deal'] == true) ||
+          await PropertyDealClientStore.isExternalDeal(req.id);
+      if (isExternal) {
+        if (mounted) {
+          setState(() {
+            _isExternalDeal = true;
+            _matchCount = 0;
+          });
+        }
+        return;
+      }
       final wonPropertyIds = await PropertyDealClientStore.getWonPropertyIds(req.id);
       if (wonPropertyIds.isNotEmpty) {
         count = props.where((p) => wonPropertyIds.contains(p.id)).length;
@@ -22690,6 +22741,28 @@ class _RunMatchesButtonWithBadgeState extends State<_RunMatchesButtonWithBadge> 
       final isDark = Theme.of(context).brightness == Brightness.dark;
       final stLower = widget.requirement.status.trim().toLowerCase();
       final isWonReq = stLower == 'won' || stLower == 'closed';
+      if (isWonReq && _isExternalDeal) {
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF064E3B).withValues(alpha: 0.35)
+                : const Color(0xFFECFDF5),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: const Color(0xFF10B981).withValues(alpha: 0.35),
+            ),
+          ),
+          child: const Text(
+            'Another side property deal final',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF047857),
+            ),
+          ),
+        );
+      }
       final hasCount = _matchCount != null && _matchCount! > 0;
       final label = isWonReq
           ? (hasCount ? '$_matchCount Won' : 'View Property')
@@ -24733,6 +24806,7 @@ class _RequirementWinPropertySelectionDialogState
   List<PropertyModel> _allProperties = [];
   List<PropertyModel> _filteredProperties = [];
   final Set<String> _selectedPropertyIds = {};
+  bool _isExternalDeal = false;
   final TextEditingController _searchController = TextEditingController();
 
   @override
@@ -24795,25 +24869,32 @@ class _RequirementWinPropertySelectionDialogState
 
   void _showConfirmWinDialog() {
     final selectedProps = _allProperties.where((p) => _selectedPropertyIds.contains(p.id)).toList();
-    if (selectedProps.isEmpty) return;
+    if (!_isExternalDeal && selectedProps.isEmpty) return;
 
-    final hasRent = selectedProps.any((p) =>
-        p.listingTypeName.toLowerCase().contains('rent') ||
-        (LookupLocalRepository.getLookupNameSync(p.listingTypeId)?.toLowerCase().contains('rent') ?? false) ||
-        p.listingTypeId == '1c1ccfc1-d318-4b66-9a43-c551532d1802');
-
-    final hasResale = selectedProps.any((p) =>
-        !p.listingTypeName.toLowerCase().contains('rent') &&
-        !(LookupLocalRepository.getLookupNameSync(p.listingTypeId)?.toLowerCase().contains('rent') ?? false) &&
-        p.listingTypeId != '1c1ccfc1-d318-4b66-9a43-c551532d1802');
-
-    String actionWord;
-    if (hasRent && hasResale) {
-      actionWord = "Rented out / Sold out";
-    } else if (hasRent) {
-      actionWord = "Rented out";
+    String confirmMessage;
+    if (_isExternalDeal) {
+      confirmMessage =
+          "Are you sure this deal was finalized from another side (outside PropKart)?";
     } else {
-      actionWord = "Sold out";
+      final hasRent = selectedProps.any((p) =>
+          p.listingTypeName.toLowerCase().contains('rent') ||
+          (LookupLocalRepository.getLookupNameSync(p.listingTypeId)?.toLowerCase().contains('rent') ?? false) ||
+          p.listingTypeId == '1c1ccfc1-d318-4b66-9a43-c551532d1802');
+
+      final hasResale = selectedProps.any((p) =>
+          !p.listingTypeName.toLowerCase().contains('rent') &&
+          !(LookupLocalRepository.getLookupNameSync(p.listingTypeId)?.toLowerCase().contains('rent') ?? false) &&
+          p.listingTypeId != '1c1ccfc1-d318-4b66-9a43-c551532d1802');
+
+      String actionWord;
+      if (hasRent && hasResale) {
+        actionWord = "Rented out / Sold out";
+      } else if (hasRent) {
+        actionWord = "Rented out";
+      } else {
+        actionWord = "Sold out";
+      }
+      confirmMessage = "Are you sure this requirement is $actionWord?";
     }
 
     showDialog(
@@ -24823,7 +24904,7 @@ class _RequirementWinPropertySelectionDialogState
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(CRMBorderRadius.m)),
         title: Text("Confirm Win", style: CRMTypography.sectionTitle.copyWith(color: CRMColors.textOf(context))),
         content: Text(
-          "Are you sure this requirement is $actionWord?",
+          confirmMessage,
           style: CRMTypography.body.copyWith(color: CRMColors.textSecondaryOf(context)),
         ),
         actions: [
@@ -24836,10 +24917,15 @@ class _RequirementWinPropertySelectionDialogState
           CRMButton(
             label: "Yes",
             variant: CRMButtonVariant.primary,
-            onPressed: () {
+            onPressed: () async {
+              await PropertyDealClientStore.setExternalDeal(
+                widget.requirement.id,
+                _isExternalDeal,
+              );
+              if (!dialogContext.mounted || !mounted) return;
               Navigator.pop(dialogContext);
               Navigator.pop(context);
-              widget.onConfirmed(selectedProps);
+              widget.onConfirmed(_isExternalDeal ? const [] : selectedProps);
             },
           ),
         ],
@@ -25016,52 +25102,62 @@ class _RequirementWinPropertySelectionDialogState
                           ? '${p.superBuiltupArea!.toStringAsFixed(0)} sq.ft'
                           : (p.plotArea != null ? '${p.plotArea!.toStringAsFixed(0)} sq.ft' : '-');
 
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(11),
-                        onTap: () {
-                          setState(() {
-                            if (isChecked) {
-                              _selectedPropertyIds.remove(p.id);
-                            } else {
-                              _selectedPropertyIds.add(p.id);
-                            }
-                          });
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 120),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: isChecked
-                                ? (isDark ? const Color(0xFF064E3B).withValues(alpha: 0.25) : const Color(0xFFECFDF5))
-                                : cardBg,
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(
-                              color: isChecked ? const Color(0xFF10B981) : borderCol,
-                              width: isChecked ? 1.3 : 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: Checkbox(
-                                  value: isChecked,
-                                  activeColor: const Color(0xFF047857),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  onChanged: (bool? val) {
-                                    setState(() {
-                                      if (val == true) {
-                                        _selectedPropertyIds.add(p.id);
-                                      } else {
-                                        _selectedPropertyIds.remove(p.id);
-                                      }
-                                    });
-                                  },
-                                ),
+                      return Opacity(
+                        opacity: _isExternalDeal ? 0.45 : 1.0,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(11),
+                          onTap: _isExternalDeal
+                              ? null
+                              : () {
+                                  setState(() {
+                                    if (isChecked) {
+                                      _selectedPropertyIds.remove(p.id);
+                                    } else {
+                                      _selectedPropertyIds
+                                        ..clear()
+                                        ..add(p.id);
+                                    }
+                                  });
+                                },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 120),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: isChecked
+                                  ? (isDark ? const Color(0xFF064E3B).withValues(alpha: 0.25) : const Color(0xFFECFDF5))
+                                  : cardBg,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: isChecked ? const Color(0xFF10B981) : borderCol,
+                                width: isChecked ? 1.3 : 1.0,
                               ),
+                            ),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: Checkbox(
+                                    value: isChecked,
+                                    activeColor: const Color(0xFF047857),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    onChanged: _isExternalDeal
+                                        ? null
+                                        : (bool? val) {
+                                            setState(() {
+                                              if (val == true) {
+                                                _selectedPropertyIds
+                                                  ..clear()
+                                                  ..add(p.id);
+                                              } else {
+                                                _selectedPropertyIds.remove(p.id);
+                                              }
+                                            });
+                                          },
+                                  ),
+                                ),
                               const SizedBox(width: 12),
                               Container(
                                 width: 38,
@@ -25172,18 +25268,93 @@ class _RequirementWinPropertySelectionDialogState
                             ],
                           ),
                         ),
-                      );
+                      ),
+                    );
                     },
                   ),
                 ),
               Divider(height: 1, color: borderCol),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: () {
+                    setState(() {
+                      _isExternalDeal = !_isExternalDeal;
+                      if (_isExternalDeal) {
+                        _selectedPropertyIds.clear();
+                      }
+                    });
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: _isExternalDeal
+                          ? (isDark ? const Color(0xFF064E3B).withValues(alpha: 0.25) : const Color(0xFFECFDF5))
+                          : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC)),
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(
+                        color: _isExternalDeal ? const Color(0xFF10B981) : borderCol,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: Checkbox(
+                            value: _isExternalDeal,
+                            activeColor: const Color(0xFF047857),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            onChanged: (val) {
+                              setState(() {
+                                _isExternalDeal = val == true;
+                                if (_isExternalDeal) {
+                                  _selectedPropertyIds.clear();
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Another side property deal final',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: CRMColors.textOf(context),
+                                ),
+                              ),
+                              Text(
+                                'Deal finalized outside PropKart inventory',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: CRMColors.textSecondaryOf(context),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
                 child: Row(
                   children: [
                     Expanded(
                       child: Text(
-                        '${_selectedPropertyIds.length} selected for deal',
+                        _isExternalDeal
+                            ? 'Another side property deal final'
+                            : '${_selectedPropertyIds.length} selected for deal',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: CRMColors.textSecondaryOf(context),
@@ -25207,7 +25378,9 @@ class _RequirementWinPropertySelectionDialogState
                     ),
                     const SizedBox(width: 10),
                     ElevatedButton(
-                      onPressed: _selectedPropertyIds.isNotEmpty ? _showConfirmWinDialog : null,
+                      onPressed: (_isExternalDeal || _selectedPropertyIds.isNotEmpty)
+                          ? _showConfirmWinDialog
+                          : null,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF047857),
                         disabledBackgroundColor: const Color(0xFF047857).withValues(alpha: 0.45),
@@ -25219,7 +25392,9 @@ class _RequirementWinPropertySelectionDialogState
                         ),
                       ),
                       child: Text(
-                        'Done (${_selectedPropertyIds.length})',
+                        _isExternalDeal
+                            ? 'Done'
+                            : 'Done (${_selectedPropertyIds.length})',
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                     ),
@@ -25237,8 +25412,53 @@ class _RequirementWinPropertySelectionDialogState
 class PropertyDealClientStore {
   static const String _prefix = 'deal_client_name_';
   static const String _reqPrefix = 'won_req_properties_';
+  static const String _externalPrefix = 'won_req_external_deal_';
   static final Map<String, String> _memoryCache = {};
   static final Map<String, List<String>> _reqMemoryCache = {};
+  static final Map<String, bool> _externalMemoryCache = {};
+
+  static bool isExternalDealSync(String requirementId) {
+    return _externalMemoryCache[requirementId] ?? false;
+  }
+
+  static Future<void> setExternalDeal(String requirementId, bool isExternal) async {
+    _externalMemoryCache[requirementId] = isExternal;
+    if (isExternal) {
+      _reqMemoryCache[requirementId] = [];
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('$_externalPrefix$requirementId', isExternal);
+      if (isExternal) {
+        await prefs.remove('$_reqPrefix$requirementId');
+      }
+    } catch (_) {}
+  }
+
+  static Future<bool> isExternalDeal(String requirementId) async {
+    if (_externalMemoryCache.containsKey(requirementId)) {
+      return _externalMemoryCache[requirementId] ?? false;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final val = prefs.getBool('$_externalPrefix$requirementId') ?? false;
+      _externalMemoryCache[requirementId] = val;
+      return val;
+    } catch (_) {}
+    return false;
+  }
+
+  static Future<void> preloadAllExternalDeals() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in prefs.getKeys()) {
+        if (key.startsWith(_externalPrefix)) {
+          final reqId = key.substring(_externalPrefix.length);
+          _externalMemoryCache[reqId] = prefs.getBool(key) ?? false;
+        }
+      }
+    } catch (_) {}
+  }
 
   static int countWonPropertiesSync(
     String requirementId,
@@ -26457,6 +26677,8 @@ class _ListingStatusMenu extends StatefulWidget {
     required this.options,
     required this.onSelected,
     this.optionValues,
+    this.selectedValue,
+    this.allowReselect = false,
     this.foreground = const Color(0xFF6B7280),
     this.background = Colors.white,
     this.borderColor = const Color(0xFFE5E7EB),
@@ -26468,6 +26690,8 @@ class _ListingStatusMenu extends StatefulWidget {
   final String value;
   final List<String> options;
   final List<String>? optionValues;
+  final String? selectedValue;
+  final bool allowReselect;
   final ValueChanged<String> onSelected;
   final Color foreground;
   final Color background;
@@ -26646,12 +26870,14 @@ class _ListingStatusMenuState extends State<_ListingStatusMenu> {
                         itemExtent: itemExtent,
                         itemBuilder: (context, index) {
                           final option = widget.options[index];
-                          final selected =
-                              widget.value.isNotEmpty && option == widget.value;
                           final value = widget.optionValues != null &&
                                   index < widget.optionValues!.length
                               ? widget.optionValues![index]
                               : option;
+                          final selected = (widget.value.isNotEmpty && option == widget.value) ||
+                              (widget.selectedValue != null &&
+                                  widget.selectedValue!.isNotEmpty &&
+                                  value.toLowerCase() == widget.selectedValue!.toLowerCase());
                           return InkWell(
                             borderRadius: BorderRadius.circular(9),
                             hoverColor: isDark
@@ -26659,7 +26885,9 @@ class _ListingStatusMenuState extends State<_ListingStatusMenu> {
                                 : const Color(0xFFF3F4F6),
                             onTap: () {
                               _close();
-                              if (!selected) widget.onSelected(value);
+                              if (!selected || widget.allowReselect) {
+                                widget.onSelected(value);
+                              }
                             },
                             child: Container(
                               padding:

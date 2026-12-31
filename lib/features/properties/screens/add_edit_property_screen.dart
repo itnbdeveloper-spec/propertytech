@@ -2378,7 +2378,7 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen>
     );
   }
 
-  Widget _buildShareWithAdminsToggle(bool isRent) {
+  Widget _buildShareWithAdminsToggle(bool isRent, {String? listingLabel}) {
     final sharing = PropertySharingController.instance;
     return ListenableBuilder(
       listenable: sharing,
@@ -2389,6 +2389,7 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen>
           child: NwShareAdminsCard(
             value: _shareWithAdmins,
             isRent: isRent,
+            listingLabel: listingLabel,
             onChanged: (v) => setState(() => _shareWithAdmins = v),
           ),
         );
@@ -2619,7 +2620,17 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen>
         children: [
           _buildPropertyNameField(),
           const SizedBox(height: 16),
-          if (widget.property == null) _buildShareWithAdminsToggle(isRent),
+          if (widget.property == null)
+            _buildShareWithAdminsToggle(
+              isRent,
+              listingLabel: isRent
+                  ? 'Rent'
+                  : (listingName == 'resale' || listingName == 're-sale')
+                      ? 'Re-Sale'
+                      : (selectedListingTypeItem.name.trim().isNotEmpty
+                          ? selectedListingTypeItem.name.trim()
+                          : 'Re-Sale'),
+            ),
           _twoCol(isMobile, categoryField, listingTypeField),
           const SizedBox(height: 16),
           propertyTypeField,

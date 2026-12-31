@@ -172,6 +172,7 @@ class PropertiesBloc extends Bloc<PropertiesEvent, PropertiesState> {
     });
 
     _lookupsSubscription = RepositoryCoordinator().lookupsStream.listen((_) {
+      _cachedMetadata = null;
       if (_lastLoadEvent != null) {
         add(LoadPropertiesEvent(
           search: _lastLoadEvent!.search,
@@ -184,6 +185,8 @@ class PropertiesBloc extends Bloc<PropertiesEvent, PropertiesState> {
           activeTab: _lastLoadEvent!.activeTab,
           refreshFromServer: false,
         ));
+      } else {
+        add(LoadMetadataEvent());
       }
     });
   }
@@ -196,14 +199,7 @@ class PropertiesBloc extends Bloc<PropertiesEvent, PropertiesState> {
   }
 
   Future<Set<String>> _getBookmarkedIds() async {
-    final prefs = await SharedPreferences.getInstance();
-    final List<String> list = prefs.getStringList('shortlisted_properties') ?? [];
-    return list.toSet();
-  }
-
-  Future<void> _saveBookmarkedIds(Set<String> ids) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('shortlisted_properties', ids.toList());
+    return _repository.getMyShortlistedPropertyIds();
   }
 
   Future<void> _onLoadProperties(
@@ -224,7 +220,9 @@ class PropertiesBloc extends Bloc<PropertiesEvent, PropertiesState> {
     try {
       final bookmarked = await _getBookmarkedIds();
       
-      if (_cachedMetadata == null) {
+      if (event.refreshFromServer) {
+        _cachedMetadata = await _repository.getPropertyMetadata(forceRefresh: true);
+      } else if (_cachedMetadata == null) {
         _cachedMetadata = await _repository.getPropertyMetadata();
       }
 
@@ -274,7 +272,7 @@ class PropertiesBloc extends Bloc<PropertiesEvent, PropertiesState> {
     Emitter<PropertiesState> emit,
   ) async {
     try {
-      _cachedMetadata = await _repository.getPropertyMetadata();
+      _cachedMetadata = await _repository.getPropertyMetadata(forceRefresh: true);
       if (state is PropertiesLoaded) {
         emit((state as PropertiesLoaded).copyWith(metadata: _cachedMetadata));
         _lastLoaded = state as PropertiesLoaded;
@@ -472,19 +470,39 @@ class PropertiesBloc extends Bloc<PropertiesEvent, PropertiesState> {
     ToggleBookmarkEvent event,
     Emitter<PropertiesState> emit,
   ) async {
+    final prevLoaded = state is PropertiesLoaded ? state as PropertiesLoaded : _lastLoaded;
     try {
-      final bookmarked = await _getBookmarkedIds();
-      if (bookmarked.contains(event.propertyId)) {
-        bookmarked.remove(event.propertyId);
-      } else {
-        bookmarked.add(event.propertyId);
+      if (prevLoaded != null) {
+        final optimistic = Set<String>.from(prevLoaded.bookmarkedIds);
+        if (optimistic.contains(event.propertyId)) {
+          optimistic.remove(event.propertyId);
+        } else {
+          optimistic.add(event.propertyId);
+        }
+        emit(prevLoaded.copyWith(bookmarkedIds: optimistic));
+        _lastLoaded = state as PropertiesLoaded;
       }
-      await _saveBookmarkedIds(bookmarked);
-      add(LoadPropertiesEvent(activeTab: event.activeTab));
+      final updatedIds = await _repository.togglePropertyShortlist(event.propertyId);
+      if (state is PropertiesLoaded) {
+        final current = state as PropertiesLoaded;
+        final updatedProps = event.activeTab == 'Shortlisted'
+            ? current.properties.where((p) => updatedIds.contains(p.id)).toList()
+            : current.properties;
+        emit(current.copyWith(
+          properties: updatedProps,
+          bookmarkedIds: updatedIds,
+        ));
+        _lastLoaded = state as PropertiesLoaded;
+      } else {
+        add(LoadPropertiesEvent(activeTab: event.activeTab));
+      }
     } catch (e) {
+      if (prevLoaded != null) {
+        emit(prevLoaded);
+        _lastLoaded = prevLoaded;
+      }
       emit(PropertiesError(e.toString()));
       if (_lastLoaded != null) emit(_lastLoaded!);
-      add(LoadPropertiesEvent(activeTab: event.activeTab));
     }
   }
 }

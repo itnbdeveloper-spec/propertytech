@@ -479,7 +479,7 @@ class _UnifiedReportsScreenState extends State<UnifiedReportsScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;
-        final cols = w >= 1000 ? 5 : (w >= 650 ? 3 : 2);
+        final cols = w >= 1000 ? items.length.clamp(1, 6) : (w >= 650 ? 3 : 2);
         const gap = 12.0;
         final cardW = (w - gap * (cols - 1)) / cols;
         return Wrap(
@@ -630,14 +630,16 @@ class _UnifiedReportsScreenState extends State<UnifiedReportsScreen> {
 
     final newLeads = (kpis['new_leads'] ?? 0) as num;
     final newDelta = (kpis['new_leads_delta'] ?? 0) as num;
-    final visits = (kpis['site_visits_done'] ?? 0) as num;
+    final followups = (kpis['followups'] ?? 0) as num;
+    final followupsDelta = (kpis['followups_delta'] ?? 0) as num;
+    final interested = (kpis['interested'] ?? 0) as num;
+    final interestedDelta = (kpis['interested_delta'] ?? 0) as num;
+    final visits = (kpis['site_visit_done'] ?? 0) as num;
     final visitsDelta = (kpis['site_visits_delta'] ?? 0) as num;
-    final won = (kpis['deals_won'] ?? 0) as num;
-    final wonDelta = (kpis['deals_won_delta'] ?? 0) as num;
-    final wonVal = num.tryParse('${kpis['won_value'] ?? 0}') ?? 0;
-    final valDelta = (kpis['won_value_delta'] ?? 0) as num;
-    final conv = (kpis['conversion_rate'] ?? 0) as num;
-    final convDelta = (kpis['conversion_delta'] ?? 0) as num;
+    final won = (kpis['won'] ?? 0) as num;
+    final wonDelta = (kpis['won_delta'] ?? 0) as num;
+    final rejected = (kpis['rejected'] ?? 0) as num;
+    final rejectedDelta = (kpis['rejected_delta'] ?? 0) as num;
 
     final maxFunnel = funnel.isNotEmpty ? ((funnel.first['count'] ?? 1) as num).clamp(1, 1 << 30) : 1;
 
@@ -658,7 +660,7 @@ class _UnifiedReportsScreenState extends State<UnifiedReportsScreen> {
         title: '$overdueCount follow-ups are overdue',
         sub: ownersSummary,
         link: 'Open follow-ups →',
-        onTap: () => context.go('/leads'),
+        onTap: () => context.go('/requirements?tab=followups&subTab=due'),
       ),
       (
         icon: '🟠',
@@ -701,7 +703,7 @@ class _UnifiedReportsScreenState extends State<UnifiedReportsScreen> {
               child: Row(
                 children: [
                   SizedBox(
-                    width: 120,
+                    width: 140,
                     child: Text(
                       '${row['label'] ?? ''}',
                       style: AppShellTokens.inter(
@@ -930,35 +932,42 @@ class _UnifiedReportsScreenState extends State<UnifiedReportsScreen> {
             value: '$newLeads',
             delta: '${newDelta >= 0 ? '+' : ''}$newDelta% vs last period',
             up: newDelta >= 0,
-            desc: 'Leads that came in from all sources',
+            desc: 'Total incoming leads',
           ),
           (
-            label: 'Site visits done',
+            label: 'Follow ups',
+            value: '$followups',
+            delta: '${followupsDelta >= 0 ? '+' : ''}$followupsDelta% vs last period',
+            up: followupsDelta >= 0,
+            desc: 'Scheduled & pending follow-ups',
+          ),
+          (
+            label: 'Interested',
+            value: '$interested',
+            delta: '${interestedDelta >= 0 ? '+' : ''}$interestedDelta% vs last period',
+            up: interestedDelta >= 0,
+            desc: 'Qualified interested leads',
+          ),
+          (
+            label: 'Site visit done',
             value: '$visits',
             delta: '${visitsDelta >= 0 ? '+' : ''}$visitsDelta% vs last period',
             up: visitsDelta >= 0,
             desc: 'Clients who saw a property',
           ),
           (
-            label: 'Deals won',
+            label: 'Won',
             value: '$won',
             delta: '${wonDelta >= 0 ? '+' : ''}$wonDelta% vs last period',
             up: wonDelta >= 0,
             desc: 'Deals closed',
           ),
           (
-            label: _leadBiz == 'resale' ? 'Deal value closed' : 'Rent closed / month',
-            value: _formatInrCompact(wonVal),
-            delta: '${valDelta >= 0 ? '+' : ''}$valDelta% vs last period',
-            up: valDelta >= 0,
-            desc: 'Value of won deals',
-          ),
-          (
-            label: 'Lead → deal',
-            value: '$conv%',
-            delta: '${convDelta >= 0 ? '+' : ''}$convDelta% vs last period',
-            up: convDelta >= 0,
-            desc: 'Out of every 100 leads, this many close',
+            label: 'Rejected',
+            value: '$rejected',
+            delta: '${rejectedDelta >= 0 ? '+' : ''}$rejectedDelta% vs last period',
+            up: rejectedDelta <= 0,
+            desc: 'Rejected or closed lost',
           ),
         ]),
         const SizedBox(height: 16),

@@ -2824,10 +2824,13 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
 
           final listingParam = aiLink ? null : GoRouterState.of(context).uri.queryParameters['listingType'];
           if (listingParam != null && listingParam.isNotEmpty) {
-            if (listingParam.toLowerCase() == 'rent' && _activeListingTab != 'Rent') {
+            final lp = listingParam.trim().toLowerCase();
+            if (lp == 'rent' && _activeListingTab != 'Rent') {
               _activeListingTab = 'Rent';
-            } else if ((listingParam.toLowerCase().contains('sale') || listingParam.toLowerCase().contains('re-sale')) && _activeListingTab != 'Re-Sale') {
+            } else if ((lp == 're-sale' || lp == 'resale' || lp.contains('re-sale') || lp.contains('resale')) && _activeListingTab != 'Re-Sale') {
               _activeListingTab = 'Re-Sale';
+            } else if (lp == 'sale' && _activeListingTab != 'Sale') {
+              _activeListingTab = 'Sale';
             }
           }
 
@@ -4621,11 +4624,13 @@ _recomputeFilteredProperties();
     final search = (params['search'] ?? '').trim();
     if (_searchController.text != search) _searchController.text = search;
 
-    final listing = (params['listingType'] ?? '').toLowerCase();
+    final listing = (params['listingType'] ?? '').trim().toLowerCase();
     if (listing == 'rent' && _activeListingTab != 'Rent') {
       _activeListingTab = 'Rent';
-    } else if (listing.contains('sale') && _activeListingTab != 'Re-Sale') {
+    } else if ((listing == 're-sale' || listing == 'resale' || listing.contains('re-sale') || listing.contains('resale')) && _activeListingTab != 'Re-Sale') {
       _activeListingTab = 'Re-Sale';
+    } else if (listing == 'sale' && _activeListingTab != 'Sale') {
+      _activeListingTab = 'Sale';
     }
 
     const categories = ['Residential', 'Commercial', 'Industrial', 'Land & Plot'];

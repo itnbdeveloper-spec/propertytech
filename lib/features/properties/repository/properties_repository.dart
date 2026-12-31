@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/property_model.dart';
 import '../services/properties_service.dart';
 import '../../../core/storage/repository_coordinator.dart';
@@ -7,6 +8,7 @@ import '../../../core/storage/model_mappers.dart';
 import '../../../core/storage/local_repositories.dart';
 import '../../../core/storage/performance_logger.dart';
 import '../../../core/api/api_exception.dart';
+import '../../../core/security/role_guard.dart';
 
 class PropertiesRepository {
   final PropertiesService _propertiesService = PropertiesService();
@@ -621,13 +623,13 @@ class PropertiesRepository {
         return model;
       } else {
         final model = LookupItem.fromJson(item);
-        final category = masterType == 'property-category' ? 'property_category' :
+        final category = (masterType == 'category' || masterType == 'property-category') ? 'property_category' :
                          masterType == 'property-type' ? 'property_type' :
                          masterType == 'listing-type' ? 'listing_type' :
-                         masterType == 'facing-type' ? 'facing_type' :
+                         (masterType == 'facing' || masterType == 'facing-type') ? 'facing_type' :
                          masterType == 'furnishing-type' ? 'furnishing_type' :
                          masterType == 'ownership-type' ? 'ownership_type' :
-                         masterType == 'brokerage-type' ? 'brokerage_type' : masterType;
+                         (masterType == 'brokerage' || masterType == 'brokerage-type') ? 'brokerage_type' : masterType;
         await _coordinator.lookupLocal.saveSingleLookup(model.toLocal(category));
         _coordinator.refreshLookups();
         return model;
@@ -683,5 +685,37 @@ class PropertiesRepository {
       // Offline fallback: no duplicate error to block user creation
       return {'isDuplicate': false};
     }
+  }
+
+  String _shortlistPrefsKey() {
+    final uid = RoleGuard.currentUser?.id.trim() ?? '';
+    return uid.isNotEmpty ? 'shortlisted_properties_$uid' : 'shortlisted_properties';
+  }
+
+  Future<Set<String>> getMyShortlistedPropertyIds() async {
+    final key = _shortlistPrefsKey();
+    try {
+      final ids = await _propertiesService.getMyShortlistedPropertyIds();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(key, ids);
+      return ids.toSet();
+    } catch (_) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        return (prefs.getStringList(key) ?? const <String>[]).toSet();
+      } catch (_) {
+        return <String>{};
+      }
+    }
+  }
+
+  Future<Set<String>> togglePropertyShortlist(String propertyId) async {
+    final key = _shortlistPrefsKey();
+    final ids = await _propertiesService.togglePropertyShortlist(propertyId);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(key, ids);
+    } catch (_) {}
+    return ids.toSet();
   }
 }

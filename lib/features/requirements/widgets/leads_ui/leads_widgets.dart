@@ -306,6 +306,11 @@ class LeadsFilterSelect<T> extends StatefulWidget {
   final double menuMaxHeight;
   final double minMenuWidth;
   final bool highlight;
+  final bool shrinkWrap;
+  final double fontSize;
+  final EdgeInsetsGeometry? padding;
+  final double iconSize;
+  final double borderRadius;
 
   const LeadsFilterSelect({
     super.key,
@@ -320,6 +325,11 @@ class LeadsFilterSelect<T> extends StatefulWidget {
     this.menuMaxHeight = 260,
     this.minMenuWidth = 140,
     this.highlight = false,
+    this.shrinkWrap = false,
+    this.fontSize = 13,
+    this.padding,
+    this.iconSize = 17,
+    this.borderRadius = 9,
   });
 
   @override
@@ -573,7 +583,7 @@ class _LeadsFilterSelectState<T> extends State<LeadsFilterSelect<T>> {
     );
 
     final valueStyle = AppShellTokens.inter(
-      fontSize: 13,
+      fontSize: widget.fontSize,
       fontWeight: hasAccent ? FontWeight.w600 : FontWeight.w500,
       color: selectedOpt != null
           ? (hasAccent
@@ -582,8 +592,16 @@ class _LeadsFilterSelectState<T> extends State<LeadsFilterSelect<T>> {
           : LeadsTokens.muted(context),
     );
 
+    final Widget labelTextWidget = Text(
+      selectedOpt?.label ?? widget.hintText,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: valueStyle,
+    );
+
     final Widget content = widget.inlineLabel || widget.label == null
         ? Row(
+            mainAxisSize: widget.shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
             children: [
               if (widget.label != null) ...[
                 Text(
@@ -596,22 +614,18 @@ class _LeadsFilterSelectState<T> extends State<LeadsFilterSelect<T>> {
                 ),
                 const SizedBox(width: 8),
               ],
-              Expanded(
-                child: Text(
-                  selectedOpt?.label ?? widget.hintText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: valueStyle,
-                ),
-              ),
-              const SizedBox(width: 6),
+              if (widget.shrinkWrap)
+                Flexible(fit: FlexFit.loose, child: labelTextWidget)
+              else
+                Expanded(child: labelTextWidget),
+              SizedBox(width: widget.shrinkWrap ? 4 : 6),
               AnimatedRotation(
                 turns: _isOpen ? 0.5 : 0.0,
                 duration: const Duration(milliseconds: 140),
                 curve: Curves.easeOutCubic,
                 child: Icon(
                   Icons.keyboard_arrow_down_rounded,
-                  size: 17,
+                  size: widget.iconSize,
                   color: chevColor,
                 ),
               ),
@@ -668,10 +682,10 @@ class _LeadsFilterSelectState<T> extends State<LeadsFilterSelect<T>> {
             curve: Curves.easeOutCubic,
             width: widget.width,
             height: widget.height,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
+            padding: widget.padding ?? const EdgeInsets.symmetric(horizontal: 11),
             decoration: BoxDecoration(
               color: bgColor,
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(widget.borderRadius),
               border: Border.all(
                 color: borderColor,
                 width: _isOpen || hasAccent ? 1.3 : 1,
@@ -1968,6 +1982,7 @@ class LeadsDetailInspector extends StatefulWidget {
   final String? remarksText;
   final bool isClosed;
   final bool isWon;
+  final bool isExternalDeal;
   final Widget statusControl;
   final Widget assignControl;
   final Widget matchButton;
@@ -1999,6 +2014,7 @@ class LeadsDetailInspector extends StatefulWidget {
     this.remarksText,
     required this.isClosed,
     this.isWon = false,
+    this.isExternalDeal = false,
     required this.statusControl,
     required this.assignControl,
     required this.matchButton,
@@ -2324,64 +2340,110 @@ class _LeadsDetailInspectorState extends State<LeadsDetailInspector> {
                           : LeadsTokens.blueBorder,
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 38,
-                        height: 38,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: LeadsTokens.blueDark,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Text(
-                          '${widget.matchCountHint}',
-                          style: AppShellTokens.inter(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  child: (widget.isWon && widget.isExternalDeal)
+                      ? Row(
                           children: [
-                            Text(
-                              widget.isWon
-                                  ? (widget.matchCountHint > 1
-                                      ? '${widget.matchCountHint} won properties'
-                                      : 'Won property')
-                                  : (widget.matchCountHint > 0
-                                      ? '${widget.matchCountHint} properties match'
-                                      : 'Check inventory matches'),
-                              style: AppShellTokens.inter(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: dark
-                                    ? const Color(0xFFBFDBFE)
-                                    : LeadsTokens.blueTextDark,
+                            Container(
+                              width: 34,
+                              height: 34,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: LeadsTokens.green,
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: const Icon(
+                                Icons.handshake_outlined,
+                                size: 18,
+                                color: Colors.white,
                               ),
                             ),
-                            Text(
-                              widget.isWon
-                                  ? 'Finalized property for this client'
-                                  : 'Specs, budget & area checked',
-                              style: AppShellTokens.inter(
-                                fontSize: 11,
-                                color: dark
-                                    ? const Color(0xFF93C5FD)
-                                    : const Color(0xFF3B82F6),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Another side property deal final',
+                                    style: AppShellTokens.inter(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: dark
+                                          ? const Color(0xFFBFDBFE)
+                                          : LeadsTokens.blueTextDark,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Deal finalized outside PropKart inventory',
+                                    style: AppShellTokens.inter(
+                                      fontSize: 11,
+                                      color: dark
+                                          ? const Color(0xFF93C5FD)
+                                          : const Color(0xFF3B82F6),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
+                        )
+                      : Row(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: LeadsTokens.blueDark,
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: Text(
+                                '${widget.matchCountHint}',
+                                style: AppShellTokens.inter(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    widget.isWon
+                                        ? (widget.matchCountHint > 1
+                                            ? '${widget.matchCountHint} won properties'
+                                            : 'Won property')
+                                        : (widget.matchCountHint > 0
+                                            ? '${widget.matchCountHint} properties match'
+                                            : 'Check inventory matches'),
+                                    style: AppShellTokens.inter(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: dark
+                                          ? const Color(0xFFBFDBFE)
+                                          : LeadsTokens.blueTextDark,
+                                    ),
+                                  ),
+                                  Text(
+                                    widget.isWon
+                                        ? 'Finalized property for this client'
+                                        : 'Specs, budget & area checked',
+                                    style: AppShellTokens.inter(
+                                      fontSize: 11,
+                                      color: dark
+                                          ? const Color(0xFF93C5FD)
+                                          : const Color(0xFF3B82F6),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            widget.matchButton,
+                          ],
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      widget.matchButton,
-                    ],
-                  ),
                 ),
                 const SizedBox(height: 12),
                 Row(

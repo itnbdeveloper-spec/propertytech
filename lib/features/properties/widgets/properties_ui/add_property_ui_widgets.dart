@@ -849,12 +849,14 @@ class NwTickButton extends StatelessWidget {
 class NwShareAdminsCard extends StatelessWidget {
   final bool value;
   final bool isRent;
+  final String? listingLabel;
   final ValueChanged<bool> onChanged;
 
   const NwShareAdminsCard({
     super.key,
     required this.value,
     required this.isRent,
+    this.listingLabel,
     required this.onChanged,
   });
 
@@ -899,7 +901,7 @@ class NwShareAdminsCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Visible to other admins only when ${isRent ? 'Rent' : 'Re-Sale'} sharing is also enabled',
+                  'Visible to other admins only when ${(listingLabel != null && listingLabel!.trim().isNotEmpty) ? listingLabel!.trim() : (isRent ? 'Rent' : 'Re-Sale')} sharing is also enabled',
                   style: AppShellTokens.inter(
                     fontSize: 11.5,
                     color: PvTokens.muted(context),

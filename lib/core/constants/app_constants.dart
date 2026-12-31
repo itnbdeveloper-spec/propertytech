@@ -2,7 +2,7 @@ import '../config/app_env.dart';
 
 class AppConstants {
   // App Info
-  static const String appVersion = '1.1.8';
+  static const String appVersion = '2.0.0';
   static const String buildNumber = '10';
 
   // API Config — same isolation rules as ApiConstants (no silent production fallback).
