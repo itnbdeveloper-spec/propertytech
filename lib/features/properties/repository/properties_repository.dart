@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/property_model.dart';
 import '../services/properties_service.dart';
@@ -385,11 +386,17 @@ class PropertiesRepository {
     try {
       final response = await _propertiesService.createProperty(propertyData);
       final data = response['data'] as Map<String, dynamic>? ?? {};
-      final propMap = Map<String, dynamic>.from(data['property'] ?? {});
-      if ((propMap['property_images'] == null || (propMap['property_images'] as List).isEmpty) && propertyData['images'] != null) {
+      final rawProp = data['property'];
+      if (rawProp is! Map) {
+        throw ApiException(message: 'Invalid property payload returned from server.');
+      }
+      final propMap = Map<String, dynamic>.from(rawProp);
+      final existingImages = propMap['property_images'];
+      if ((existingImages is! List || existingImages.isEmpty) && propertyData['images'] != null) {
         propMap['images'] = propertyData['images'];
       }
-      if ((propMap['property_videos'] == null || (propMap['property_videos'] as List).isEmpty) && propertyData['videos'] != null) {
+      final existingVideos = propMap['property_videos'];
+      if ((existingVideos is! List || existingVideos.isEmpty) && propertyData['videos'] != null) {
         propMap['videos'] = propertyData['videos'];
       }
       final fresh = PropertyModel.fromJson(propMap);
@@ -399,7 +406,15 @@ class PropertiesRepository {
       _coordinator.refreshProperties();
       return fresh;
     } catch (e) {
-      if (e is ApiException && e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
+      // Never fake a TEMP- property on Web, on any HTTP response error (4xx/5xx),
+      // or on client-side parsing/serialization errors.
+      if (kIsWeb) {
+        rethrow;
+      }
+      if (e is ApiException && e.statusCode != null) {
+        rethrow;
+      }
+      if (e is! ApiException) {
         rethrow;
       }
       final tempId = 'temp_${DateTime.now().millisecondsSinceEpoch}';

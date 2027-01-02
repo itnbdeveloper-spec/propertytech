@@ -18,6 +18,7 @@ import '../../auth/models/user_model.dart';
 import '../bloc/properties_bloc.dart';
 import '../models/property_list_fallback.dart';
 import '../models/property_model.dart';
+import '../models/property_view_model.dart';
 import '../repository/properties_repository.dart';
 import '../widgets/properties_ui/add_property_ui_widgets.dart';
 import '../widgets/properties_ui/properties_tokens.dart';
@@ -614,6 +615,7 @@ class _PropertySearchScreenState extends State<PropertySearchScreen> {
 
           final availableAreas = _collectAreaNames(allProps, metadata);
           final availableTypes = _collectPropertyTypes(allProps, metadata);
+          final availableListingTypes = _collectListingTypes(allProps, metadata);
 
           return LayoutBuilder(
             builder: (context, constraints) {
@@ -623,6 +625,7 @@ class _PropertySearchScreenState extends State<PropertySearchScreen> {
                 context,
                 availableAreas: availableAreas,
                 availableTypes: availableTypes,
+                availableListingTypes: availableListingTypes,
               );
 
               final resultsPane = Column(
@@ -784,40 +787,46 @@ class _PropertySearchScreenState extends State<PropertySearchScreen> {
 
   List<String> _collectPropertyTypes(
       List<PropertyModel> allProps, PropertyMetadataModel? metadata) {
-    final cat = _activeCategoryTab.toLowerCase();
-    final set = <String>{};
-    if (cat == 'residential') {
-      set.addAll(['Flat', 'Villa', 'Penthouse', 'Bungalow', 'Tenement']);
-    } else if (cat == 'commercial') {
-      set.addAll(['Office', 'Shop', 'Showroom', 'Commercial Building']);
-    } else if (cat == 'industrial') {
-      set.addAll(['Industrial Shed', 'Warehouse', 'Factory']);
-    } else if (cat == 'land & plot') {
-      set.addAll(['Residential Plot', 'Commercial Land', 'Agricultural Land']);
-    }
-    if (metadata != null) {
-      for (final t in metadata.types) {
-        if (t.name.trim().isNotEmpty) set.add(t.name.trim());
-      }
+    return PropertyFilterEngine.propertyTypesForCategory(
+      categoryTab: _activeCategoryTab,
+      metadata: metadata,
+      properties: allProps,
+    );
+  }
+
+  List<String> _collectListingTypes(
+      List<PropertyModel> allProps, PropertyMetadataModel? metadata) {
+    final result = <String>['Rent', 'Re-Sale'];
+    final seen = <String>{'rent', 're-sale', 'resale', 'all'};
+    for (final lt in metadata?.listingTypes ?? const <LookupItem>[]) {
+      final raw = lt.name.trim();
+      final lower = raw.toLowerCase();
+      if (raw.isEmpty || seen.contains(lower)) continue;
+      seen.add(lower);
+      final label = raw == raw.toUpperCase() && raw.length > 1
+          ? '${raw[0].toUpperCase()}${raw.substring(1).toLowerCase()}'
+          : raw;
+      result.add(label);
     }
     for (final p in allProps) {
-      final pCat = p.categoryName.toLowerCase();
-      if (_activeCategoryTab == 'All' ||
-          pCat.contains(cat) ||
-          (cat == 'land & plot' && (pCat.contains('land') || pCat.contains('plot')))) {
-        if (p.propertyTypeName.trim().isNotEmpty) {
-          set.add(p.propertyTypeName.trim());
-        }
-      }
+      final raw = p.listingTypeName.trim();
+      final lower = raw.toLowerCase();
+      if (raw.isEmpty || seen.contains(lower)) continue;
+      seen.add(lower);
+      final label = raw == raw.toUpperCase() && raw.length > 1
+          ? '${raw[0].toUpperCase()}${raw.substring(1).toLowerCase()}'
+          : raw;
+      result.add(label);
     }
-    final list = set.toList()..sort();
-    return list;
+    result.add('All');
+    return result;
   }
 
   Widget _buildSidebarFilters(
     BuildContext context, {
     required List<String> availableAreas,
     required List<String> availableTypes,
+    required List<String> availableListingTypes,
   }) {
     final isResidentialOrAll =
         _activeCategoryTab == 'Residential' || _activeCategoryTab == 'All';
@@ -870,7 +879,7 @@ class _PropertySearchScreenState extends State<PropertySearchScreen> {
           Divider(height: 1, color: PvTokens.line(context)),
           const SizedBox(height: 14),
 
-          // 1. Listing Type (Rent / Re-Sale / All)
+          // 1. Listing Type (Rent / Re-Sale / Sale / ... / All)
           _sidebarLabel('LISTING TYPE'),
           const SizedBox(height: 8),
           Container(
@@ -879,50 +888,96 @@ class _PropertySearchScreenState extends State<PropertySearchScreen> {
               color: PvTokens.softBg(context),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Row(
-              children: ['Rent', 'Re-Sale', 'All'].map((tab) {
-                final on = _activeListingTab == tab;
-                return Expanded(
-                  child: InkWell(
-                    onTap: () => setState(() {
-                      _activeListingTab = tab;
-                      _showShortlistedOnly = false;
-                      _minPriceController.clear();
-                      _maxPriceController.clear();
-                    }),
-                    borderRadius: BorderRadius.circular(8),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      padding: const EdgeInsets.symmetric(vertical: 7),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: on ? PvTokens.panelBg(context) : Colors.transparent,
-                        borderRadius: BorderRadius.circular(8),
-                        boxShadow: on
-                            ? [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.06),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 1),
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: Text(
-                        tab,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: on ? FontWeight.w700 : FontWeight.w500,
-                          color: on
-                              ? PvTokens.emeraldPillText(context)
-                              : PvTokens.muted(context),
+            child: availableListingTypes.length <= 4
+                ? Row(
+                    children: availableListingTypes.map((tab) {
+                      final on = _activeListingTab == tab;
+                      return Expanded(
+                        child: InkWell(
+                          onTap: () => setState(() {
+                            _activeListingTab = tab;
+                            _showShortlistedOnly = false;
+                            _minPriceController.clear();
+                            _maxPriceController.clear();
+                          }),
+                          borderRadius: BorderRadius.circular(8),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(vertical: 7),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: on ? PvTokens.panelBg(context) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(8),
+                              boxShadow: on
+                                  ? [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.06),
+                                        blurRadius: 4,
+                                        offset: const Offset(0, 1),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Text(
+                              tab,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                                color: on
+                                    ? PvTokens.emeraldPillText(context)
+                                    : PvTokens.muted(context),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    }).toList(),
+                  )
+                : Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: availableListingTypes.map((tab) {
+                      final on = _activeListingTab == tab;
+                      return InkWell(
+                        onTap: () => setState(() {
+                          _activeListingTab = tab;
+                          _showShortlistedOnly = false;
+                          _minPriceController.clear();
+                          _maxPriceController.clear();
+                        }),
+                        borderRadius: BorderRadius.circular(8),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: on ? PvTokens.panelBg(context) : Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                            boxShadow: on
+                                ? [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.06),
+                                      blurRadius: 4,
+                                      offset: const Offset(0, 1),
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Text(
+                            tab,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                              color: on
+                                  ? PvTokens.emeraldPillText(context)
+                                  : PvTokens.muted(context),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
                   ),
-                );
-              }).toList(),
-            ),
           ),
           const SizedBox(height: 16),
 
@@ -1238,14 +1293,13 @@ class _PropertySearchScreenState extends State<PropertySearchScreen> {
       }
 
       // Listing Type filter
-      final ltName = p.listingTypeName.toLowerCase();
       final matchesListing = _activeListingTab == 'All'
           ? true
-          : (_activeListingTab == 'Rent'
-              ? ltName.contains('rent')
-              : (ltName.contains('sale') ||
-                  ltName.contains('resale') ||
-                  !ltName.contains('rent')));
+          : PropertyFilterEngine.matchesListingTab(
+              p.listingTypeName,
+              _activeListingTab,
+              metadata: _cachedSearchMetadata,
+            );
       if (!matchesListing) return false;
 
       // Category Tab filter
