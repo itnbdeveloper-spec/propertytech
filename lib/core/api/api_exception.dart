@@ -28,7 +28,9 @@ class ApiException implements Exception {
         // Step 8.4 Envelope: { success: false, error: { code, message, details }, requestId }
         if (data['error'] is Map) {
           final errMap = data['error'] as Map;
-          message = errMap['message']?.toString() ?? message;
+          message = errMap['message']?.toString() ??
+              data['message']?.toString() ??
+              message;
           code = errMap['code']?.toString();
           if (errMap['details'] is List) {
             details = (errMap['details'] as List).cast<dynamic>();

@@ -34,6 +34,7 @@ class JwtInterceptor extends Interceptor {
     '/auth/login',
     '/auth/refresh',
     '/auth/forgot',
+    '/auth/reset',
     '/health',
   ];
 
@@ -99,27 +100,32 @@ class JwtInterceptor extends Interceptor {
     final path = err.requestOptions.path;
 
     if (status == 401 && !_matchesAny(path, _authExemptPrefixes)) {
-      // 1. If the request was sent without a Bearer token, it was an unauthenticated call.
-      // Do NOT attempt token refresh or forced logout.
+      // 1. Identify whether this request belonged to an active Bearer session or a Web cookie session.
       final reqAuth = err.requestOptions.headers['Authorization']?.toString();
-      if (reqAuth == null || !reqAuth.startsWith('Bearer ')) {
+      final hasBearerHeader = reqAuth != null && reqAuth.startsWith('Bearer ');
+      final currentToken = await _secureStorage.getToken();
+      final isCookieWebSession = kIsWeb &&
+          (currentToken == null || currentToken.isEmpty) &&
+          (SecureStorage.webCookieSession || await _secureStorage.hasWebSessionHint());
+
+      if (!hasBearerHeader && !isCookieWebSession) {
+        // Unauthenticated call — do NOT attempt token refresh or forced logout.
         super.onError(err, handler);
         return;
       }
 
-      // 2. Check if the token on the failing request is the CURRENT token.
-      final currentToken = await _secureStorage.getToken();
-      if (currentToken == null || currentToken.isEmpty) {
-        // No current token in storage; user is already unauthenticated.
-        super.onError(err, handler);
-        return;
-      }
-      final failedToken = reqAuth.substring(7).trim();
-      if (failedToken != currentToken) {
-        // The 401 came from a stale request sent with an old/superseded token.
-        // A new login has already established a new token. Ignore.
-        super.onError(err, handler);
-        return;
+      if (hasBearerHeader) {
+        if (currentToken == null || currentToken.isEmpty) {
+          super.onError(err, handler);
+          return;
+        }
+        final failedToken = reqAuth.substring(7).trim();
+        if (failedToken != currentToken) {
+          // The 401 came from a stale request sent with an old/superseded token.
+          // A new login has already established a new token. Ignore.
+          super.onError(err, handler);
+          return;
+        }
       }
 
       bool refreshed = false;
@@ -166,10 +172,14 @@ class JwtInterceptor extends Interceptor {
           }
         }
       } else {
-        // Refresh failed for the current active token.
+        // Refresh failed for the current active session (Bearer or Web HttpOnly cookie).
         // Double-check that a new login hasn't occurred in the meantime.
         final latestToken = await _secureStorage.getToken();
-        if (latestToken != null && latestToken == currentToken) {
+        final sameBearer =
+            hasBearerHeader && latestToken != null && latestToken == currentToken;
+        final stillCookieWeb =
+            isCookieWebSession && (latestToken == null || latestToken.isEmpty);
+        if (sameBearer || stillCookieWeb) {
           await SessionCleanup.clearLocalSession(clearToken: true);
           SessionCleanup.notifyForcedLogout();
         }

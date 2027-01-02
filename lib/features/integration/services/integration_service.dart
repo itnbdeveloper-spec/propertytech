@@ -30,8 +30,10 @@ class IntegrationService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<String> getAllocationTargetRole() async {
     try {
-      final res = await _apiClient.get(ApiConstants.campaignAllocationMode);
-      final role = (res.data['targetRole'] ?? res.data['allocationMode'] ?? '').toString().trim();
+      final res = await _apiClient.get(ApiConstants.adminAllocationConfig);
+      final raw = res.data is Map ? (res.data['data'] ?? res.data) : null;
+      final data = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+      final role = (data['targetRole'] ?? '').toString().trim();
       if (role.isNotEmpty) {
         if (lastTargetRole != role) {
           lastTargetRole = role;
@@ -41,9 +43,8 @@ class IntegrationService extends ChangeNotifier with WidgetsBindingObserver {
       }
     } catch (_) {}
     try {
-      final res = await _apiClient.get(ApiConstants.adminAllocationConfig);
-      final data = res.data['data'] as Map<String, dynamic>? ?? {};
-      final role = (data['targetRole'] ?? '').toString().trim();
+      final res = await _apiClient.get(ApiConstants.campaignAllocationMode);
+      final role = (res.data['targetRole'] ?? res.data['allocationMode'] ?? '').toString().trim();
       if (role.isNotEmpty) {
         if (lastTargetRole != role) {
           lastTargetRole = role;
@@ -1490,22 +1491,40 @@ class IntegrationService extends ChangeNotifier with WidgetsBindingObserver {
           currentRaw.remove('callback');
         }
         final isArchivedStatus = status == 'Archived' || status == 'Property Listed' || status == 'Listed';
+        final isRestoringToActive = status == 'New';
         final clearCb = isArchivedStatus || isNotInterested;
+        if (isRestoringToActive) {
+          currentRaw.remove('not_interested_reason');
+          currentRaw.remove('not_interested_notes');
+          currentRaw.remove('not_interested_by_id');
+          currentRaw.remove('not_interested_by_name');
+          currentRaw.remove('not_interested_at');
+        }
+        final prevAlloc = (_leads[idx].allocationStatus ?? '').toUpperCase();
+        final nextAlloc = isNotInterested
+            ? 'RELEASED'
+            : (isArchivedStatus
+                ? (status == 'Property Listed' ? 'LISTED' : 'ARCHIVED')
+                : (isRestoringToActive && (prevAlloc == 'RELEASED' || prevAlloc == 'ARCHIVED' || prevAlloc == 'LISTED'))
+                    ? ((_leads[idx].assignedTelecallerId != null && _leads[idx].assignedTelecallerId!.isNotEmpty)
+                        ? 'ASSIGNED_TO_TELECALLER'
+                        : 'UNASSIGNED_WAITING')
+                    : _leads[idx].allocationStatus);
         _leads[idx] = _leads[idx].copyWith(
           campaignStatus: status,
-          allocationStatus: isNotInterested
-              ? 'RELEASED'
-              : (isArchivedStatus ? (status == 'Property Listed' ? 'LISTED' : 'ARCHIVED') : _leads[idx].allocationStatus),
+          allocationStatus: nextAlloc,
           rawJson: currentRaw,
+          assignedTo: isRestoringToActive ? null : _leads[idx].assignedTo,
+          assignedToName: isRestoringToActive ? null : _leads[idx].assignedToName,
           statusUpdatedByName: currentUserName.isNotEmpty ? currentUserName : _leads[idx].statusUpdatedByName,
           statusUpdatedById: currentUserId ?? _leads[idx].statusUpdatedById,
           statusUpdatedAt: DateTime.now(),
-          notInterestedByName: isNotInterested ? currentUserName : _leads[idx].notInterestedByName,
-          notInterestedById: isNotInterested ? currentUserId : _leads[idx].notInterestedById,
-          notInterestedAt: isNotInterested ? DateTime.now() : _leads[idx].notInterestedAt,
+          notInterestedByName: isNotInterested ? currentUserName : (isRestoringToActive ? null : _leads[idx].notInterestedByName),
+          notInterestedById: isNotInterested ? currentUserId : (isRestoringToActive ? null : _leads[idx].notInterestedById),
+          notInterestedAt: isNotInterested ? DateTime.now() : (isRestoringToActive ? null : _leads[idx].notInterestedAt),
           notInterestedReason: (isNotInterested && cleanReason != null && cleanReason.isNotEmpty)
               ? cleanReason
-              : _leads[idx].notInterestedReason,
+              : (isRestoringToActive ? null : _leads[idx].notInterestedReason),
           archivedByName: isArchivedStatus ? currentUserName : _leads[idx].archivedByName,
           archivedById: isArchivedStatus ? currentUserId : _leads[idx].archivedById,
           archivedAt: isArchivedStatus ? DateTime.now() : _leads[idx].archivedAt,
@@ -1550,26 +1569,29 @@ class IntegrationService extends ChangeNotifier with WidgetsBindingObserver {
               final isFollowup = status == 'Follow up' || status == 'Follow-up';
               final isArchivedStatus = status == 'Archived' || status == 'Property Listed' || status == 'Listed';
               final isNotInterested = status == 'Not interested';
+              final isRestoringToActive = status == 'New';
               final clearCb = isArchivedStatus || isNotInterested;
               final cleanReason = reason?.trim();
               _leads[leadIdx] = updatedLead.copyWith(
                 campaignStatus: status,
                 allocationStatus: isNotInterested
                     ? 'RELEASED'
-                    : (isArchivedStatus ? (status == 'Property Listed' ? 'LISTED' : 'ARCHIVED') : (updatedLead.allocationStatus ?? _leads[leadIdx].allocationStatus)),
+                    : (isArchivedStatus
+                        ? (status == 'Property Listed' ? 'LISTED' : 'ARCHIVED')
+                        : (updatedLead.allocationStatus ?? (isRestoringToActive ? 'UNASSIGNED_WAITING' : _leads[leadIdx].allocationStatus))),
                 notInterestedReason: (isNotInterested && cleanReason != null && cleanReason.isNotEmpty)
                     ? cleanReason
-                    : (updatedLead.notInterestedReason ?? _leads[leadIdx].notInterestedReason),
+                    : (isRestoringToActive ? null : (updatedLead.notInterestedReason ?? _leads[leadIdx].notInterestedReason)),
                 archiveRemark: (isArchivedStatus && cleanReason != null && cleanReason.isNotEmpty)
                     ? cleanReason
                     : (updatedLead.archiveRemark ?? _leads[leadIdx].archiveRemark),
                 archiveReason: (isArchivedStatus && cleanReason != null && cleanReason.isNotEmpty)
                     ? cleanReason
                     : (updatedLead.archiveReason ?? _leads[leadIdx].archiveReason),
-                assignedTelecallerId: updatedLead.assignedTelecallerId ?? _leads[leadIdx].assignedTelecallerId,
-                assignedTelecallerName: updatedLead.assignedTelecallerName ?? _leads[leadIdx].assignedTelecallerName,
-                assignedTo: updatedLead.assignedTo ?? _leads[leadIdx].assignedTo,
-                assignedToName: updatedLead.assignedToName ?? _leads[leadIdx].assignedToName,
+                assignedTelecallerId: updatedLead.assignedTelecallerId ?? (isRestoringToActive ? null : _leads[leadIdx].assignedTelecallerId),
+                assignedTelecallerName: updatedLead.assignedTelecallerName ?? (isRestoringToActive ? null : _leads[leadIdx].assignedTelecallerName),
+                assignedTo: isRestoringToActive ? updatedLead.assignedTo : (updatedLead.assignedTo ?? _leads[leadIdx].assignedTo),
+                assignedToName: isRestoringToActive ? updatedLead.assignedToName : (updatedLead.assignedToName ?? _leads[leadIdx].assignedToName),
                 followupScheduledAt: isFollowup ? updatedLead.followupScheduledAt : null,
                 followupStatus: isFollowup ? updatedLead.followupStatus : 'Completed',
                 callbackScheduledAt: clearCb ? null : updatedLead.callbackScheduledAt,
@@ -3560,10 +3582,11 @@ class IntegrationService extends ChangeNotifier with WidgetsBindingObserver {
     await _persistLeads();
     notifyListeners();
 
-    unawaited(_apiClient.delete('/integrations/leads/$id').catchError((e) {
+    try {
+      await _apiClient.delete('/integrations/leads/$id');
+    } catch (e) {
       debugPrint('Error syncing deleteLead to server: $e');
-      return Response(requestOptions: RequestOptions(path: ''));
-    }));
+    }
 
     return true;
   }
@@ -3580,10 +3603,11 @@ class IntegrationService extends ChangeNotifier with WidgetsBindingObserver {
     await _persistLeads();
     notifyListeners();
 
-    unawaited(_apiClient.post('/integrations/leads/bulk-delete', {'ids': ids}).catchError((e) {
+    try {
+      await _apiClient.post('/integrations/leads/bulk-delete', {'ids': ids});
+    } catch (e) {
       debugPrint('Error syncing bulkDeleteLeads to server: $e');
-      return Response(requestOptions: RequestOptions(path: ''));
-    }));
+    }
 
     return leadsToDelete.length;
   }

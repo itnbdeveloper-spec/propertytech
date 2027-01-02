@@ -54,6 +54,8 @@ class PropertyLocal {
   late String areaName;
   late String pincode;
   late String address;
+  String? addressStreet1;
+  String? addressStreet2;
   String? landmark;
   double? latitude;
   double? longitude;
@@ -63,6 +65,8 @@ class PropertyLocal {
   late double price;
   late double deposit;
   late double maintenance;
+  double? brokerage;
+  bool isNegotiable = false;
   String? furnishingTypeId;
   String? furnishingTypeName;
   String? facingTypeId;
@@ -79,10 +83,13 @@ class PropertyLocal {
   DateTime? possessionDate;
   late String ownerName;
   late String ownerMobile;
+  String? ownerEmail;
   String? brokerName;
+  String? keysWith;
   String? remarks;
   String? blockWing;
   String? flatNo;
+  String? section;
   String? googlePlaceId;
   String? brokerageTypeId;
   String? brokerageTypeName;
@@ -99,6 +106,7 @@ class PropertyLocal {
   String? adminId;
   String? organizationId;
   String? portalStatus;
+  String? additionalDetailsJson;
 }
 
 @collection

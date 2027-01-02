@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/design_system/tokens/app_colors.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/security/role_guard.dart';
 import '../services/property_sharing_controller.dart';
+import 'properties_ui/properties_tokens.dart';
+import 'properties_ui/properties_widgets.dart';
 
 /// Admin-only "Share Rent / Resale Properties with Other Admins" switch shown beside + Add Property.
 /// Only the switch for the active listing tab ([isRent]) is shown.
@@ -33,29 +36,28 @@ class _ShareMyPropertiesToggleState extends State<ShareMyPropertiesToggle> {
   }
 
   Future<void> _update(BuildContext context, {bool? rent, bool? resale}) async {
-    final messenger = ScaffoldMessenger.of(context);
     final ok = await _sharing.setAdminShare(rent: rent, resale: resale);
     final typeLabel = rent != null ? 'Rent' : 'Resale';
     final value = rent ?? resale ?? false;
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(ok
-            ? (value
-                ? 'Your $typeLabel properties are now shared with other Admins.'
-                : 'Your $typeLabel properties are now hidden from other Admins.')
-            : 'Could not update property sharing. Please try again.'),
-        backgroundColor: ok ? CRMColors.success : CRMColors.danger,
-        duration: const Duration(seconds: 2),
-      ),
+    if (!context.mounted) return;
+    showPvToast(
+      context,
+      ok
+          ? (value
+              ? 'Your $typeLabel properties are now shared with other Admins.'
+              : 'Your $typeLabel properties are now hidden from other Admins.')
+          : 'Could not update property sharing. Please try again.',
+      isError: !ok,
     );
   }
 
   Widget _switch(BuildContext context, bool value, ValueChanged<bool> onChanged) {
     return Transform.scale(
-      scale: 0.8,
+      scale: 0.78,
       child: Switch(
         value: value,
-        activeTrackColor: CRMColors.primaryOf(context),
+        activeTrackColor: AppShellTokens.emerald,
+        inactiveTrackColor: PvTokens.softBg(context),
         onChanged: _sharing.savingAdminShare ? null : onChanged,
       ),
     );
@@ -115,38 +117,56 @@ class _ShareMyPropertiesToggleState extends State<ShareMyPropertiesToggle> {
           );
         }
 
-        final labelStyle = TextStyle(
+        final labelStyle = AppShellTokens.inter(
           fontSize: 12.5,
           fontWeight: FontWeight.w600,
-          color: CRMColors.textOf(context),
+          color: shared ? PvTokens.emeraldPillText(context) : PvTokens.ink2(context),
         );
 
-        return Container(
-          height: 40,
-          padding: const EdgeInsets.only(left: 12, right: 4),
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 30,
+          padding: const EdgeInsets.only(left: 11, right: 2),
           decoration: BoxDecoration(
-            color: CRMColors.cardBgOf(context),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: CRMColors.borderOf(context)),
+            color: shared
+                ? PvTokens.emeraldPillBg(context)
+                : PvTokens.panelBg(context),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: shared
+                  ? PvTokens.emeraldPillBorder(context)
+                  : PvTokens.line(context),
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.share_outlined, size: 16, color: CRMColors.textSecondaryOf(context)),
-              const SizedBox(width: 8),
-              Text(
-                isRent
-                    ? 'Share with Your Inventory to Other Admins'
-                    : 'Share with Your Inventory to Other Admins: Resale',
-                style: labelStyle,
+              Icon(
+                Icons.swap_horiz_rounded,
+                size: 14.5,
+                color: shared ? PvTokens.emeraldPillText(context) : PvTokens.muted(context),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Share inventory with admins',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: labelStyle,
+                ),
+              ),
+              const SizedBox(width: 4),
               Tooltip(
-                message: isRent ? 'Share with Your Inventory to Other Admins' : _resaleLabel,
-                child: _switch(
-                  context,
-                  shared,
-                  (v) => isRent ? _update(context, rent: v) : _update(context, resale: v),
+                message: isRent ? _rentLabel : _resaleLabel,
+                child: SizedBox(
+                  height: 28,
+                  child: FittedBox(
+                    child: _switch(
+                      context,
+                      shared,
+                      (v) => isRent ? _update(context, rent: v) : _update(context, resale: v),
+                    ),
+                  ),
                 ),
               ),
             ],

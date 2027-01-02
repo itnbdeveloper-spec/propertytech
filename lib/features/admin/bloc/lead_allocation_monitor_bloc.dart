@@ -86,10 +86,14 @@ class LeadAllocationMonitorState extends Equatable {
 class LeadAllocationMonitorBloc
     extends Bloc<LeadAllocationMonitorEvent, LeadAllocationMonitorState> {
   bool _isFetching = false;
+  bool _pendingExplicitRefresh = false;
 
   LeadAllocationMonitorBloc() : super(const LeadAllocationMonitorState(loading: true)) {
     on<LeadAllocationMonitorRequested>((event, emit) async {
-      if (_isFetching) return;
+      if (_isFetching) {
+        if (!event.silent) _pendingExplicitRefresh = true;
+        return;
+      }
       _isFetching = true;
       try {
         if (!event.silent) {
@@ -108,6 +112,10 @@ class LeadAllocationMonitorBloc
         }
       } finally {
         _isFetching = false;
+        if (_pendingExplicitRefresh) {
+          _pendingExplicitRefresh = false;
+          add(const LeadAllocationMonitorRequested(silent: false));
+        }
       }
     });
     on<RecoverStaleLeadsRequested>((event, emit) async {

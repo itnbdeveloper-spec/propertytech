@@ -1,16 +1,28 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/security/permission_matrix_service.dart';
 import '../../../core/security/role_guard.dart';
 import '../../../core/theme/theme_manager.dart';
 import '../../dashboard/models/kpi_models.dart';
 import '../../dashboard/repository/dashboard_repository.dart';
+import '../widgets/settings_profile_security_sections.dart';
+import '../widgets/settings_toast.dart';
 
 /// Clean, authoritative, and simplified KPI Configuration screen.
 /// Directly maps KPI names, database count source tables, target display pages,
 /// and role-wise visibility in a clear and responsive table.
 class KpiConfigScreen extends StatefulWidget {
   final bool isEmbedded;
-  const KpiConfigScreen({super.key, this.isEmbedded = false});
+  final String? nextLabel;
+  final VoidCallback? onNext;
+  const KpiConfigScreen({
+    super.key,
+    this.isEmbedded = false,
+    this.nextLabel,
+    this.onNext,
+  });
 
   @override
   State<KpiConfigScreen> createState() => _KpiConfigScreenState();
@@ -318,6 +330,10 @@ class _KpiConfigScreenState extends State<KpiConfigScreen> {
       }
     });
 
+    if (mounted) {
+      showSettingsToast(context, newStatus ? '✓ KPI shown' : 'KPI hidden');
+    }
+
     final success = await _service.toggleKpiRegistryStatus(kpi.id, newStatus);
     if (!success && mounted) {
       setState(() {
@@ -326,9 +342,7 @@ class _KpiConfigScreenState extends State<KpiConfigScreen> {
           _kpiList[index] = _kpiList[index].copyWith(isEnabled: originalStatus);
         }
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Failed to update status on server.')),
-      );
+      showSettingsToast(context, 'Failed to update status on server.');
     }
   }
 
@@ -353,61 +367,40 @@ class _KpiConfigScreenState extends State<KpiConfigScreen> {
       }
     });
 
+    final roleLabel = role == 'admin'
+        ? 'Admin'
+        : role == 'telecaller'
+            ? 'Telecaller'
+            : 'Sales';
     try {
       await _service.updateKpiRegistryItem(kpi.id, updatedData);
+      if (mounted) {
+        showSettingsToast(
+          context,
+          newVal
+              ? '✓ ${kpi.kpiLabel} visible to $roleLabel'
+              : '${kpi.kpiLabel} hidden from $roleLabel',
+        );
+      }
     } catch (e) {
       _fetchKpiRegistry();
+      if (mounted) {
+        showSettingsToast(context, 'Could not update role visibility.');
+      }
     }
   }
 
   void _openKpiConfigDialog([KpiRegistryItem? kpi]) {
-    showDialog(
+    _showPkfDialog(
       context: context,
-      barrierDismissible: true,
       builder: (ctx) => _KpiConfigModal(
         kpi: kpi,
-        onSave: () => _fetchKpiRegistry(),
+        onSave: () {
+          _fetchKpiRegistry();
+          showSettingsToast(context, '✓ KPI saved');
+        },
       ),
     );
-  }
-
-  IconData _getIconData(String iconName) {
-    switch (iconName) {
-      case 'insights_rounded':
-        return Icons.insights_rounded;
-      case 'inbox_rounded':
-        return Icons.inbox_rounded;
-      case 'phone_missed_rounded':
-        return Icons.phone_missed_rounded;
-      case 'phone_callback_rounded':
-        return Icons.phone_callback_rounded;
-      case 'sync_rounded':
-        return Icons.sync_rounded;
-      case 'support_agent_rounded':
-        return Icons.support_agent_rounded;
-      case 'handshake_rounded':
-        return Icons.handshake_rounded;
-      case 'verified_rounded':
-        return Icons.verified_rounded;
-      case 'cancel_outlined':
-        return Icons.cancel_outlined;
-      case 'real_estate_agent_rounded':
-        return Icons.real_estate_agent_rounded;
-      case 'home_work_rounded':
-        return Icons.home_work_rounded;
-      case 'inventory_2_rounded':
-        return Icons.inventory_2_rounded;
-      case 'location_on_rounded':
-        return Icons.location_on_rounded;
-      case 'campaign_rounded':
-        return Icons.campaign_rounded;
-      case 'groups_rounded':
-        return Icons.groups_rounded;
-      case 'badge_rounded':
-        return Icons.badge_rounded;
-      default:
-        return Icons.analytics_rounded;
-    }
   }
 
   @override
@@ -419,271 +412,149 @@ class _KpiConfigScreenState extends State<KpiConfigScreen> {
     final borderColor =
         isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
 
+    final shellBg = isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface;
+    final shellBorder = AppShellTokens.border(isDark);
+
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHeaderBar(cardBg, textColor, subColor, borderColor, isDark),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+          decoration: BoxDecoration(
+            color: shellBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: shellBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildFiltersBar(cardBg, textColor, subColor, borderColor, isDark),
+              const SizedBox(height: 14),
+              if (_isLoading)
+                const SizedBox(
+                  height: 220,
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_errorMessage.isNotEmpty)
+                _buildErrorView(textColor, subColor)
+              else
+                _buildTableCard(cardBg, textColor, subColor, borderColor, isDark),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (widget.isEmbedded) return content;
+
     return Container(
       color: isDark ? const Color(0xFF0B132B) : const Color(0xFFF8FAFC),
-      padding: EdgeInsets.all(widget.isEmbedded ? 0 : 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Header Card
-          _buildHeaderBar(cardBg, textColor, subColor, borderColor, isDark),
-          const SizedBox(height: 14),
-
-          // Filters Toolbar
-          _buildFiltersBar(cardBg, textColor, subColor, borderColor, isDark),
-          const SizedBox(height: 14),
-
-          // Main KPI Table
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : _errorMessage.isNotEmpty
-                    ? _buildErrorView(textColor, subColor)
-                    : _buildTableCard(
-                        cardBg, textColor, subColor, borderColor, isDark),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.all(20),
+      child: SingleChildScrollView(child: content),
     );
   }
 
   Widget _buildHeaderBar(Color cardBg, Color textColor, Color subColor,
       Color borderColor, bool isDark) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 640;
-          if (isNarrow) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF3B82F6).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.tune_rounded,
-                          color: Color(0xFF3B82F6), size: 20),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'KPI Configuration & Data Mapping',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: textColor,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Direct table mapping for all KPIs across dashboard, reports, and role dashboards.',
-                            style: TextStyle(fontSize: 11.5, color: subColor),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                if (_canAddKpi) ...[
-                  const SizedBox(height: 10),
-                  ElevatedButton.icon(
-                    onPressed: () => _openKpiConfigDialog(),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Add New KPI',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF10B981),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                ],
-              ],
-            );
-          }
-
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF3B82F6).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.tune_rounded,
-                          color: Color(0xFF3B82F6), size: 20),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'KPI Configuration & Data Mapping',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: textColor,
-                            ),
-                          ),
-                          Text(
-                            'Direct table mapping for all KPIs across dashboard, reports, and role dashboards.',
-                            style: TextStyle(fontSize: 12, color: subColor),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (_canAddKpi)
-                Padding(
-                  padding: const EdgeInsets.only(left: 12),
-                  child: ElevatedButton.icon(
-                    onPressed: () => _openKpiConfigDialog(),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Add New KPI',
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF10B981),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+    return SettingsSectionBanner(
+      crumb: 'KPI Configuration',
+      title: 'KPI Configuration',
+      description: 'Choose which cards appear on the Dashboard, and in what order.',
+      icon: Icons.grid_view_rounded,
+      nextLabel: widget.nextLabel,
+      onNext: widget.onNext,
     );
   }
 
   Widget _buildFiltersBar(Color cardBg, Color textColor, Color subColor,
       Color borderColor, bool isDark) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor),
-      ),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 10,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          // Search Box
-          SizedBox(
-            width: 280,
-            height: 36,
-            child: TextField(
-              style: TextStyle(fontSize: 12.5, color: textColor),
-              decoration: InputDecoration(
-                hintText: 'Search KPI name, table or key...',
-                hintStyle: TextStyle(fontSize: 12, color: subColor),
-                prefixIcon:
-                    Icon(Icons.search_rounded, size: 16, color: subColor),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                filled: true,
-                fillColor:
-                    isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(6),
-                  borderSide: BorderSide(color: borderColor),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(6),
-                  borderSide: BorderSide(color: borderColor),
-                ),
-              ),
-              onChanged: (val) {
-                _searchQuery = val.trim();
-                _fetchKpiRegistry();
-              },
-            ),
-          ),
+    final page = _buildFilterDropdown(
+      label: 'Page',
+      value: _selectedPageFilter,
+      options: ['All', ...kAvailablePages],
+      textColor: textColor,
+      borderColor: borderColor,
+      isDark: isDark,
+      onChanged: (val) {
+        if (val != null) {
+          setState(() => _selectedPageFilter = val);
+          _fetchKpiRegistry();
+        }
+      },
+    );
+    final role = _buildFilterDropdown(
+      label: 'Role',
+      value: _selectedRoleFilter,
+      options: const ['All', 'Admin', 'Telecaller', 'Sales'],
+      textColor: textColor,
+      borderColor: borderColor,
+      isDark: isDark,
+      onChanged: (val) {
+        if (val != null) {
+          setState(() => _selectedRoleFilter = val);
+          _fetchKpiRegistry();
+        }
+      },
+    );
+    final status = _buildFilterDropdown(
+      label: 'Status',
+      value: _selectedStatusFilter,
+      options: const ['All', 'Active', 'Inactive'],
+      displayLabel: (opt) {
+        if (opt == 'Active') return 'Shown';
+        if (opt == 'Inactive') return 'Hidden';
+        return opt;
+      },
+      textColor: textColor,
+      borderColor: borderColor,
+      isDark: isDark,
+      onChanged: (val) {
+        if (val != null) {
+          setState(() => _selectedStatusFilter = val);
+          _fetchKpiRegistry();
+        }
+      },
+    );
+    final addButton = _canAddKpi
+        ? _KpiAddButton(onTap: () => _openKpiConfigDialog())
+        : const SizedBox.shrink();
 
-          // Page Filter Dropdown
-          _buildFilterDropdown(
-            label: 'Page',
-            value: _selectedPageFilter,
-            options: ['All', ...kAvailablePages],
-            textColor: textColor,
-            borderColor: borderColor,
-            isDark: isDark,
-            onChanged: (val) {
-              if (val != null) {
-                setState(() => _selectedPageFilter = val);
-                _fetchKpiRegistry();
-              }
-            },
-          ),
-
-          // Role Filter Dropdown
-          _buildFilterDropdown(
-            label: 'Role',
-            value: _selectedRoleFilter,
-            options: const ['All', 'Admin', 'Telecaller', 'Sales'],
-            textColor: textColor,
-            borderColor: borderColor,
-            isDark: isDark,
-            onChanged: (val) {
-              if (val != null) {
-                setState(() => _selectedRoleFilter = val);
-                _fetchKpiRegistry();
-              }
-            },
-          ),
-
-          // Status Filter Dropdown
-          _buildFilterDropdown(
-            label: 'Status',
-            value: _selectedStatusFilter,
-            options: const ['All', 'Active', 'Inactive'],
-            textColor: textColor,
-            borderColor: borderColor,
-            isDark: isDark,
-            onChanged: (val) {
-              if (val != null) {
-                setState(() => _selectedStatusFilter = val);
-                _fetchKpiRegistry();
-              }
-            },
-          ),
-        ],
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stacked = constraints.maxWidth < 860;
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              page,
+              const SizedBox(height: 10),
+              role,
+              const SizedBox(height: 10),
+              status,
+              if (_canAddKpi) ...[
+                const SizedBox(height: 10),
+                Align(alignment: Alignment.centerLeft, child: addButton),
+              ],
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: page),
+            const SizedBox(width: 10),
+            Expanded(child: role),
+            const SizedBox(width: 10),
+            Expanded(child: status),
+            if (_canAddKpi) ...[
+              const SizedBox(width: 10),
+              addButton,
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -695,29 +566,69 @@ class _KpiConfigScreenState extends State<KpiConfigScreen> {
     required Color borderColor,
     required bool isDark,
     required void Function(String?) onChanged,
+    String Function(String opt)? displayLabel,
   }) {
+    String shown(String opt) => displayLabel?.call(opt) ?? opt;
     return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      height: 47,
+      padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: borderColor),
+        color: isDark ? AppShellTokens.darkInputFill : AppShellTokens.lightSurface,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: AppShellTokens.border(isDark)),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
-          value: value,
-          icon: const Icon(Icons.arrow_drop_down_rounded, size: 20),
-          style: TextStyle(
-              fontSize: 12, fontWeight: FontWeight.w600, color: textColor),
-          dropdownColor:
-              isDark ? const Color(0xFF1E293B) : Colors.white,
+          value: options.contains(value) ? value : options.first,
+          isExpanded: true,
+          icon: Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: 18,
+            color: AppShellTokens.textMuted(isDark),
+          ),
+          borderRadius: BorderRadius.circular(9),
+          dropdownColor: isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface,
+          style: AppShellTokens.inter(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: AppShellTokens.textPrimary(isDark),
+          ),
+          selectedItemBuilder: (context) => options
+              .map(
+                (opt) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      label,
+                      style: AppShellTokens.inter(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: AppShellTokens.textMuted(isDark),
+                      ),
+                    ),
+                    Text(
+                      shown(opt),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppShellTokens.inter(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppShellTokens.textPrimary(isDark),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+              .toList(),
           onChanged: onChanged,
           items: options
-              .map((opt) => DropdownMenuItem(
-                    value: opt,
-                    child: Text('$label: $opt'),
-                  ))
+              .map(
+                (opt) => DropdownMenuItem<String>(
+                  value: opt,
+                  child: Text(shown(opt)),
+                ),
+              )
               .toList(),
         ),
       ),
@@ -760,297 +671,293 @@ class _KpiConfigScreenState extends State<KpiConfigScreen> {
       );
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.vertical,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              headingRowColor: WidgetStateProperty.all(
-                isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-              ),
-              headingTextStyle: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: textColor,
-              ),
-              dataTextStyle: TextStyle(fontSize: 12, color: textColor),
-              horizontalMargin: 16,
-              columnSpacing: 22,
-              columns: const [
-                DataColumn(label: Text('KPI Name')),
-                DataColumn(label: Text('Which Data Count Table To Fetch')),
-                DataColumn(label: Text('Display Pages')),
-                DataColumn(label: Text('Role Visibility')),
-                DataColumn(label: Text('Active')),
-                DataColumn(label: Text('Actions')),
-              ],
-              rows: _kpiList.map((kpi) {
-                final iconData = _getIconData(kpi.icon);
-                final tableName = kpi.entityTable.isNotEmpty
-                    ? kpi.entityTable
-                    : (kpi.dataSource.isNotEmpty ? kpi.dataSource : 'leads');
-                final ruleDesc = kpi.databaseMappingDescription.isNotEmpty
-                    ? kpi.databaseMappingDescription
-                    : '$tableName (canonical)';
+    final headingStyle = AppShellTokens.inter(
+      fontSize: 11,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.5,
+      color: AppShellTokens.textMuted(isDark),
+    );
+    final headerBg = isDark ? AppShellTokens.darkInputFill : AppShellTokens.lightBg;
+    final line = isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9);
 
-                return DataRow(
-                  cells: [
-                    // KPI Name Column
-                    DataCell(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF3B82F6)
-                                  .withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Icon(iconData,
-                                color: const Color(0xFF3B82F6), size: 16),
-                          ),
-                          const SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                kpi.kpiLabel,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700, fontSize: 12.5),
-                              ),
-                              Text(
-                                kpi.kpiKey,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: subColor,
-                                  fontFamily: 'monospace',
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+    Widget cell(int flex, Widget child, {Alignment align = Alignment.centerLeft}) {
+      return Expanded(
+        flex: flex,
+        child: Align(alignment: align, child: child),
+      );
+    }
 
-                    // Which Data Count Table To Fetch
-                    DataCell(
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF0F172A)
-                              : const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                              color: const Color(0xFF3B82F6)
-                                  .withValues(alpha: 0.3)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.table_chart_rounded,
-                                size: 13, color: Color(0xFF3B82F6)),
-                            const SizedBox(width: 5),
-                            Text(
-                              ruleDesc,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: isDark
-                                    ? const Color(0xFF93C5FD)
-                                    : const Color(0xFF1D4ED8),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // Display Pages Chips
-                    DataCell(
-                      Wrap(
-                        spacing: 4,
-                        runSpacing: 4,
-                        children: kpi.pages.map((p) {
-                          return Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF10B981)
-                                  .withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(
-                                color: const Color(0xFF10B981)
-                                    .withValues(alpha: 0.3),
-                              ),
-                            ),
-                            child: Text(
-                              p,
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF10B981),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-
-                    // Role Visibility (Admin, Telecaller, Sales)
-                    DataCell(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _buildRoleBadge(
-                            label: 'Admin',
-                            isActive: kpi.adminVisible,
-                            activeColor: const Color(0xFFF59E0B),
-                            onTap: () => _toggleRoleVisibility(
-                                kpi, 'admin', kpi.adminVisible),
-                          ),
-                          const SizedBox(width: 5),
-                          _buildRoleBadge(
-                            label: 'Telecaller',
-                            isActive: kpi.telecallerVisible,
-                            activeColor: const Color(0xFF3B82F6),
-                            onTap: () => _toggleRoleVisibility(
-                                kpi, 'telecaller', kpi.telecallerVisible),
-                          ),
-                          const SizedBox(width: 5),
-                          _buildRoleBadge(
-                            label: 'Sales',
-                            isActive: kpi.salesVisible,
-                            activeColor: const Color(0xFF10B981),
-                            onTap: () => _toggleRoleVisibility(
-                                kpi, 'sales', kpi.salesVisible),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    // Active Switch
-                    DataCell(
-                      Transform.scale(
-                        scale: 0.8,
-                        child: Switch(
-                          value: kpi.isEnabled,
-                          activeTrackColor: const Color(0xFF10B981),
-                          onChanged: _canToggleKpi ? (val) => _toggleKpiStatus(kpi, val) : null,
-                        ),
-                      ),
-                    ),
-
-                    // Actions
-                    DataCell(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_canUseKpiActions)
-                          IconButton(
-                            icon: const Icon(Icons.edit_outlined, size: 16),
-                            tooltip: 'Edit KPI',
-                            onPressed: () => _openKpiConfigDialog(kpi),
-                          ),
-                          if (_canUseKpiActions && !kpi.isSystem)
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline_rounded,
-                                  size: 16, color: Colors.redAccent),
-                              tooltip: 'Delete KPI',
-                              onPressed: () async {
-                                final confirm = await showDialog<bool>(
-                                  context: context,
-                                  builder: (ctx) => AlertDialog(
-                                    title: const Text('Delete KPI'),
-                                    content: Text(
-                                        'Are you sure you want to delete "${kpi.kpiLabel}"?'),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () =>
-                                            Navigator.pop(ctx, false),
-                                        child: const Text('Cancel'),
-                                      ),
-                                      ElevatedButton(
-                                        style: ElevatedButton.styleFrom(
-                                            backgroundColor: Colors.red),
-                                        onPressed: () =>
-                                            Navigator.pop(ctx, true),
-                                        child: const Text('Delete'),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                                if (confirm == true) {
-                                  await _service.deleteKpiRegistryItem(kpi.id);
-                                  _fetchKpiRegistry();
-                                }
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              }).toList(),
-            ),
-          ),
+    Widget rowShell({required bool header, required double minHeight, required List<Widget> cells}) {
+      return Container(
+        constraints: BoxConstraints(minHeight: minHeight),
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: header ? 0 : 8),
+        decoration: BoxDecoration(
+          color: header ? headerBg : null,
+          border: Border(bottom: BorderSide(color: line)),
         ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: cells),
+      );
+    }
+
+    final table = ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Column(
+        children: [
+          rowShell(
+            header: true,
+            minHeight: 40,
+            cells: [
+              cell(22, Text('KPI', style: headingStyle, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              cell(12, Text('DATA SOURCE', style: headingStyle, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              cell(16, Text('SHOWN ON', style: headingStyle, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              cell(28, Text('ROLE VISIBILITY', style: headingStyle, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              cell(7, Text('SHOW', style: headingStyle, maxLines: 1, overflow: TextOverflow.ellipsis), align: Alignment.center),
+              cell(9, Text('ACTIONS', style: headingStyle, maxLines: 1, overflow: TextOverflow.ellipsis), align: Alignment.centerRight),
+            ],
+          ),
+          ..._kpiList.map((kpi) {
+            final tableName = kpi.entityTable.isNotEmpty
+                ? kpi.entityTable
+                : (kpi.dataSource.isNotEmpty ? kpi.dataSource : 'leads');
+            return rowShell(
+              header: false,
+              minHeight: 62,
+              cells: [
+                cell(
+                  22,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        kpi.kpiLabel,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppShellTokens.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppShellTokens.textPrimary(isDark),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: AppShellTokens.softBg(isDark),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          kpi.kpiKey,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppShellTokens.inter(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: AppShellTokens.textSecondary(isDark),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                cell(
+                  12,
+                  Text(
+                    tableName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppShellTokens.inter(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: AppShellTokens.textMuted(isDark),
+                    ),
+                  ),
+                ),
+                cell(
+                  16,
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: kpi.pages.map((p) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: AppShellTokens.softBg(isDark),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          p,
+                          style: AppShellTokens.inter(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppShellTokens.textSecondary(isDark),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                cell(
+                  28,
+                  Wrap(
+                    spacing: 5,
+                    runSpacing: 4,
+                    children: [
+                      _buildRoleBadge(
+                        label: 'Admin',
+                        isActive: kpi.adminVisible,
+                        onTap: () => _toggleRoleVisibility(kpi, 'admin', kpi.adminVisible),
+                      ),
+                      _buildRoleBadge(
+                        label: 'Telecaller',
+                        isActive: kpi.telecallerVisible,
+                        onTap: () => _toggleRoleVisibility(kpi, 'telecaller', kpi.telecallerVisible),
+                      ),
+                      _buildRoleBadge(
+                        label: 'Sales',
+                        isActive: kpi.salesVisible,
+                        onTap: () => _toggleRoleVisibility(kpi, 'sales', kpi.salesVisible),
+                      ),
+                    ],
+                  ),
+                ),
+                cell(
+                  7,
+                  _SettingsMiniToggle(
+                    value: kpi.isEnabled,
+                    onChanged: _canToggleKpi ? (val) => _toggleKpiStatus(kpi, val) : null,
+                  ),
+                  align: Alignment.center,
+                ),
+                cell(
+                  9,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_canUseKpiActions)
+                        _KpiIconAction(
+                          icon: Icons.edit_outlined,
+                          tooltip: 'Edit KPI',
+                          onTap: () => _openKpiConfigDialog(kpi),
+                        ),
+                      if (_canUseKpiActions) ...[
+                        const SizedBox(width: 6),
+                        _KpiIconAction(
+                          icon: Icons.delete_outline_rounded,
+                          tooltip: 'Delete KPI',
+                          danger: true,
+                          onTap: () async {
+                            final confirm = await _showPkfDialog<bool>(
+                              context: context,
+                              builder: (ctx) => _PkfDialogFrame(
+                                width: 520,
+                                icon: Icons.delete_outline_rounded,
+                                iconBg: AppShellTokens.dangerBg,
+                                iconFg: AppShellTokens.danger,
+                                title: 'Delete “${kpi.kpiLabel}”?',
+                                subtitle: 'It will disappear from every dashboard and report that uses it.',
+                                cancelLabel: 'Cancel',
+                                okLabel: 'Delete KPI',
+                                okColor: AppShellTokens.danger,
+                                onCancel: () => Navigator.pop(ctx, false),
+                                onOk: () => Navigator.pop(ctx, true),
+                                body: const SizedBox.shrink(),
+                              ),
+                            );
+                            if (confirm == true) {
+                              await _service.deleteKpiRegistryItem(kpi.id);
+                              _fetchKpiRegistry();
+                            }
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                  align: Alignment.centerRight,
+                ),
+              ],
+            );
+          }),
+        ],
       ),
+    );
+
+    // Same as the reference table: fill the card on a normal desktop width.
+    // Only the narrow layout falls back to a sideways scroll, so Show and
+    // Actions stay reachable instead of being clipped.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        const minTableWidth = 760.0;
+        final fitted = SizedBox(
+          width: width.isFinite && width >= minTableWidth ? width : minTableWidth,
+          child: table,
+        );
+        if (!width.isFinite || width < minTableWidth) {
+          return Scrollbar(
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: fitted,
+            ),
+          );
+        }
+        return fitted;
+      },
     );
   }
 
   Widget _buildRoleBadge({
     required String label,
     required bool isActive,
-    required Color activeColor,
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      onTap: _canUseKpiActions ? onTap : null,
-      borderRadius: BorderRadius.circular(4),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        decoration: BoxDecoration(
-          color: isActive
-              ? activeColor.withValues(alpha: 0.15)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(
-            color: isActive
-                ? activeColor
-                : Colors.grey.withValues(alpha: 0.4),
+    final isDark = ThemeManager().isDarkMode;
+    final (Color bg, Color border, Color fg) = switch (label) {
+      'Admin' => (const Color(0xFFFFFBEB), const Color(0xFFFCD34D), const Color(0xFFB45309)),
+      'Telecaller' => (const Color(0xFFEFF6FF), const Color(0xFF93C5FD), const Color(0xFF1D4ED8)),
+      _ => (const Color(0xFFECFDF5), const Color(0xFF86EFAC), const Color(0xFF047857)),
+    };
+    final idleBorder = AppShellTokens.border(isDark);
+    final idleFg = AppShellTokens.textMuted(isDark);
+    final idleBg = isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface;
+
+    return MouseRegion(
+      cursor: _canUseKpiActions ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      child: GestureDetector(
+        onTap: _canUseKpiActions ? onTap : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: isActive ? bg : idleBg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: isActive ? border : idleBorder),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isActive ? Icons.check_circle : Icons.circle_outlined,
-              size: 11,
-              color: isActive ? activeColor : Colors.grey,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                color: isActive ? activeColor : Colors.grey,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                isActive ? '✓' : '○',
+                style: AppShellTokens.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isActive ? fg : idleFg,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: AppShellTokens.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isActive ? fg : idleFg,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1159,9 +1066,7 @@ class _KpiConfigModalState extends State<_KpiConfigModal> {
   Future<void> _submit() async {
     final label = _labelController.text.trim();
     if (label.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a KPI label.')),
-      );
+      showSettingsToast(context, 'Give the KPI a name');
       return;
     }
 
@@ -1195,9 +1100,7 @@ class _KpiConfigModalState extends State<_KpiConfigModal> {
     } catch (e) {
       if (mounted) {
         setState(() => _isSaving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving KPI: $e')),
-        );
+        showSettingsToast(context, 'Error saving KPI: $e');
       }
     }
   }
@@ -1205,176 +1108,153 @@ class _KpiConfigModalState extends State<_KpiConfigModal> {
   @override
   Widget build(BuildContext context) {
     final isDark = ThemeManager().isDarkMode;
-    final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
-    final subColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-    final borderColor =
-        isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final textColor = isDark ? Colors.white : AppShellTokens.lightInk;
+    final subColor = isDark ? AppShellTokens.darkMuted : AppShellTokens.lightMuted;
+    final borderColor = AppShellTokens.border(isDark);
+    final pages = List<String>.from(_KpiConfigScreenState.kAvailablePages);
+    final joinedPages = _selectedPages.join(', ');
+    if (joinedPages.isNotEmpty && !pages.contains(joinedPages)) {
+      pages.insert(0, joinedPages);
+    }
+    final pageValue = pages.contains(joinedPages)
+        ? joinedPages
+        : (_selectedPages.isNotEmpty && pages.contains(_selectedPages.first)
+            ? _selectedPages.first
+            : pages.first);
 
-    return Dialog(
-      backgroundColor: cardBg,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: Container(
-        width: 600,
-        padding: const EdgeInsets.all(20),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
+    final nameField = _PkfField(
+      label: 'Name *',
+      child: _pkfTextField(
+        controller: _labelController,
+        isDark: isDark,
+        textColor: textColor,
+      ),
+    );
+    final keyField = _PkfField(
+      label: 'Key',
+      child: _pkfTextField(
+        controller: _keyController,
+        isDark: isDark,
+        textColor: textColor,
+        hint: 'auto from name',
+      ),
+    );
+
+    return _PkfDialogFrame(
+      width: 720,
+      icon: Icons.grid_view_rounded,
+      iconBg: isDark ? AppShellTokens.emeraldBgDark : AppShellTokens.emeraldBg,
+      iconFg: AppShellTokens.emerald,
+      title: widget.kpi != null ? 'Edit KPI · ${widget.kpi!.kpiLabel}' : 'Add KPI',
+      cancelLabel: 'Cancel',
+      okLabel: 'Save KPI',
+      okColor: AppShellTokens.emerald,
+      busy: _isSaving,
+      onCancel: () => Navigator.pop(context),
+      onOk: _isSaving ? null : _submit,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 520) {
+                return Column(
+                  children: [
+                    nameField,
+                    const SizedBox(height: 14),
+                    keyField,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: nameField),
+                  const SizedBox(width: 12),
+                  Expanded(child: keyField),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+          _PkfField(
+            label: 'Data source (table or filter)',
+            child: _buildSearchableTemplatePicker(textColor, subColor, borderColor, isDark),
+          ),
+          const SizedBox(height: 14),
+          _PkfField(
+            label: 'Shown on',
+            child: _pkfDropdown<String>(
+              key: ValueKey(pageValue),
+              value: pageValue,
+              isDark: isDark,
+              textColor: textColor,
+              items: pages,
+              onChanged: (val) {
+                if (val == null) return;
+                setState(() {
+                  if (val == joinedPages && _selectedPages.length > 1) return;
+                  _selectedPages = [val];
+                });
+              },
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Visible to',
+            style: AppShellTokens.inter(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: isDark ? AppShellTokens.darkInk : AppShellTokens.lightInk2,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 14,
+            runSpacing: 4,
             children: [
-              // Dialog Header
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    widget.kpi != null ? 'Edit KPI Configuration' : 'Configure New KPI',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: textColor,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              const Divider(height: 18),
-
-              // KPI Name
-              const Text('KPI Label / Name',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 5),
-              TextField(
-                controller: _labelController,
-                style: TextStyle(fontSize: 13, color: textColor),
-                decoration: InputDecoration(
-                  hintText: 'e.g. Available Inventory, Fresh Leads, Deals Won',
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Searchable Count Source Dropdown
-              const Text('Which Data Count Table To Fetch',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 5),
-              _buildSearchableTemplatePicker(textColor, subColor, borderColor, isDark),
-              const SizedBox(height: 14),
-
-              // Display Pages
-              const Text('Show In Pages',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: _KpiConfigScreenState.kAvailablePages.map((page) {
-                  final isSelected = _selectedPages.contains(page);
-                  return FilterChip(
-                    label: Text(page, style: const TextStyle(fontSize: 11.5)),
-                    selected: isSelected,
-                    selectedColor: const Color(0xFF10B981).withValues(alpha: 0.2),
-                    checkmarkColor: const Color(0xFF10B981),
-                    onSelected: (selected) {
-                      setState(() {
-                        if (selected) {
-                          _selectedPages.add(page);
-                        } else {
-                          _selectedPages.remove(page);
-                        }
-                      });
-                    },
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 14),
-
-              // Role Visibility
-              const Text('Role-wise Visibility',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Checkbox(
-                    value: _adminVisible,
-                    activeColor: const Color(0xFFF59E0B),
-                    onChanged: (v) =>
-                        setState(() => _adminVisible = v ?? true),
-                  ),
-                  const Text('👑 Admin', style: TextStyle(fontSize: 12)),
-                  const SizedBox(width: 14),
-                  Checkbox(
-                    value: _telecallerVisible,
-                    activeColor: const Color(0xFF3B82F6),
-                    onChanged: (v) =>
-                        setState(() => _telecallerVisible = v ?? false),
-                  ),
-                  const Text('🎧 Telecaller', style: TextStyle(fontSize: 12)),
-                  const SizedBox(width: 14),
-                  Checkbox(
-                    value: _salesVisible,
-                    activeColor: const Color(0xFF10B981),
-                    onChanged: (v) =>
-                        setState(() => _salesVisible = v ?? false),
-                  ),
-                  const Text('💼 Sales', style: TextStyle(fontSize: 12)),
-                ],
-              ),
-              const SizedBox(height: 14),
-
-              // Description / Why
-              const Text('Why Do We Have This KPI? (Optional)',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 5),
-              TextField(
-                controller: _whyController,
-                maxLines: 2,
-                style: TextStyle(fontSize: 12.5, color: textColor),
-                decoration: InputDecoration(
-                  hintText: 'Brief context explaining how this metric impacts business operations.',
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                ),
-              ),
-              const SizedBox(height: 20),
-
-              // Action Buttons
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 10),
-                  ElevatedButton(
-                    onPressed: _isSaving ? null : _submit,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF10B981),
-                      foregroundColor: Colors.white,
-                    ),
-                    child: _isSaving
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Text('Save Configuration'),
-                  ),
-                ],
-              ),
+              _roleCheck('Admin', _adminVisible, (v) => setState(() => _adminVisible = v)),
+              _roleCheck('Telecaller', _telecallerVisible, (v) => setState(() => _telecallerVisible = v)),
+              _roleCheck('Sales', _salesVisible, (v) => setState(() => _salesVisible = v)),
             ],
           ),
-        ),
+        ],
+      ),
+    );
+  }
+
+  Widget _roleCheck(String label, bool value, ValueChanged<bool> onChanged) {
+    final isDark = ThemeManager().isDarkMode;
+    return InkWell(
+      onTap: () => onChanged(!value),
+      borderRadius: BorderRadius.circular(6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IgnorePointer(
+            child: SizedBox(
+              width: 18,
+              height: 18,
+              child: Checkbox(
+                value: value,
+                activeColor: AppShellTokens.emerald,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                side: BorderSide(color: AppShellTokens.border(isDark)),
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: AppShellTokens.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: AppShellTokens.textPrimary(isDark),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1491,39 +1371,590 @@ class _KpiConfigModalState extends State<_KpiConfigModal> {
           },
         );
       },
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(9),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(8),
+          color: isDark ? AppShellTokens.darkInputFill : AppShellTokens.lightSurface,
+          borderRadius: BorderRadius.circular(9),
           border: Border.all(color: borderColor),
         ),
         child: Row(
           children: [
-            const Icon(Icons.table_chart_rounded,
-                size: 16, color: Color(0xFF3B82F6)),
-            const SizedBox(width: 8),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _selectedTemplate?['label'] ?? 'Select Data Count Source',
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: textColor),
+              child: Text(
+                (_selectedTemplate?['table'] ?? 'leads').toString(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppShellTokens.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: textColor,
+                ),
+              ),
+            ),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: subColor),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KpiAddButton extends StatefulWidget {
+  final VoidCallback onTap;
+  const _KpiAddButton({required this.onTap});
+
+  @override
+  State<_KpiAddButton> createState() => _KpiAddButtonState();
+}
+
+class _KpiAddButtonState extends State<_KpiAddButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _hovered ? AppShellTokens.emeraldButtonHover : AppShellTokens.emerald;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: bg),
+            boxShadow: [
+              BoxShadow(
+                color: AppShellTokens.emerald.withValues(alpha: 0.35),
+                blurRadius: 12,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            '+ Add KPI',
+            style: AppShellTokens.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _KpiIconAction extends StatefulWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool danger;
+
+  const _KpiIconAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.danger = false,
+  });
+
+  @override
+  State<_KpiIconAction> createState() => _KpiIconActionState();
+}
+
+class _KpiIconActionState extends State<_KpiIconAction> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = widget.danger ? const Color(0xFFDC2626) : AppShellTokens.textSecondary(isDark);
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: _hovered
+                  ? AppShellTokens.hoverBg(isDark)
+                  : (isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppShellTokens.border(isDark)),
+            ),
+            alignment: Alignment.center,
+            child: Icon(widget.icon, size: 15, color: fg),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<T?> _showPkfDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+}) {
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close',
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 220),
+    pageBuilder: (ctx, anim, _) {
+      return AnimatedBuilder(
+        animation: anim,
+        child: builder(ctx),
+        builder: (context, child) {
+          final t = Curves.easeOut.transform(anim.value);
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  onTap: () => Navigator.of(ctx).maybePop(),
+                  child: Opacity(
+                    opacity: t,
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+                      child: const ColoredBox(color: Color(0x730F172A)),
+                    ),
                   ),
-                  Text(
-                    '${_selectedTemplate?['category'] ?? ''} • ${_selectedTemplate?['rule'] ?? ''}',
-                    style: TextStyle(fontSize: 11, color: subColor),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 64, 16, 16),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Opacity(
+                    opacity: t,
+                    child: Transform.translate(
+                      offset: Offset(0, 12 * (1 - t)),
+                      child: Transform.scale(
+                        scale: 0.98 + (0.02 * t),
+                        alignment: Alignment.topCenter,
+                        child: child,
+                      ),
+                    ),
                   ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+}
+
+class _PkfDialogFrame extends StatelessWidget {
+  const _PkfDialogFrame({
+    required this.width,
+    required this.icon,
+    required this.iconBg,
+    required this.iconFg,
+    required this.title,
+    required this.body,
+    required this.cancelLabel,
+    required this.okLabel,
+    required this.okColor,
+    required this.onCancel,
+    required this.onOk,
+    this.subtitle,
+    this.busy = false,
+  });
+
+  final double width;
+  final IconData icon;
+  final Color iconBg;
+  final Color iconFg;
+  final String title;
+  final String? subtitle;
+  final Widget body;
+  final String cancelLabel;
+  final String okLabel;
+  final Color okColor;
+  final VoidCallback onCancel;
+  final VoidCallback? onOk;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = ThemeManager().isDarkMode;
+    final surface = isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface;
+    final line = AppShellTokens.border(isDark);
+    final footerBg = isDark ? AppShellTokens.darkSoft : AppShellTokens.lightBg;
+
+    final screen = MediaQuery.sizeOf(context).width - 32;
+    return SizedBox(
+      width: width < screen ? width : screen,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x730F172A),
+              blurRadius: 70,
+              spreadRadius: -18,
+              offset: Offset(0, 30),
+            ),
+          ],
+        ),
+        child: Material(
+          color: surface,
+          elevation: 0,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 20, 22, 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: iconBg,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(icon, size: 18, color: iconFg),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: AppShellTokens.inter(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: AppShellTokens.textPrimary(isDark),
+                              ),
+                            ),
+                            if (subtitle != null) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                subtitle!,
+                                style: AppShellTokens.inter(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.45,
+                                  color: AppShellTokens.textMuted(isDark),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _PkfIconX(onTap: onCancel),
+                  ],
+                ),
+              ),
+              Divider(height: 1, thickness: 1, color: line),
+              if (body is! SizedBox)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+                  child: body,
+                ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
+                decoration: BoxDecoration(
+                  color: footerBg,
+                  border: Border(top: BorderSide(color: line)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    _PkfDialogButton(label: cancelLabel, onTap: onCancel),
+                    const SizedBox(width: 10),
+                    _PkfDialogButton(
+                      label: okLabel,
+                      filledColor: okColor,
+                      onTap: busy ? null : onOk,
+                      busy: busy,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PkfIconX extends StatefulWidget {
+  const _PkfIconX({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  State<_PkfIconX> createState() => _PkfIconXState();
+}
+
+class _PkfIconXState extends State<_PkfIconX> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = ThemeManager().isDarkMode;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          width: 32,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _hover ? AppShellTokens.hoverBg(isDark) : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppShellTokens.border(isDark)),
+          ),
+          child: Text(
+            '×',
+            style: AppShellTokens.inter(
+              fontSize: 18,
+              fontWeight: FontWeight.w500,
+              height: 1,
+              color: AppShellTokens.textMuted(isDark),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PkfDialogButton extends StatefulWidget {
+  const _PkfDialogButton({
+    required this.label,
+    required this.onTap,
+    this.filledColor,
+    this.busy = false,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final Color? filledColor;
+  final bool busy;
+
+  @override
+  State<_PkfDialogButton> createState() => _PkfDialogButtonState();
+}
+
+class _PkfDialogButtonState extends State<_PkfDialogButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = ThemeManager().isDarkMode;
+    final filled = widget.filledColor;
+    final enabled = widget.onTap != null;
+    final bg = filled != null
+        ? (enabled ? filled : filled.withValues(alpha: 0.45))
+        : (_hover ? AppShellTokens.hoverBg(isDark) : (isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface));
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: filled ?? AppShellTokens.border(isDark)),
+          ),
+          child: widget.busy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : Text(
+                  widget.label,
+                  style: AppShellTokens.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: filled != null ? Colors.white : AppShellTokens.textPrimary(isDark),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PkfField extends StatelessWidget {
+  const _PkfField({required this.label, required this.child});
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = ThemeManager().isDarkMode;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          label,
+          style: AppShellTokens.inter(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppShellTokens.darkInk : AppShellTokens.lightInk2,
+          ),
+        ),
+        const SizedBox(height: 5),
+        child,
+      ],
+    );
+  }
+}
+
+Widget _pkfTextField({
+  required TextEditingController controller,
+  required bool isDark,
+  required Color textColor,
+  String? hint,
+}) {
+  final line = AppShellTokens.border(isDark);
+  return TextField(
+    controller: controller,
+    style: AppShellTokens.inter(fontSize: 13, fontWeight: FontWeight.w500, color: textColor),
+    decoration: InputDecoration(
+      isDense: true,
+      hintText: hint,
+      hintStyle: AppShellTokens.inter(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+        color: AppShellTokens.textMuted(isDark),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      filled: true,
+      fillColor: isDark ? AppShellTokens.darkInputFill : AppShellTokens.lightSurface,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide(color: line)),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide(color: line)),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(9),
+        borderSide: BorderSide(color: AppShellTokens.emerald2),
+      ),
+    ),
+  );
+}
+
+Widget _pkfDropdown<T>({
+  Key? key,
+  required T value,
+  required bool isDark,
+  required Color textColor,
+  required List<T> items,
+  required ValueChanged<T?> onChanged,
+}) {
+  final line = AppShellTokens.border(isDark);
+  return DropdownButtonFormField<T>(
+    key: key,
+    initialValue: value,
+    isExpanded: true,
+    items: items
+        .map(
+          (item) => DropdownMenuItem<T>(
+            value: item,
+            child: Text(
+              '$item',
+              overflow: TextOverflow.ellipsis,
+              style: AppShellTokens.inter(fontSize: 13, fontWeight: FontWeight.w500, color: textColor),
+            ),
+          ),
+        )
+        .toList(),
+    onChanged: onChanged,
+    icon: Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: AppShellTokens.textMuted(isDark)),
+    dropdownColor: isDark ? AppShellTokens.surface(true) : AppShellTokens.lightSurface,
+    decoration: InputDecoration(
+      isDense: true,
+      contentPadding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      filled: true,
+      fillColor: isDark ? AppShellTokens.darkInputFill : AppShellTokens.lightSurface,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide(color: line)),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide(color: line)),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(9),
+        borderSide: BorderSide(color: AppShellTokens.emerald2),
+      ),
+    ),
+  );
+}
+
+class _SettingsMiniToggle extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  const _SettingsMiniToggle({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onChanged != null;
+    return Opacity(
+      opacity: enabled ? 1 : 0.5,
+      child: GestureDetector(
+        onTap: enabled ? () => onChanged!(!value) : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          width: 28,
+          height: 16,
+          decoration: BoxDecoration(
+            color: value ? AppShellTokens.emerald2 : const Color(0xFFD1D5DB),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: AnimatedAlign(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              width: 12,
+              height: 12,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: const [
+                  BoxShadow(color: Color(0x33000000), blurRadius: 2, offset: Offset(0, 1)),
                 ],
               ),
             ),
-            Icon(Icons.arrow_drop_down_rounded, color: subColor),
-          ],
+          ),
         ),
       ),
     );

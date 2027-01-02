@@ -19,6 +19,7 @@ import 'features/integration/services/integration_service.dart';
 import 'core/navigation/app_router.dart';
 import 'core/security/access_control_bloc.dart';
 import 'core/design_system/theme/propkart_theme.dart';
+import 'core/design_system/widgets/app_status_snackbar.dart';
 import 'core/theme/theme_manager.dart';
 
 import 'core/storage/isar_service.dart';
@@ -298,7 +299,9 @@ class _MyAppState extends State<MyApp> {
                 );
                 return MediaQuery(
                   data: media.copyWith(textScaler: scaler),
-                  child: child ?? const SizedBox.shrink(),
+                  child: PropKartScaffoldMessenger(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
                 );
               },
             );

@@ -130,5 +130,19 @@ class ThemeManager extends ChangeNotifier {
       await prefs.setBool(_prefsKey, _isDarkMode);
     } catch (_) {}
   }
+
+  /// Atomically applies both theme preset and Light/Dark brightness mode with one notification.
+  Future<void> applyThemeAndMode(String themeId, bool isDark) async {
+    final preset = AppThemePresets.getById(themeId);
+    if (_selectedThemeId == preset.id && _isDarkMode == isDark) return;
+    _selectedThemeId = preset.id;
+    _isDarkMode = isDark;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_themeIdPrefsKey, _selectedThemeId);
+      await prefs.setBool(_prefsKey, _isDarkMode);
+    } catch (_) {}
+  }
 }
 

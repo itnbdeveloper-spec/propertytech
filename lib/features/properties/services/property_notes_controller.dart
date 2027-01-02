@@ -108,6 +108,21 @@ class PropertyNotesController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  @visibleForTesting
+  void setTestState({bool? enabled, Map<String, int>? counts}) {
+    _userId = RoleGuard.currentUser?.id;
+    if (enabled != null) {
+      _accessKnown = true;
+      _enabled = enabled;
+    }
+    if (counts != null) {
+      _counts
+        ..clear()
+        ..addAll(counts);
+    }
+    notifyListeners();
+  }
+
   void _handleError(Object error) {
     if (error is DioException) {
       final data = error.response?.data;

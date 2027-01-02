@@ -5,8 +5,14 @@ import '../../../core/theme/theme_manager.dart';
 class WelcomeHeader extends StatelessWidget {
   final String userName;
   final String? dateText;
+  final Widget? trailing;
 
-  const WelcomeHeader({super.key, required this.userName, this.dateText});
+  const WelcomeHeader({
+    super.key,
+    required this.userName,
+    this.dateText,
+    this.trailing,
+  });
 
   String _getGreeting() {
     final hour = DateTime.now().hour;
@@ -85,10 +91,10 @@ class WelcomeHeader extends StatelessWidget {
               Text(
                 displayName,
                 style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
+                  fontSize: 26,
+                  fontWeight: FontWeight.w700,
                   color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF14213D),
-                  letterSpacing: -0.6,
+                  letterSpacing: -0.4,
                 ),
               ),
               const SizedBox(height: 4),
@@ -104,16 +110,21 @@ class WelcomeHeader extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         _buildDateCard(dateString, isDark),
+        if (trailing != null) ...[
+          const SizedBox(width: 10),
+          trailing!,
+        ],
       ],
     );
   }
 
   Widget _buildDateCard(String dateString, bool isDark) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      height: 38,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF1E293B) : Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: isDark ? const Color(0xFF334155) : const Color(0xFFE8ECF2),
           width: 1,

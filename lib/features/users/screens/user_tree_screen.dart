@@ -1,17 +1,15 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/api/dio_client.dart';
-import '../../../core/network/sync_manager.dart';
-import '../../../core/design_system/tokens/app_colors.dart';
-import '../../../core/design_system/tokens/app_spacing.dart';
-import '../../../core/design_system/widgets/crm_page_header.dart';
-import '../../../core/security/role_guard.dart';
 
-/// Super Admin view of the employee hierarchy: Administrators → Telecallers / Salespersons.
-/// Built from live `/users` records using each employee's `admin_id` (falling back to `created_by`).
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
+import '../../../core/api/dio_client.dart';
+import '../../../core/security/role_guard.dart';
+import '../widgets/employees_ui/employees_tokens.dart';
+import '../widgets/employees_ui/employees_widgets.dart';
+
+/// Employee / User organization tree and list directory matching `employee-tree.html`.
 class UserTreeScreen extends StatefulWidget {
   const UserTreeScreen({super.key});
 
@@ -19,1178 +17,1886 @@ class UserTreeScreen extends StatefulWidget {
   State<UserTreeScreen> createState() => _UserTreeScreenState();
 }
 
-class _TreeUser {
-  final String id;
-  final String name;
-  final String email;
-  final String role;
-  final bool isActive;
-  final String? adminId;
-  final String? createdBy;
-
-  const _TreeUser({
-    required this.id,
-    required this.name,
-    required this.email,
-    required this.role,
-    required this.isActive,
-    this.adminId,
-    this.createdBy,
-  });
-
-  bool get isAdmin => role.toLowerCase() == 'admin';
-  bool get isTelecaller => role.toLowerCase().contains('telecaller');
-  bool get isSales => role.toLowerCase() == 'sales' || role.toLowerCase() == 'salesperson';
-
-  factory _TreeUser.fromJson(Map<String, dynamic> json) {
-    final roles = json['roles'];
-    final role = (roles is Map ? roles['name'] : null) ?? json['role_name'] ?? json['role'] ?? '';
-    String? clean(dynamic v) {
-      final s = v?.toString().trim() ?? '';
-      return s.isEmpty || s == 'null' ? null : s;
-    }
-
-    return _TreeUser(
-      id: json['id']?.toString() ?? '',
-      name: clean(json['full_name']) ?? clean(json['email']) ?? 'User',
-      email: clean(json['email']) ?? '',
-      role: role.toString(),
-      isActive: json['is_active'] != false,
-      adminId: clean(json['admin_id']),
-      createdBy: clean(json['created_by']),
-    );
-  }
-}
-
-class _AdminBranch {
-  final _TreeUser admin;
-  final List<_TreeUser> telecallers;
-  final List<_TreeUser> salespersons;
-  _AdminBranch(this.admin, {List<_TreeUser>? telecallers, List<_TreeUser>? salespersons})
-    : telecallers = telecallers ?? [],
-      salespersons = salespersons ?? [];
-}
-
 class _UserTreeScreenState extends State<UserTreeScreen> {
-  bool _isLoading = true;
-  String? _error;
-  List<_AdminBranch> _branches = [];
-  List<_TreeUser> _unlinked = [];
-
   final TextEditingController _searchController = TextEditingController();
-  String _query = '';
-  Set<String>? _serverMatchIds;
-  int _treeSearchRequest = 0;
-  Timer? _treeSearchDebounce;
-  StreamSubscription<Set<String>>? _treeRefreshSub;
-  String _view = 'tree';
-  final TransformationController _graphController = TransformationController();
-  final GlobalKey _graphContentKey = GlobalKey();
-  final GlobalKey _graphViewportKey = GlobalKey();
+  final TransformationController _transformController = TransformationController();
+  Timer? _searchDebounce;
 
-  static const _adminColor = Color(0xFF7C3AED);
-  static const _telecallerColor = Color(0xFF0284C7);
-  static const _salesColor = Color(0xFF059669);
-  static const _matchColor = Color(0xFFF59E0B);
+  bool _loading = true;
+  bool _searching = false;
+  String? _errorMessage;
+  String _searchQuery = '';
+  String _view = 'tree'; // 'tree' | 'list'
+  double _scale = 1.0;
+
+  // All users returned from /users (role-scoped by backend)
+  List<_TreeUser> _allUsers = [];
+  // Super Admin hierarchy
+  _TreeUser? _superAdmin;
+  List<_AdminBranch> _branches = [];
+  List<_TreeUser> _unlinkedUsers = [];
+  // Search matches (live API filtered when _searchQuery is non-empty)
+  List<_TreeUser> _searchResults = [];
+
+  bool get _isAdminView =>
+      !RoleGuard.isSuperAdmin(RoleGuard.currentUser?.role);
+
+  String get _orgTitle {
+    final org = RoleGuard.currentUser?.organizationName?.trim() ?? '';
+    return org.isNotEmpty ? org : 'NB PropertyTech';
+  }
 
   @override
   void initState() {
     super.initState();
-    _treeRefreshSub = SyncManager().tableChanges.listen((tables) {
-      if (!mounted || _query.isEmpty) return;
-      if (tables.contains('users')) _fetchTreeSearch(_query);
-    });
     _loadTree();
   }
 
   @override
   void dispose() {
-    _treeSearchDebounce?.cancel();
-    _treeRefreshSub?.cancel();
+    _searchDebounce?.cancel();
     _searchController.dispose();
-    _graphController.dispose();
+    _transformController.dispose();
     super.dispose();
   }
 
-  /// Admins see only their own branch; `/users` is already scoped server-side to the caller's employees.
-  bool get _isAdminView => !RoleGuard.isSuperAdmin(RoleGuard.currentUser?.role);
-
-  bool get _isSearching => _query.isNotEmpty;
-
-  bool _matches(_TreeUser u) => _isSearching && (_serverMatchIds?.contains(u.id) ?? false);
-
-  /// Branches visible for the current search: an Administrator whose name matches keeps all
-  /// employees; otherwise only matching employees are kept, and empty branches are hidden.
-  List<_AdminBranch> get _visibleBranches {
-    if (!_isSearching) return _branches;
-    final out = <_AdminBranch>[];
-    for (final b in _branches) {
-      if (_matches(b.admin)) {
-        out.add(b);
-        continue;
-      }
-      final tc = b.telecallers.where(_matches).toList();
-      final sp = b.salespersons.where(_matches).toList();
-      if (tc.isNotEmpty || sp.isNotEmpty) out.add(_AdminBranch(b.admin, telecallers: tc, salespersons: sp));
-    }
-    return out;
+  String get _adminRootLabel {
+    final name = RoleGuard.currentUser?.fullName.trim() ?? '';
+    return name.isNotEmpty ? name : 'Admin';
   }
 
-  List<_TreeUser> get _visibleUnlinked => _isSearching ? _unlinked.where(_matches).toList() : _unlinked;
-
-  int get _matchCount {
-    var n = 0;
-    for (final b in _branches) {
-      if (_matches(b.admin)) n++;
-      n += b.telecallers.where(_matches).length + b.salespersons.where(_matches).length;
-    }
-    return n + _unlinked.where(_matches).length;
+  bool _isAdminRole(String roleName) {
+    final r = roleName.trim().toLowerCase();
+    return r == 'admin' || r == 'super admin';
   }
 
-  void _onSearchChanged(String value) {
-    final next = value.trim();
-    setState(() => _query = next.toLowerCase());
-    _treeSearchDebounce?.cancel();
-    _treeSearchDebounce = Timer(const Duration(milliseconds: 250), () {
-      _fetchTreeSearch(next);
-    });
-    if (_view == 'graph') _fitGraph();
+  bool _isSalesRole(String roleName) {
+    final r = roleName.trim().toLowerCase();
+    return r == 'sales' || r == 'salesperson';
   }
 
-  Future<void> _fetchTreeSearch(String raw) async {
-    final request = ++_treeSearchRequest;
-    if (raw.trim().isEmpty) {
-      if (!mounted || request != _treeSearchRequest) return;
-      setState(() => _serverMatchIds = null);
-      return;
-    }
-    if (mounted) setState(() => _serverMatchIds = null);
-    try {
-      final res = await DioClient.dio.get('/users', queryParameters: {'search': raw.trim(), 'limit': '200'});
-      if (!mounted || request != _treeSearchRequest) return;
-      final data = res.data is Map ? res.data['data'] : null;
-      final rawList = data is Map && data['users'] is List ? data['users'] as List : (data is List ? data : const []);
-      final ids = rawList
-          .whereType<Map>()
-          .map((row) => (row['id'] ?? '').toString())
-          .where((id) => id.isNotEmpty)
-          .toSet();
-      setState(() => _serverMatchIds = ids);
-    } catch (_) {
-      if (!mounted || request != _treeSearchRequest) return;
-      setState(() => _serverMatchIds = {});
-    }
+  bool _isTelecallerRole(String roleName) {
+    return roleName.trim().toLowerCase() == 'telecaller';
   }
 
   Future<void> _loadTree() async {
     setState(() {
-      _isLoading = true;
-      _error = null;
+      _loading = true;
+      _errorMessage = null;
     });
+
     try {
-      final res = await DioClient.dio.get('/users');
-      final data = res.data is Map ? res.data['data'] : null;
-      final rawList = data is Map && data['users'] is List ? data['users'] as List : (data is List ? data : const []);
+      final response = await DioClient.dio.get(
+        '/users',
+        queryParameters: {'page': 1, 'limit': 200},
+      );
+      final data = response.data['data'] ?? response.data;
+      final rawList = (data['users'] ?? data['items'] ?? data) as List<dynamic>;
       final users = rawList
-          .whereType<Map>()
-          .map((e) => _TreeUser.fromJson(Map<String, dynamic>.from(e)))
-          .where((u) => u.id.isNotEmpty)
+          .whereType<Map<String, dynamic>>()
+          .map(_TreeUser.fromJson)
           .toList();
 
-      int byName(_TreeUser a, _TreeUser b) => a.name.toLowerCase().compareTo(b.name.toLowerCase());
-
       if (_isAdminView) {
-        final me = RoleGuard.currentUser;
-        final myIds = {me?.id, me?.adminId}.whereType<String>().where((s) => s.isNotEmpty).toSet();
-        final self = users.firstWhere(
-          (u) => u.id == me?.id,
-          orElse: () => _TreeUser(
-            id: me?.id ?? '',
-            name: (me?.fullName.trim().isNotEmpty ?? false) ? me!.fullName.trim() : 'Administrator',
-            email: me?.email ?? '',
-            role: 'Admin',
-            isActive: true,
-          ),
-        );
-        final branch = _AdminBranch(self);
-        for (final u in users.where((u) => (u.isTelecaller || u.isSales) && u.id != self.id)) {
-          if (myIds.contains(u.adminId) || myIds.contains(u.createdBy)) {
-            (u.isTelecaller ? branch.telecallers : branch.salespersons).add(u);
-          }
-        }
-        branch.telecallers.sort(byName);
-        branch.salespersons.sort(byName);
+        final employeesOnly =
+            users.where((u) => !_isAdminRole(u.roleName)).toList();
         if (!mounted) return;
         setState(() {
-          _branches = [branch];
-          _unlinked = [];
-          _isLoading = false;
+          _allUsers = employeesOnly;
+          _superAdmin = null;
+          _branches = const [];
+          _unlinkedUsers = const [];
+          _loading = false;
         });
-        if (_view == 'graph') _fitGraph();
-        return;
-      }
+      } else {
+        _TreeUser? superAdmin;
+        final List<_TreeUser> admins = [];
+        final List<_TreeUser> nonAdmins = [];
 
-      final branches = <String, _AdminBranch>{};
-      for (final u in users.where((u) => u.isAdmin)) {
-        branches[u.id] = _AdminBranch(u);
-      }
-      final unlinked = <_TreeUser>[];
-      for (final u in users.where((u) => u.isTelecaller || u.isSales)) {
-        final ownerId = branches.containsKey(u.adminId)
-            ? u.adminId
-            : (branches.containsKey(u.createdBy) ? u.createdBy : null);
-        if (ownerId == null) {
-          unlinked.add(u);
-          continue;
+        for (final u in users) {
+          final roleLower = u.roleName.toLowerCase();
+          if (roleLower == 'super admin') {
+            superAdmin ??= u;
+          } else if (roleLower == 'admin') {
+            admins.add(u);
+          } else {
+            nonAdmins.add(u);
+          }
         }
-        final branch = branches[ownerId]!;
-        (u.isTelecaller ? branch.telecallers : branch.salespersons).add(u);
+
+        admins.sort((a, b) => a.fullName.compareTo(b.fullName));
+
+        final Map<String, List<_TreeUser>> byParent = {};
+        final Set<String> adminIds = admins.map((a) => a.id).toSet();
+        final List<_TreeUser> unlinked = [];
+
+        for (final u in nonAdmins) {
+          final parentId = u.parentUserId;
+          if (parentId != null && adminIds.contains(parentId)) {
+            byParent.putIfAbsent(parentId, () => []).add(u);
+          } else {
+            unlinked.add(u);
+          }
+        }
+
+        final branches = admins.map((admin) {
+          final children = byParent[admin.id] ?? const <_TreeUser>[];
+          final sales = children
+              .where((c) => c.roleName.toLowerCase() == 'sales')
+              .toList()
+            ..sort((a, b) => a.fullName.compareTo(b.fullName));
+          final telecallers = children
+              .where((c) => c.roleName.toLowerCase() == 'telecaller')
+              .toList()
+            ..sort((a, b) => a.fullName.compareTo(b.fullName));
+          final others = children
+              .where(
+                (c) =>
+                    c.roleName.toLowerCase() != 'sales' &&
+                    c.roleName.toLowerCase() != 'telecaller',
+              )
+              .toList()
+            ..sort((a, b) => a.fullName.compareTo(b.fullName));
+          return _AdminBranch(
+            admin: admin,
+            sales: sales,
+            telecallers: telecallers,
+            others: others,
+          );
+        }).toList();
+
+        unlinked.sort((a, b) => a.fullName.compareTo(b.fullName));
+
+        if (!mounted) return;
+        setState(() {
+          _allUsers = users;
+          _superAdmin = superAdmin;
+          _branches = branches;
+          _unlinkedUsers = unlinked;
+          _loading = false;
+        });
       }
 
-      final sorted = branches.values.toList()..sort((a, b) => byName(a.admin, b.admin));
-      for (final b in sorted) {
-        b.telecallers.sort(byName);
-        b.salespersons.sort(byName);
+      if (_searchQuery.isNotEmpty) {
+        await _fetchTreeSearch(_searchQuery);
       }
-      unlinked.sort(byName);
-
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _branches = sorted;
-        _unlinked = unlinked;
-        _isLoading = false;
-      });
-      if (_view == 'graph') _fitGraph();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = 'Failed to load the user tree. Please try again.';
-        _isLoading = false;
+        _errorMessage = 'Failed to load hierarchy data. Please try again.';
+        _loading = false;
       });
     }
+  }
+
+  void _onSearchChanged(String value) {
+    final trimmed = value.trim();
+    _searchDebounce?.cancel();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _searchQuery = '';
+        _searchResults = const [];
+        _searching = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _searchQuery = trimmed;
+      _searching = true;
+    });
+
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () {
+      _fetchTreeSearch(trimmed);
+    });
+  }
+
+  Future<void> _fetchTreeSearch(String query) async {
+    try {
+      final response = await DioClient.dio.get(
+        '/users',
+        queryParameters: {'page': 1, 'limit': 200, 'search': query},
+      );
+      final data = response.data['data'] ?? response.data;
+      final rawList = (data['users'] ?? data['items'] ?? data) as List<dynamic>;
+      final parsed = rawList
+          .whereType<Map<String, dynamic>>()
+          .map(_TreeUser.fromJson)
+          .toList();
+      final results = _isAdminView
+          ? parsed.where((u) => !_isAdminRole(u.roleName)).toList()
+          : parsed;
+
+      if (!mounted) return;
+      if (_searchQuery != query) return;
+      setState(() {
+        _searchResults = results;
+        _searching = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      final q = query.toLowerCase();
+      setState(() {
+        _searchResults = _allUsers.where((u) {
+          return u.fullName.toLowerCase().contains(q) ||
+              u.email.toLowerCase().contains(q) ||
+              (u.mobile ?? '').toLowerCase().contains(q) ||
+              u.roleName.toLowerCase().contains(q);
+        }).toList();
+        _searching = false;
+      });
+    }
+  }
+
+  void _zoomBy(double delta) {
+    final next = (_scale + delta).clamp(0.65, 1.5);
+    setState(() {
+      _scale = next;
+      _transformController.value = Matrix4.diagonal3Values(next, next, 1.0);
+    });
+  }
+
+  void _resetZoom() {
+    setState(() {
+      _scale = 1.0;
+      _transformController.value = Matrix4.identity();
+    });
+  }
+
+  List<_TreeUser> get _visibleUsers =>
+      _searchQuery.isNotEmpty ? _searchResults : _allUsers;
+
+  String _reportsToLabel(_TreeUser u) {
+    final parentId = u.parentUserId;
+    if (parentId != null && parentId.isNotEmpty) {
+      final match = _allUsers.where((a) => a.id == parentId).firstOrNull;
+      if (match != null) return match.fullName;
+    }
+    final r = u.roleName.toLowerCase();
+    if (r == 'super admin') return '—';
+    if (r == 'admin') return _superAdmin?.fullName ?? 'Platform Root';
+    return _isAdminView ? '$_orgTitle ($_adminRootLabel)' : '—';
   }
 
   @override
   Widget build(BuildContext context) {
-    final isMobile = MediaQuery.of(context).size.width < 700;
-    final superAdminName = RoleGuard.currentUser?.fullName.trim().isNotEmpty == true
-        ? RoleGuard.currentUser!.fullName.trim()
-        : 'Super Admin';
+    final width = MediaQuery.of(context).size.width;
+    final isMobile = width < 720;
 
-    return RefreshIndicator(
-      onRefresh: _loadTree,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.all(isMobile ? CRMSpacing.m : CRMSpacing.l),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1400),
-            child: LayoutBuilder(
-              builder: (context, constraints) => _buildPageBody(superAdminName, isMobile, constraints.maxWidth),
-            ),
-          ),
+    return Scaffold(
+      backgroundColor: EmTokens.pageBg(context),
+      body: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          isMobile ? 16 : 24,
+          isMobile ? 14 : 20,
+          isMobile ? 16 : 24,
+          28,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            EmEntranceItem(index: 0, child: _buildBreadcrumb()),
+            const SizedBox(height: 10),
+            EmEntranceItem(index: 1, child: _buildPageHeader()),
+            const SizedBox(height: 18),
+            EmEntranceItem(index: 2, child: _buildKpiStrip()),
+            const SizedBox(height: 18),
+            EmEntranceItem(index: 3, child: _buildMainCard()),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildPageBody(String superAdminName, bool isMobile, double contentWidth) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _buildBreadcrumb() {
+    return Row(
       children: [
-        CRMPageHeader(
-          title: _isAdminView ? 'Employee Tree' : 'User Tree',
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: 'Refresh',
-                onPressed: _isLoading ? null : _loadTree,
-                icon: const Icon(Icons.refresh_rounded),
-              ),
-              TextButton.icon(
-                onPressed: () => context.go('/users'),
-                icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                label: Text(_isAdminView ? 'Employees' : 'Users'),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: CRMSpacing.m),
-        _buildLegend(),
-        const SizedBox(height: CRMSpacing.m),
-        _buildToolbar(isMobile),
-        const SizedBox(height: CRMSpacing.m),
-        if (_isLoading)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 48),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (_error != null)
-          _buildMessage(_error!, isError: true)
-        else if (_isSearching && _visibleBranches.isEmpty && _visibleUnlinked.isEmpty)
-          _buildMessage('No user found matching "${_searchController.text.trim()}".')
-        else if (_view == 'graph')
-          _buildGraphView(superAdminName, isMobile)
-        else if (_isAdminView)
-          _buildAdminTreeRoot(contentWidth)
-        else
-          _buildRootCard(superAdminName, contentWidth),
-      ],
-    );
-  }
-
-  Widget _buildAdminTreeRoot(double contentWidth) {
-    if (_visibleBranches.isEmpty) return const SizedBox.shrink();
-    return _buildAdminNode(_visibleBranches.first, contentWidth: contentWidth, initiallyExpanded: true);
-  }
-
-  Widget _buildLegend() {
-    Widget item(IconData icon, String label, Color color) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: color),
-        const SizedBox(width: 4),
-        Text(label, style: TextStyle(fontSize: 12, color: CRMColors.textMutedOf(context))),
-      ],
-    );
-    return Wrap(
-      spacing: 16,
-      runSpacing: 8,
-      children: [
-        item(Icons.admin_panel_settings_rounded, 'Administrator', _adminColor),
-        item(Icons.support_agent_rounded, 'Telecaller', _telecallerColor),
-        item(Icons.badge_rounded, 'Salesperson', _salesColor),
-      ],
-    );
-  }
-
-  Widget _buildToolbar(bool isMobile) {
-    final search = TextField(
-      controller: _searchController,
-      onChanged: _onSearchChanged,
-      decoration: InputDecoration(
-        hintText: 'Search user by name...',
-        prefixIcon: const Icon(Icons.search_rounded),
-        suffixIcon: _searchController.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: 'Clear',
-                icon: const Icon(Icons.close_rounded),
-                onPressed: () {
-                  _searchController.clear();
-                  _onSearchChanged('');
-                },
-              ),
-        isDense: true,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
-    final viewSwitch = SegmentedButton<String>(
-      segments: const [
-        ButtonSegment(value: 'tree', icon: Icon(Icons.account_tree_outlined, size: 18), label: Text('Tree')),
-        ButtonSegment(value: 'graph', icon: Icon(Icons.hub_outlined, size: 18), label: Text('Graph Tree')),
-      ],
-      selected: {_view},
-      showSelectedIcon: false,
-      onSelectionChanged: (s) {
-        setState(() => _view = s.first);
-        if (_view == 'graph') _fitGraph();
-      },
-    );
-    final matchInfo = _isSearching
-        ? Padding(
-            padding: const EdgeInsets.only(top: 6),
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: () => context.go('/users'),
             child: Text(
-              '$_matchCount user${_matchCount == 1 ? '' : 's'} found',
-              style: TextStyle(fontSize: 12, color: CRMColors.textMutedOf(context)),
+              _isAdminView ? 'Employees' : 'Users',
+              style: AppShellTokens.inter(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: EmTokens.muted(context),
+              ),
             ),
-          )
-        : const SizedBox.shrink();
-
-    if (isMobile) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          search,
-          matchInfo,
-          const SizedBox(height: 10),
-          Center(child: viewSwitch),
-        ],
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(child: search),
-            const SizedBox(width: 16),
-            viewSwitch,
-          ],
-        ),
-        matchInfo,
-      ],
-    );
-  }
-
-  Widget _buildMessage(String text, {bool isError = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 32),
-      child: Column(
-        children: [
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: isError ? CRMColors.danger : CRMColors.textMutedOf(context)),
           ),
-          if (isError) ...[
-            const SizedBox(height: 12),
-            OutlinedButton(onPressed: _loadTree, child: const Text('Retry')),
-          ],
-        ],
-      ),
-    );
-  }
-
-  /// Telecallers and Salespersons groups: side by side on wide (laptop/desktop) screens, stacked on narrow ones.
-  Widget _buildGroupsLayout(List<_TreeUser> telecallers, List<_TreeUser> salespersons, double contentWidth) {
-    final groups = <Widget>[
-      if (!_isSearching || telecallers.isNotEmpty)
-        _buildGroup('Telecallers', Icons.support_agent_rounded, _telecallerColor, telecallers),
-      if (!_isSearching || salespersons.isNotEmpty)
-        _buildGroup('Salespersons', Icons.badge_rounded, _salesColor, salespersons),
-    ];
-    if (contentWidth >= 900 && groups.length > 1) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var i = 0; i < groups.length; i++) ...[if (i > 0) const SizedBox(width: 10), Expanded(child: groups[i])],
-        ],
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < groups.length; i++) ...[if (i > 0) const SizedBox(height: 6), groups[i]],
-      ],
-    );
-  }
-
-  Widget _buildRootCard(String superAdminName, double contentWidth) {
-    return Container(
-      decoration: BoxDecoration(
-        color: CRMColors.surfaceOf(context),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: CRMColors.borderOf(context)),
-      ),
-      padding: const EdgeInsets.all(CRMSpacing.m),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: const Color(0xFFF59E0B).withValues(alpha: 0.15),
-                child: const Icon(Icons.shield_rounded, color: Color(0xFFD97706), size: 20),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      superAdminName,
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: CRMColors.textOf(context)),
-                    ),
-                    Text(
-                      'Super Admin · ${_branches.length} Administrator${_branches.length == 1 ? '' : 's'}',
-                      style: TextStyle(fontSize: 12, color: CRMColors.textMutedOf(context)),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: CRMSpacing.s),
-          if (_branches.isEmpty && _unlinked.isEmpty)
-            _buildMessage('No Administrators found.')
-          else
-            Padding(
-              padding: const EdgeInsets.only(left: 16),
-              child: Container(
-                padding: const EdgeInsets.only(left: 12),
-                decoration: BoxDecoration(
-                  border: Border(left: BorderSide(color: CRMColors.borderOf(context), width: 2)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final branch in _visibleBranches) _buildAdminNode(branch, contentWidth: contentWidth),
-                    if (_visibleUnlinked.isNotEmpty) _buildUnlinkedNode(_visibleUnlinked, contentWidth),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAdminNode(_AdminBranch branch, {required double contentWidth, bool initiallyExpanded = false}) {
-    final total = branch.telecallers.length + branch.salespersons.length;
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: _adminColor.withValues(alpha: 0.25)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ExpansionTile(
-        key: PageStorageKey(_isSearching ? 'admin_${branch.admin.id}_search_$_query' : 'admin_${branch.admin.id}'),
-        initiallyExpanded: initiallyExpanded || _isSearching,
-        leading: CircleAvatar(
-          radius: 16,
-          backgroundColor: _adminColor.withValues(alpha: 0.12),
-          child: const Icon(Icons.admin_panel_settings_rounded, color: _adminColor, size: 18),
         ),
-        title: _buildNameLine(branch.admin, fontWeight: FontWeight.bold),
-        subtitle: Text(
-          'Administrator · ${branch.telecallers.length} Telecaller${branch.telecallers.length == 1 ? '' : 's'} · '
-          '${branch.salespersons.length} Salesperson${branch.salespersons.length == 1 ? '' : 's'}',
-          style: TextStyle(fontSize: 12, color: CRMColors.textMutedOf(context)),
-        ),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 12, 12),
-        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-        children: total == 0
-            ? [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    'No employees added yet.',
-                    style: TextStyle(fontSize: 12.5, color: CRMColors.textMutedOf(context)),
-                  ),
-                ),
-              ]
-            : [_buildGroupsLayout(branch.telecallers, branch.salespersons, contentWidth)],
-      ),
-    );
-  }
-
-  Widget _buildUnlinkedNode(List<_TreeUser> unlinked, double contentWidth) {
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: CRMColors.borderOf(context)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ExpansionTile(
-        key: PageStorageKey(_isSearching ? 'admin_unlinked_search_$_query' : 'admin_unlinked'),
-        initiallyExpanded: _isSearching,
-        leading: CircleAvatar(
-          radius: 16,
-          backgroundColor: Colors.grey.withValues(alpha: 0.15),
-          child: const Icon(Icons.help_outline_rounded, color: Colors.grey, size: 18),
-        ),
-        title: Text(
-          'Not linked to an Administrator',
-          style: TextStyle(fontWeight: FontWeight.bold, color: CRMColors.textOf(context)),
-        ),
-        subtitle: Text(
-          '${unlinked.length} employee${unlinked.length == 1 ? '' : 's'}',
-          style: TextStyle(fontSize: 12, color: CRMColors.textMutedOf(context)),
-        ),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 12, 12),
-        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildGroupsLayout(
-            unlinked.where((u) => u.isTelecaller).toList(),
-            unlinked.where((u) => u.isSales).toList(),
-            contentWidth,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildGroup(String label, IconData icon, Color color, List<_TreeUser> members) {
-    if (_isSearching && members.isEmpty) return const SizedBox.shrink();
-    return Container(
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.2)),
-      ),
-      child: ExpansionTile(
-        initiallyExpanded: true,
-        dense: true,
-        shape: const Border(),
-        collapsedShape: const Border(),
-        leading: Icon(icon, color: color, size: 20),
-        title: Text(
-          '$label (${members.length})',
-          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: color),
-        ),
-        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-        children: members.isEmpty
-            ? [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text('None', style: TextStyle(fontSize: 12.5, color: CRMColors.textMutedOf(context))),
-                  ),
-                ),
-              ]
-            : members.map((m) => _buildMemberTile(m, icon, color)).toList(),
-      ),
-    );
-  }
-
-  Widget _buildMemberTile(_TreeUser user, IconData icon, Color color) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: RoleGuard.canAction('page.employees.details') ? () => context.go('/users/${user.id}') : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-        child: Row(
-          children: [
-            Container(width: 12, height: 1.5, color: color.withValues(alpha: 0.5)),
-            const SizedBox(width: 8),
-            CircleAvatar(
-              radius: 13,
-              backgroundColor: color.withValues(alpha: 0.12),
-              child: Icon(icon, size: 14, color: color),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildNameLine(user),
-                  if (user.email.isNotEmpty)
-                    Text(
-                      user.email,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: CRMColors.textMutedOf(context)),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNameLine(_TreeUser user, {FontWeight fontWeight = FontWeight.w600}) {
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
-      children: [
-        Container(
-          padding: _matches(user) ? const EdgeInsets.symmetric(horizontal: 4) : EdgeInsets.zero,
-          decoration: _matches(user)
-              ? BoxDecoration(color: _matchColor.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(4))
-              : null,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Text(
-            user.name,
-            style: TextStyle(fontWeight: fontWeight, fontSize: 14, color: CRMColors.textOf(context)),
+            '/',
+            style: AppShellTokens.inter(
+              fontSize: 12.5,
+              color: EmTokens.muted(context),
+            ),
           ),
         ),
-        if (!user.isActive)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(
-              color: CRMColors.danger.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: const Text(
-              'Inactive',
-              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: CRMColors.danger),
-            ),
+        Text(
+          _isAdminView ? 'Team tree' : 'User tree',
+          style: AppShellTokens.inter(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: EmTokens.ink(context),
           ),
+        ),
       ],
     );
   }
 
-  // ── Graph Tree view ────────────────────────────────────────────────────────
+  Widget _buildPageHeader() {
+    final narrow = MediaQuery.of(context).size.width < 860;
+    final canAdd = RoleGuard.canAction('page.employees.add');
 
-  Color get _lineColor =>
-      Theme.of(context).brightness == Brightness.dark ? const Color(0xFF475569) : const Color(0xFFCBD5E1);
-
-  Size? _renderSize(GlobalKey key) {
-    final box = key.currentContext?.findRenderObject();
-    return box is RenderBox && box.hasSize ? box.size : null;
-  }
-
-  /// Fit the graph to the viewport width (never upscale), top-aligned. The scale never drops below a
-  /// readable minimum; wider graphs stay centred on the top node and can be panned.
-  void _fitGraph() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final content = _renderSize(_graphContentKey);
-      final viewport = _renderSize(_graphViewportKey);
-      if (content == null || viewport == null || content.width == 0) return;
-      final minReadable = viewport.width < 700 ? 0.6 : 0.75;
-      final scale = math.max(minReadable, math.min(1.0, viewport.width / content.width));
-      final dx = (viewport.width - content.width * scale) / 2;
-      _graphController.value = Matrix4.diagonal3Values(scale, scale, 1)..setTranslationRaw(dx, 0, 0);
-    });
-  }
-
-  void _zoomGraph(double factor) {
-    final viewport = _renderSize(_graphViewportKey);
-    if (viewport == null) return;
-    final current = _graphController.value;
-    final scale = current.getMaxScaleOnAxis();
-    final next = (scale * factor).clamp(0.2, 2.5);
-    final k = next / scale;
-    final cx = viewport.width / 2;
-    final cy = viewport.height / 2;
-    final zoom = Matrix4.diagonal3Values(k, k, 1)..setTranslationRaw(cx - k * cx, cy - k * cy, 0);
-    _graphController.value = zoom.multiplied(current);
-  }
-
-  Widget _buildGraphView(String superAdminName, bool isMobile) {
-    final branches = _visibleBranches;
-    final unlinked = _visibleUnlinked;
-    final subtrees = <Widget>[
-      for (final b in branches) _graphAdminSubtree(b),
-      if (unlinked.isNotEmpty)
-        _graphAdminSubtree(
-          _AdminBranch(
-            const _TreeUser(id: '', name: 'Not linked to an Administrator', email: '', role: '', isActive: true),
-            telecallers: unlinked.where((u) => u.isTelecaller).toList(),
-            salespersons: unlinked.where((u) => u.isSales).toList(),
+    final title = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _isAdminView ? 'Team tree' : 'User tree',
+          style: AppShellTokens.inter(
+            fontSize: 26,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+            color: EmTokens.ink(context),
           ),
-          isUnlinked: true,
         ),
-    ];
-    final viewportHeight = math.max(420.0, MediaQuery.of(context).size.height - (isMobile ? 320 : 300));
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+        const SizedBox(height: 2),
+        Text(
+          'Who reports to whom, and who is active right now.',
+          style: AppShellTokens.inter(
+            fontSize: 13,
+            color: EmTokens.muted(context),
+          ),
+        ),
+      ],
+    );
 
-    return Container(
-      key: _graphViewportKey,
-      height: viewportHeight,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: CRMColors.borderOf(context)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: InteractiveViewer(
-              transformationController: _graphController,
-              constrained: false,
-              boundaryMargin: const EdgeInsets.all(600),
-              minScale: 0.2,
-              maxScale: 2.5,
-              child: Padding(
-                key: _graphContentKey,
-                padding: const EdgeInsets.all(32),
-                child: _isAdminView
-                    ? (branches.isEmpty ? const SizedBox.shrink() : _graphAdminSubtree(branches.first))
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _graphRootCard(superAdminName),
-                          if (subtrees.isNotEmpty) ...[
-                            _graphStem(),
-                            _graphFanOut(subtrees),
-                          ] else
-                            Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: Text(
-                                'No Administrators found.',
-                                style: TextStyle(fontSize: 12.5, color: CRMColors.textMutedOf(context)),
-                              ),
-                            ),
-                        ],
+    final actions = Wrap(
+      spacing: 10,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      alignment: narrow ? WrapAlignment.start : WrapAlignment.end,
+      children: [
+        EmSegmentedToggle(
+          selectedKey: _view,
+          options: const [
+            EmSegmentOption(key: 'tree', label: 'Tree'),
+            EmSegmentOption(key: 'list', label: 'List'),
+          ],
+          onSelected: (next) => setState(() => _view = next),
+        ),
+        Tooltip(
+          message: 'Refresh tree',
+          child: Material(
+            color: EmTokens.panelBg(context),
+            borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              onTap: _loading ? null : _loadTree,
+              borderRadius: BorderRadius.circular(9),
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: EmTokens.line(context)),
+                ),
+                child: _loading
+                    ? Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: EmTokens.green,
+                        ),
+                      )
+                    : Icon(
+                        Icons.refresh_rounded,
+                        size: 18,
+                        color: EmTokens.ink(context),
                       ),
               ),
             ),
           ),
-          Positioned(
-            right: 12,
-            bottom: 12,
-            child: Material(
-              color: CRMColors.surfaceOf(context),
-              elevation: 2,
-              borderRadius: BorderRadius.circular(10),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(tooltip: 'Zoom in', icon: const Icon(Icons.add_rounded), onPressed: () => _zoomGraph(1.2)),
-                  IconButton(
-                    tooltip: 'Zoom out',
-                    icon: const Icon(Icons.remove_rounded),
-                    onPressed: () => _zoomGraph(1 / 1.2),
+        ),
+        if (canAdd)
+          FilledButton.icon(
+            onPressed: () => context.go('/users'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 38),
+              backgroundColor: EmTokens.green,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
+            ),
+            icon: const Icon(Icons.add_rounded, size: 17),
+            label: Text(
+              'Add employee',
+              style: AppShellTokens.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+      ],
+    );
+
+    if (narrow) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          title,
+          const SizedBox(height: 12),
+          actions,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(child: title),
+        const SizedBox(width: 16),
+        actions,
+      ],
+    );
+  }
+
+  Widget _buildKpiStrip() {
+    final total = _allUsers.length;
+    final activeCount = _allUsers.where((u) => u.isActive).length;
+    final offCount = total - activeCount;
+    final salesCount =
+        _allUsers.where((u) => u.roleName.toLowerCase() == 'sales').length;
+    final teleCount = _allUsers
+        .where((u) => u.roleName.toLowerCase() == 'telecaller')
+        .length;
+
+    final cards = [
+      EmKpiCard(
+        label: 'Total people',
+        value: '$total',
+        hint: 'Full reporting line',
+        dot: EmTokens.greenBright,
+      ),
+      EmKpiCard(
+        label: 'Can log in',
+        value: '$activeCount',
+        hint: '$offCount paused / login off',
+        dot: EmTokens.green,
+      ),
+      EmKpiCard(
+        label: 'Salespeople',
+        value: '$salesCount',
+        hint: 'Close deals & site visits',
+        dot: const Color(0xFF3B82F6),
+      ),
+      EmKpiCard(
+        label: 'Telecallers',
+        value: '$teleCount',
+        hint: 'First call & qualify leads',
+        dot: EmTokens.violet,
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final cols = w >= 880 ? 4 : 2;
+        const gap = 12.0;
+        final cardW = (w - gap * (cols - 1)) / cols;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: List.generate(cards.length, (i) {
+            return SizedBox(width: cardW, child: cards[i]);
+          }),
+        );
+      },
+    );
+  }
+
+  Widget _buildMainCard() {
+    final dark = EmTokens.isDark(context);
+    final adminsCount = _isAdminView
+        ? 0
+        : _allUsers.where((u) => _isAdminRole(u.roleName)).length;
+    final teleCount = _allUsers
+        .where((u) => _isTelecallerRole(u.roleName))
+        .length;
+    final salesCount =
+        _allUsers.where((u) => _isSalesRole(u.roleName)).length;
+    final otherCount = _allUsers.length - adminsCount - teleCount - salesCount;
+
+    final parts = <String>[
+      if (adminsCount > 0)
+        '$adminsCount administrator${adminsCount == 1 ? '' : 's'}',
+      if (teleCount > 0)
+        '$teleCount telecaller${teleCount == 1 ? '' : 's'}',
+      if (salesCount > 0)
+        '$salesCount salesperson${salesCount == 1 ? '' : 's'}',
+      if (otherCount > 0) '$otherCount other',
+    ];
+    final summaryText = parts.isEmpty
+        ? 'No team members loaded yet'
+        : parts.join(' · ');
+
+    return Container(
+      decoration: BoxDecoration(
+        color: EmTokens.panelBg(context),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: EmTokens.line(context)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // .xch card header
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: EmTokens.line(context)),
+              ),
+            ),
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 10,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _isAdminView
+                          ? _orgTitle
+                          : (_superAdmin?.fullName ?? 'Platform Hierarchy'),
+                      style: AppShellTokens.inter(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: EmTokens.ink(context),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      summaryText,
+                      style: AppShellTokens.inter(
+                        fontSize: 12.5,
+                        color: EmTokens.muted(context),
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _LegendItem(
+                      dotColor: EmTokens.greenBright,
+                      label: 'Can log in',
+                    ),
+                    _LegendItem(
+                      dotColor: dark
+                          ? const Color(0xFF64748B)
+                          : const Color(0xFF9CA3AF),
+                      label: 'Login off',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          // .xf filter/search bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: EmTokens.line(context)),
+              ),
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 600;
+                final searchBox = SizedBox(
+                  height: 36,
+                  width: wide ? 280 : constraints.maxWidth,
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: _onSearchChanged,
+                    style: AppShellTokens.inter(
+                      fontSize: 13,
+                      color: EmTokens.ink(context),
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Search name, role, email or phone...',
+                      hintStyle: AppShellTokens.inter(
+                        fontSize: 12.5,
+                        color: EmTokens.muted(context),
+                      ),
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        size: 16,
+                        color: EmTokens.muted(context),
+                      ),
+                      suffixIcon: _searching
+                          ? Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: EmTokens.green,
+                                ),
+                              ),
+                            )
+                          : (_searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                    color: EmTokens.muted(context),
+                                  ),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    _onSearchChanged('');
+                                  },
+                                )
+                              : null),
+                      isDense: true,
+                      filled: true,
+                      fillColor: dark
+                          ? EmTokens.pageBg(context)
+                          : const Color(0xFFF9FAFB),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide(color: EmTokens.line(context)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide(color: EmTokens.line(context)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide(color: EmTokens.greenBright),
+                      ),
+                    ),
                   ),
-                  IconButton(
-                    tooltip: 'Fit to screen',
-                    icon: const Icon(Icons.fit_screen_rounded),
-                    onPressed: _fitGraph,
+                );
+
+                final zoomControls = _view == 'tree'
+                    ? _ZoomPillBar(
+                        scale: _scale,
+                        onZoomOut: () => _zoomBy(-0.12),
+                        onReset: _resetZoom,
+                        onZoomIn: () => _zoomBy(0.12),
+                      )
+                    : Text(
+                        '${_visibleUsers.length} ${_visibleUsers.length == 1 ? 'person' : 'people'}',
+                        style: AppShellTokens.inter(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: EmTokens.muted(context),
+                        ),
+                      );
+
+                if (wide) {
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      searchBox,
+                      zoomControls,
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    searchBox,
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: zoomControls,
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+
+          // Body
+          _buildCardBody(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCardBody() {
+    if (_loading && _allUsers.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 64),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_errorMessage != null && _allUsers.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 56),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.error_outline_rounded,
+              size: 40,
+              color: EmTokens.red,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _errorMessage!,
+              textAlign: TextAlign.center,
+              style: AppShellTokens.inter(
+                fontSize: 13.5,
+                color: EmTokens.ink(context),
+              ),
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              onPressed: _loadTree,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_visibleUsers.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 56),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.account_tree_outlined,
+              size: 40,
+              color: EmTokens.muted(context),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _searchQuery.isNotEmpty
+                  ? 'No team members match "$_searchQuery"'
+                  : 'No users found in hierarchy',
+              textAlign: TextAlign.center,
+              style: AppShellTokens.inter(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: EmTokens.ink(context),
+              ),
+            ),
+            if (_searchQuery.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: () {
+                  _searchController.clear();
+                  _onSearchChanged('');
+                },
+                child: const Text('Clear search'),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      child: _view == 'list'
+          ? _buildListView(key: const ValueKey('tree-list-view'))
+          : _buildTreeCanvas(key: const ValueKey('tree-graph-view')),
+    );
+  }
+
+  Widget _buildTreeCanvas({Key? key}) {
+    final visibleIds = _visibleUsers.map((u) => u.id).toSet();
+
+    Widget treeWidget;
+    if (_isAdminView) {
+      final list = _visibleUsers;
+      final telecallers = list
+          .where((u) => _isTelecallerRole(u.roleName))
+          .toList()
+        ..sort((a, b) => a.fullName.compareTo(b.fullName));
+      final sales = list
+          .where((u) => _isSalesRole(u.roleName))
+          .toList()
+        ..sort((a, b) => a.fullName.compareTo(b.fullName));
+      final others = list
+          .where((u) {
+            return !_isAdminRole(u.roleName) &&
+                !_isTelecallerRole(u.roleName) &&
+                !_isSalesRole(u.roleName);
+          })
+          .toList()
+        ..sort((a, b) => a.fullName.compareTo(b.fullName));
+
+      final groups = <({String label, List<_TreeUser> users})>[
+        if (telecallers.isNotEmpty || _searchQuery.isEmpty)
+          (label: 'TELECALLERS · ${telecallers.length}', users: telecallers),
+        if (sales.isNotEmpty || _searchQuery.isEmpty)
+          (label: 'SALESPERSONS · ${sales.length}', users: sales),
+        if (others.isNotEmpty)
+          (label: 'OTHERS · ${others.length}', users: others),
+      ];
+
+      treeWidget = _AdminOrgTreeDiagram(
+        orgTitle: _orgTitle,
+        rootSubtitle:
+            '$_adminRootLabel · ${list.length} ${list.length == 1 ? 'employee' : 'employees'}',
+        groups: groups,
+        onTapUser: (u) => context.go('/users/${u.id}'),
+      );
+    } else {
+      final filteredBranches = <_AdminBranch>[];
+      for (final b in _branches) {
+        final adminMatches = visibleIds.contains(b.admin.id);
+        final matchingSales =
+            b.sales.where((s) => visibleIds.contains(s.id)).toList();
+        final matchingTele =
+            b.telecallers.where((t) => visibleIds.contains(t.id)).toList();
+        final matchingOthers =
+            b.others.where((o) => visibleIds.contains(o.id)).toList();
+        if (adminMatches ||
+            matchingSales.isNotEmpty ||
+            matchingTele.isNotEmpty ||
+            matchingOthers.isNotEmpty) {
+          filteredBranches.add(
+            _AdminBranch(
+              admin: b.admin,
+              sales: matchingSales,
+              telecallers: matchingTele,
+              others: matchingOthers,
+            ),
+          );
+        }
+      }
+      final filteredUnlinked =
+          _unlinkedUsers.where((u) => visibleIds.contains(u.id)).toList();
+
+      treeWidget = _SuperAdminOrgTreeDiagram(
+        superAdmin: _superAdmin,
+        orgTitle: _orgTitle,
+        totalPeople: _visibleUsers.length,
+        branches: filteredBranches,
+        unlinked: filteredUnlinked,
+        onTapUser: (u) => context.go('/users/${u.id}'),
+      );
+    }
+
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
+      child: InteractiveViewer(
+        transformationController: _transformController,
+        panEnabled: _scale > 1.0,
+        scaleEnabled: true,
+        minScale: 0.65,
+        maxScale: 1.5,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: (MediaQuery.of(context).size.width - 120).clamp(
+                320.0,
+                1600.0,
+              ),
+            ),
+            child: Center(child: treeWidget),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildListView({Key? key}) {
+    final list = _visibleUsers;
+    final compact = MediaQuery.of(context).size.width < 680;
+    final lineColor = EmTokens.line(context);
+
+    if (compact) {
+      return ListView.separated(
+        key: key,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: list.length,
+        separatorBuilder: (_, _) => Divider(height: 1, color: lineColor),
+        itemBuilder: (context, index) {
+          final u = list[index];
+          return InkWell(
+            onTap: () => context.go('/users/${u.id}'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  _UserNodeAvatar(name: u.fullName, role: u.roleName, size: 36),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          u.fullName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppShellTokens.inter(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: EmTokens.ink(context),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            EmRoleBadge(role: u.roleName),
+                            _LoginStatusPill(isActive: u.isActive),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: EmTokens.muted(context),
                   ),
                 ],
               ),
             ),
+          );
+        },
+      );
+    }
+
+    return Column(
+      key: key,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Table Header (.xt th)
+        Container(
+          color: EmTokens.rowHoverBg(context),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Text('PERSON', style: _thStyle(context)),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text('ROLE', style: _thStyle(context)),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text('REPORTS TO', style: _thStyle(context)),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text('LOGIN', style: _thStyle(context)),
+              ),
+              const SizedBox(width: 24),
+            ],
           ),
-          if (!isMobile)
-            Positioned(
-              left: 14,
-              bottom: 12,
+        ),
+        Divider(height: 1, color: lineColor),
+        ...List.generate(list.length, (i) {
+          final u = list[i];
+          return Column(
+            children: [
+              _ListRowTile(
+                user: u,
+                reportsTo: _reportsToLabel(u),
+                onTap: () => context.go('/users/${u.id}'),
+              ),
+              if (i != list.length - 1) Divider(height: 1, color: lineColor),
+            ],
+          );
+        }),
+      ],
+    );
+  }
+
+  TextStyle _thStyle(BuildContext context) {
+    return AppShellTokens.inter(
+      fontSize: 10.5,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.5,
+      color: EmTokens.muted(context),
+    );
+  }
+}
+
+class _LegendItem extends StatelessWidget {
+  final Color dotColor;
+  final String label;
+
+  const _LegendItem({required this.dotColor, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: dotColor,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: AppShellTokens.inter(
+            fontSize: 12,
+            color: EmTokens.muted(context),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ZoomPillBar extends StatelessWidget {
+  final double scale;
+  final VoidCallback onZoomOut;
+  final VoidCallback onReset;
+  final VoidCallback onZoomIn;
+
+  const _ZoomPillBar({
+    required this.scale,
+    required this.onZoomOut,
+    required this.onReset,
+    required this.onZoomIn,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = '${(scale * 100).round()}%';
+    return Container(
+      height: 32,
+      decoration: BoxDecoration(
+        color: EmTokens.soft(context),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: EmTokens.line(context)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _zoomBtn(context, Icons.remove_rounded, onZoomOut),
+          InkWell(
+            onTap: onReset,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Text(
-                'Drag to move · Scroll or pinch to zoom',
-                style: TextStyle(fontSize: 11, color: CRMColors.textMutedOf(context)),
+                pct,
+                style: AppShellTokens.inter(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: EmTokens.ink(context),
+                ),
               ),
             ),
+          ),
+          _zoomBtn(context, Icons.add_rounded, onZoomIn),
         ],
       ),
     );
   }
 
-  Widget _graphStem([double height = 22]) => Container(width: 2, height: height, color: _lineColor);
-
-  /// Lays children side by side under one parent; each child gets a connector segment so the
-  /// horizontal bar always spans exactly from the first child's centre to the last child's centre.
-  Widget _graphFanOut(List<Widget> children) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < children.length; i++)
-          IntrinsicWidth(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: 22,
-                  child: CustomPaint(
-                    painter: _FanConnectorPainter(isFirst: i == 0, isLast: i == children.length - 1, color: _lineColor),
-                  ),
-                ),
-                Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: children[i]),
-              ],
-            ),
-          ),
-      ],
+  Widget _zoomBtn(BuildContext context, IconData icon, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: SizedBox(
+        width: 28,
+        height: 30,
+        child: Icon(icon, size: 15, color: EmTokens.muted(context)),
+      ),
     );
   }
+}
 
-  Widget _graphAdminSubtree(_AdminBranch branch, {bool isUnlinked = false}) {
-    final groups = <Widget>[
-      if (!_isSearching || branch.telecallers.isNotEmpty)
-        _graphGroupSubtree('Telecallers', Icons.support_agent_rounded, _telecallerColor, branch.telecallers),
-      if (!_isSearching || branch.salespersons.isNotEmpty)
-        _graphGroupSubtree('Salespersons', Icons.badge_rounded, _salesColor, branch.salespersons),
-    ];
-    final hasEmployees = branch.telecallers.isNotEmpty || branch.salespersons.isNotEmpty;
+class _RootOrgCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+
+  const _RootOrgCard({
+    required this.title,
+    required this.subtitle,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = EmTokens.isDark(context);
+    final card = Container(
+      constraints: const BoxConstraints(minWidth: 230),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF1E293B) : const Color(0xFF111827),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: dark ? const Color(0xFF334155) : const Color(0xFF111827),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.35 : 0.14),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: AppShellTokens.inter(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: AppShellTokens.inter(
+              fontSize: 11.5,
+              color: Colors.white.withValues(alpha: 0.7),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (onTap == null) return card;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(onTap: onTap, child: card),
+    );
+  }
+}
+
+class _AdminOrgTreeDiagram extends StatelessWidget {
+  final String orgTitle;
+  final String rootSubtitle;
+  final List<({String label, List<_TreeUser> users})> groups;
+  final ValueChanged<_TreeUser> onTapUser;
+
+  const _AdminOrgTreeDiagram({
+    required this.orgTitle,
+    required this.rootSubtitle,
+    required this.groups,
+    required this.onTapUser,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final lineColor = EmTokens.line(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _graphAdminCard(branch, isUnlinked: isUnlinked),
-        if (!hasEmployees && !isUnlinked)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'No employees added yet',
-              style: TextStyle(fontSize: 11.5, color: CRMColors.textMutedOf(context)),
+        _RootOrgCard(
+          title: orgTitle,
+          subtitle: rootSubtitle,
+        ),
+        if (groups.isNotEmpty) ...[
+          Container(width: 1.5, height: 22, color: lineColor),
+          CustomPaint(
+            painter: _FanConnectorPainter(
+              count: groups.length,
+              color: lineColor,
             ),
-          )
-        else if (groups.isNotEmpty) ...[
-          _graphStem(),
-          _graphFanOut(groups),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 18),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: groups.asMap().entries.map((entry) {
+                  final isLast = entry.key == groups.length - 1;
+                  final g = entry.value;
+                  return Padding(
+                    padding: EdgeInsets.only(right: isLast ? 0 : 28),
+                    child: _GroupColumn(
+                      label: g.label,
+                      users: g.users,
+                      onTapUser: onTapUser,
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
         ],
       ],
     );
   }
+}
 
-  Widget _graphGroupSubtree(String label, IconData icon, Color color, List<_TreeUser> members) {
+class _SuperAdminOrgTreeDiagram extends StatelessWidget {
+  final _TreeUser? superAdmin;
+  final String orgTitle;
+  final int totalPeople;
+  final List<_AdminBranch> branches;
+  final List<_TreeUser> unlinked;
+  final ValueChanged<_TreeUser> onTapUser;
+
+  const _SuperAdminOrgTreeDiagram({
+    required this.superAdmin,
+    required this.orgTitle,
+    required this.totalPeople,
+    required this.branches,
+    required this.unlinked,
+    required this.onTapUser,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final lineColor = EmTokens.line(context);
+    final childCount = branches.length + (unlinked.isNotEmpty ? 1 : 0);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _RootOrgCard(
+          title: superAdmin?.fullName ?? orgTitle,
+          subtitle:
+              '${superAdmin != null ? 'Super Admin' : 'Platform Root'} · $totalPeople ${totalPeople == 1 ? 'person' : 'people'}',
+          onTap: superAdmin == null ? null : () => onTapUser(superAdmin!),
+        ),
+        if (childCount > 0) ...[
+          Container(width: 1.5, height: 22, color: lineColor),
+          CustomPaint(
+            painter: _FanConnectorPainter(
+              count: childCount,
+              color: lineColor,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 18),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ...branches.asMap().entries.map((entry) {
+                    final b = entry.value;
+                    final hasMore =
+                        entry.key < branches.length - 1 || unlinked.isNotEmpty;
+                    final subGroups = <({String label, List<_TreeUser> users})>[
+                      if (b.telecallers.isNotEmpty)
+                        (
+                          label: 'TELECALLERS · ${b.telecallers.length}',
+                          users: b.telecallers,
+                        ),
+                      if (b.sales.isNotEmpty)
+                        (
+                          label: 'SALESPERSONS · ${b.sales.length}',
+                          users: b.sales,
+                        ),
+                      if (b.others.isNotEmpty)
+                        (
+                          label: 'OTHERS · ${b.others.length}',
+                          users: b.others,
+                        ),
+                    ];
+
+                    return Padding(
+                      padding: EdgeInsets.only(right: hasMore ? 28 : 0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _EmployeeNodeCard(
+                            user: b.admin,
+                            subtitle: b.admin.email.isNotEmpty
+                                ? b.admin.email
+                                : b.admin.roleName,
+                            onTap: () => onTapUser(b.admin),
+                          ),
+                          if (subGroups.isNotEmpty) ...[
+                            Container(width: 1.5, height: 20, color: lineColor),
+                            CustomPaint(
+                              painter: _FanConnectorPainter(
+                                count: subGroups.length,
+                                color: lineColor,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 16),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: subGroups.asMap().entries.map((se) {
+                                    final isSubLast =
+                                        se.key == subGroups.length - 1;
+                                    return Padding(
+                                      padding: EdgeInsets.only(
+                                        right: isSubLast ? 0 : 18,
+                                      ),
+                                      child: _GroupColumn(
+                                        label: se.value.label,
+                                        users: se.value.users,
+                                        onTapUser: onTapUser,
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }),
+                  if (unlinked.isNotEmpty)
+                    _GroupColumn(
+                      label: 'UNLINKED · ${unlinked.length}',
+                      users: unlinked,
+                      onTapUser: onTapUser,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _GroupColumn extends StatelessWidget {
+  final String label;
+  final List<_TreeUser> users;
+  final ValueChanged<_TreeUser> onTapUser;
+
+  const _GroupColumn({
+    required this.label,
+    required this.users,
+    required this.onTapUser,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final lineColor = EmTokens.line(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 200,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: color.withValues(alpha: 0.45)),
+            color: EmTokens.soft(context),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: lineColor),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  '$label · ${members.length}',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: color),
-                ),
-              ),
-            ],
+          child: Text(
+            label,
+            style: AppShellTokens.inter(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.5,
+              color: EmTokens.muted(context),
+            ),
           ),
         ),
-        if (members.isEmpty) ...[
-          _graphStem(14),
-          Text('None', style: TextStyle(fontSize: 11.5, color: CRMColors.textMutedOf(context))),
+        if (users.isEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            width: 230,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              color: EmTokens.rowHoverBg(context),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: lineColor),
+            ),
+            child: Text(
+              'No members in this group',
+              textAlign: TextAlign.center,
+              style: AppShellTokens.inter(
+                fontSize: 12,
+                color: EmTokens.muted(context),
+              ),
+            ),
+          ),
         ] else
-          for (final m in members) ...[_graphStem(14), _graphMemberCard(m, icon, color)],
-      ],
-    );
-  }
-
-  String _initials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
-    if (parts.isEmpty) return '?';
-    final first = parts.first[0];
-    final last = parts.length > 1 ? parts.last[0] : '';
-    return (first + last).toUpperCase();
-  }
-
-  BoxDecoration _graphCardDecoration(Color accent, {required bool highlighted}) {
-    return BoxDecoration(
-      color: CRMColors.surfaceOf(context),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(
-        color: highlighted ? _matchColor : accent.withValues(alpha: 0.35),
-        width: highlighted ? 2.2 : 1.2,
-      ),
-      boxShadow: [
-        BoxShadow(
-          color: highlighted ? _matchColor.withValues(alpha: 0.35) : Colors.black.withValues(alpha: 0.05),
-          blurRadius: highlighted ? 14 : 8,
-          offset: const Offset(0, 3),
-        ),
-      ],
-    );
-  }
-
-  Widget _graphRootCard(String superAdminName) {
-    return Container(
-      width: 250,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFD97706)]),
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [
-          BoxShadow(color: const Color(0xFFD97706).withValues(alpha: 0.3), blurRadius: 12, offset: const Offset(0, 4)),
-        ],
-      ),
-      child: Row(
-        children: [
-          const CircleAvatar(
-            radius: 20,
-            backgroundColor: Colors.white24,
-            child: Icon(Icons.shield_rounded, color: Colors.white, size: 22),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  superAdminName,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
-                ),
-                Text(
-                  'Super Admin · ${_branches.length} Admin${_branches.length == 1 ? '' : 's'}',
-                  style: const TextStyle(fontSize: 11.5, color: Colors.white70),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _graphAdminCard(_AdminBranch branch, {bool isUnlinked = false}) {
-    final admin = branch.admin;
-    final accent = isUnlinked ? Colors.grey : _adminColor;
-    Widget countChip(IconData icon, int count, Color color) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 4),
-          Text(
-            '$count',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color),
-          ),
-        ],
-      ),
-    );
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: isUnlinked || !RoleGuard.canAction('page.employees.details')
-          ? null
-          : () => context.go('/users/${admin.id}'),
-      child: Container(
-        width: 240,
-        decoration: _graphCardDecoration(accent, highlighted: !isUnlinked && _matches(admin)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              height: 4,
-              decoration: BoxDecoration(
-                color: accent,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
+          ...users.map((u) {
+            final sub = u.email.isNotEmpty
+                ? u.email
+                : (u.mobile?.isNotEmpty == true ? u.mobile! : u.roleName);
+            return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: _EmployeeNodeCard(
+                user: u,
+                subtitle: sub,
+                onTap: () => onTapUser(u),
               ),
+            );
+          }),
+      ],
+    );
+  }
+}
+
+class _EmployeeNodeCard extends StatefulWidget {
+  final _TreeUser user;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _EmployeeNodeCard({
+    required this.user,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  State<_EmployeeNodeCard> createState() => _EmployeeNodeCardState();
+}
+
+class _EmployeeNodeCardState extends State<_EmployeeNodeCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = EmTokens.isDark(context);
+    final active = widget.user.isActive;
+    final lineColor = EmTokens.line(context);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Opacity(
+          opacity: active ? 1.0 : 0.62,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(0, _hovered ? -2 : 0, 0),
+            width: 230,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: EmTokens.panelBg(context),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: _hovered ? EmTokens.greenBright : lineColor,
+              ),
+              boxShadow: _hovered
+                  ? [
+                      BoxShadow(
+                        color: EmTokens.greenBright.withValues(
+                          alpha: dark ? 0.14 : 0.12,
+                        ),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ]
+                  : null,
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-              child: Column(
-                children: [
-                  Row(
+            child: Stack(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 14),
+                  child: Row(
                     children: [
-                      CircleAvatar(
-                        radius: 18,
-                        backgroundColor: accent.withValues(alpha: 0.12),
-                        child: isUnlinked
-                            ? const Icon(Icons.help_outline_rounded, size: 18, color: Colors.grey)
-                            : Text(
-                                _initials(admin.name),
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: accent),
-                              ),
+                      _UserNodeAvatar(
+                        name: widget.user.fullName,
+                        role: widget.user.roleName,
+                        size: 34,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              admin.name,
-                              maxLines: 2,
+                              widget.user.fullName,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.bold,
-                                color: CRMColors.textOf(context),
+                              style: AppShellTokens.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: EmTokens.ink(context),
                               ),
                             ),
+                            const SizedBox(height: 1),
                             Text(
-                              isUnlinked ? 'Employees without an Administrator' : 'Administrator',
-                              style: TextStyle(fontSize: 11, color: accent, fontWeight: FontWeight.w600),
+                              widget.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppShellTokens.inter(
+                                fontSize: 11,
+                                color: EmTokens.muted(context),
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      if (!admin.isActive) _graphInactiveBadge(),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      countChip(Icons.support_agent_rounded, branch.telecallers.length, _telecallerColor),
-                      const SizedBox(width: 8),
-                      countChip(Icons.badge_rounded, branch.salespersons.length, _salesColor),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _graphMemberCard(_TreeUser user, IconData icon, Color color) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: RoleGuard.canAction('page.employees.details') ? () => context.go('/users/${user.id}') : null,
-      child: Container(
-        width: 200,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: _graphCardDecoration(color, highlighted: _matches(user)),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 15,
-              backgroundColor: color.withValues(alpha: 0.12),
-              child: Text(
-                _initials(user.name),
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color),
-              ),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    user.name,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: CRMColors.textOf(context)),
-                  ),
-                  if (user.email.isNotEmpty)
-                    Text(
-                      user.email,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, color: CRMColors.textMutedOf(context)),
+                ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: Tooltip(
+                    message: active ? 'Can log in' : 'Login off',
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: active
+                            ? EmTokens.greenBright
+                            : (dark
+                                ? const Color(0xFF475569)
+                                : const Color(0xFFD1D5DB)),
+                      ),
                     ),
-                ],
-              ),
+                  ),
+                ),
+              ],
             ),
-            if (!user.isActive) _graphInactiveBadge(),
-          ],
+          ),
         ),
       ),
     );
   }
+}
 
-  Widget _graphInactiveBadge() {
+class _UserNodeAvatar extends StatelessWidget {
+  final String name;
+  final String role;
+  final double size;
+
+  const _UserNodeAvatar({
+    required this.name,
+    required this.role,
+    required this.size,
+  });
+
+  String get _initials {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty || parts.first.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts.first[0] + parts.last[0]).toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = EmTokens.isDark(context);
+    final bg = EmTokens.roleBg(role, dark: dark);
+    final fg = EmTokens.roleColor(role, dark: dark);
     return Container(
-      margin: const EdgeInsets.only(left: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      width: size,
+      height: size,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: CRMColors.danger.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(4),
+        color: bg,
+        shape: BoxShape.circle,
       ),
-      child: const Text(
-        'Inactive',
-        style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: CRMColors.danger),
+      child: Text(
+        _initials,
+        style: AppShellTokens.inter(
+          fontSize: size * 0.34,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+}
+
+class _ListRowTile extends StatefulWidget {
+  final _TreeUser user;
+  final String reportsTo;
+  final VoidCallback onTap;
+
+  const _ListRowTile({
+    required this.user,
+    required this.reportsTo,
+    required this.onTap,
+  });
+
+  @override
+  State<_ListRowTile> createState() => _ListRowTileState();
+}
+
+class _ListRowTileState extends State<_ListRowTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = widget.user;
+    final subLine = u.email.isNotEmpty
+        ? u.email
+        : (u.mobile?.isNotEmpty == true ? u.mobile! : '—');
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          color: _hovered ? EmTokens.rowHoverBg(context) : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Row(
+                  children: [
+                    _UserNodeAvatar(
+                      name: u.fullName,
+                      role: u.roleName,
+                      size: 32,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            u.fullName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppShellTokens.inter(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: EmTokens.ink(context),
+                            ),
+                          ),
+                          Text(
+                            subLine,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppShellTokens.inter(
+                              fontSize: 11.5,
+                              color: EmTokens.muted(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: EmRoleBadge(role: u.roleName),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  widget.reportsTo,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppShellTokens.inter(
+                    fontSize: 12.5,
+                    color: EmTokens.muted(context),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _LoginStatusPill(isActive: u.isActive),
+                ),
+              ),
+              SizedBox(
+                width: 24,
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: _hovered
+                      ? EmTokens.ink(context)
+                      : EmTokens.muted(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoginStatusPill extends StatelessWidget {
+  final bool isActive;
+
+  const _LoginStatusPill({required this.isActive});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = EmTokens.isDark(context);
+    final bg = isActive
+        ? (dark ? const Color(0x1E10B981) : EmTokens.greenSoft)
+        : (dark ? const Color(0xFF1F2937) : const Color(0xFFF3F4F6));
+    final fg = isActive
+        ? (dark ? AppShellTokens.emeraldLightText : const Color(0xFF047857))
+        : EmTokens.muted(context);
+    final dot = isActive
+        ? EmTokens.greenBright
+        : (dark ? const Color(0xFF64748B) : const Color(0xFF9CA3AF));
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            isActive ? 'Can log in' : 'Login off',
+            style: AppShellTokens.inter(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
 class _FanConnectorPainter extends CustomPainter {
-  final bool isFirst;
-  final bool isLast;
+  final int count;
   final Color color;
 
-  const _FanConnectorPainter({required this.isFirst, required this.isLast, required this.color});
+  const _FanConnectorPainter({
+    required this.count,
+    required this.color,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (count <= 0) return;
     final paint = Paint()
       ..color = color
-      ..strokeWidth = 2
+      ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
-    final midX = size.width / 2;
-    if (!(isFirst && isLast)) {
-      canvas.drawLine(Offset(isFirst ? midX : 0, 1), Offset(isLast ? midX : size.width, 1), paint);
+
+    if (count == 1) {
+      final cx = size.width / 2;
+      canvas.drawLine(Offset(cx, 0), Offset(cx, 18), paint);
+      return;
     }
-    canvas.drawLine(Offset(midX, 0), Offset(midX, size.height), paint);
+
+    final step = size.width / count;
+    final firstCenter = step / 2;
+    final lastCenter = size.width - step / 2;
+    canvas.drawLine(Offset(firstCenter, 0), Offset(lastCenter, 0), paint);
+
+    for (int i = 0; i < count; i++) {
+      final cx = step * i + step / 2;
+      canvas.drawLine(Offset(cx, 0), Offset(cx, 18), paint);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _FanConnectorPainter old) =>
-      old.isFirst != isFirst || old.isLast != isLast || old.color != color;
+  bool shouldRepaint(covariant _FanConnectorPainter oldDelegate) {
+    return oldDelegate.count != count || oldDelegate.color != color;
+  }
+}
+
+class _TreeUser {
+  final String id;
+  final String fullName;
+  final String email;
+  final String? mobile;
+  final String roleName;
+  final bool isActive;
+  final String? parentUserId;
+
+  const _TreeUser({
+    required this.id,
+    required this.fullName,
+    required this.email,
+    required this.mobile,
+    required this.roleName,
+    required this.isActive,
+    required this.parentUserId,
+  });
+
+  factory _TreeUser.fromJson(Map<String, dynamic> json) {
+    String roleName = 'Unknown';
+    final rolesObj = json['roles'];
+    final roleObj = json['role'];
+    if (rolesObj is Map) {
+      roleName = rolesObj['name']?.toString() ?? 'Unknown';
+    } else if (roleObj is Map) {
+      roleName = roleObj['name']?.toString() ?? 'Unknown';
+    } else {
+      final raw = json['roleName'] ?? json['role_name'] ?? json['role'];
+      if (raw != null && raw.toString().trim().isNotEmpty) {
+        roleName = raw.toString();
+      }
+    }
+
+    final parentRaw =
+        json['parent_user_id'] ?? json['admin_id'] ?? json['adminId'];
+
+    return _TreeUser(
+      id: (json['id'] ?? '').toString(),
+      fullName: (json['full_name'] ?? 'Unknown').toString(),
+      email: (json['email'] ?? '').toString(),
+      mobile: json['mobile']?.toString(),
+      roleName: roleName,
+      isActive: json['is_active'] ?? true,
+      parentUserId: parentRaw?.toString(),
+    );
+  }
+}
+
+class _AdminBranch {
+  final _TreeUser admin;
+  final List<_TreeUser> sales;
+  final List<_TreeUser> telecallers;
+  final List<_TreeUser> others;
+
+  const _AdminBranch({
+    required this.admin,
+    required this.sales,
+    required this.telecallers,
+    required this.others,
+  });
 }

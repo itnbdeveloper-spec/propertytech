@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_spacing.dart';
@@ -5,7 +6,7 @@ import '../tokens/app_typography.dart';
 import 'skeletons.dart';
 import 'empty_state.dart';
 
-class CRMDataTable extends StatelessWidget {
+class CRMDataTable extends StatefulWidget {
   final List<DataColumn> columns;
   final List<DataRow> rows;
   final bool isLoading;
@@ -36,26 +37,42 @@ class CRMDataTable extends StatelessWidget {
   });
 
   @override
+  State<CRMDataTable> createState() => _CRMDataTableState();
+}
+
+class _CRMDataTableState extends State<CRMDataTable> {
+  final ScrollController _horizontalScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _horizontalScrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (isLoading) {
+    if (widget.isLoading) {
       return Padding(
         padding: const EdgeInsets.all(CRMSpacing.m),
         child: Column(
-          children: List.generate(5, (index) => const Padding(
-            padding: EdgeInsets.only(bottom: CRMSpacing.s),
-            child: CRMSkeleton(height: 48),
-          )),
+          children: List.generate(
+            5,
+            (index) => const Padding(
+              padding: EdgeInsets.only(bottom: CRMSpacing.s),
+              child: CRMSkeleton(height: 48),
+            ),
+          ),
         ),
       );
     }
 
-    if (rows.isEmpty) {
+    if (widget.rows.isEmpty) {
       final emptyWidget = CRMEmptyState(
-        title: emptyTitle,
-        description: emptyDescription,
-        icon: emptyIcon,
+        title: widget.emptyTitle,
+        description: widget.emptyDescription,
+        icon: widget.emptyIcon,
       );
-      if (!showDecoration) return emptyWidget;
+      if (!widget.showDecoration) return emptyWidget;
       return Container(
         width: double.infinity,
         decoration: BoxDecoration(
@@ -68,23 +85,23 @@ class CRMDataTable extends StatelessWidget {
     }
 
     return Container(
-      decoration: showDecoration
+      decoration: widget.showDecoration
           ? BoxDecoration(
               color: CRMColors.cardBgOf(context),
               borderRadius: BorderRadius.circular(CRMBorderRadius.card),
               border: Border.all(color: CRMColors.borderOf(context), width: 1.0),
             )
           : null,
-      clipBehavior: showDecoration ? Clip.antiAlias : Clip.none,
+      clipBehavior: widget.showDecoration ? Clip.antiAlias : Clip.none,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final double availableWidth = constraints.maxWidth;
-          final int colCount = columns.length;
-          final double margin = horizontalMargin ?? CRMSpacing.m;
+          final int colCount = widget.columns.length;
+          final double margin = widget.horizontalMargin ?? CRMSpacing.m;
           final double baseContentWidth = colCount * 105.0 + margin * 2;
-          
-          double spacing = columnSpacing ?? CRMSpacing.m;
-          if (columnSpacing == null && colCount > 1) {
+
+          double spacing = widget.columnSpacing ?? CRMSpacing.m;
+          if (widget.columnSpacing == null && colCount > 1) {
             if (availableWidth > baseContentWidth) {
               spacing = (availableWidth - baseContentWidth) / (colCount - 1);
               if (spacing > 20.0) spacing = 20.0;
@@ -94,22 +111,45 @@ class CRMDataTable extends StatelessWidget {
             }
           }
 
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minWidth: availableWidth),
-              child: DataTable(
-                headingRowColor: WidgetStateProperty.all(CRMColors.sidebarBgOf(context)),
-                headingTextStyle: CRMTypography.captionBold.copyWith(color: CRMColors.textSecondaryOf(context)),
-                dataTextStyle: CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
-                dataRowMinHeight: dataRowMinHeight ?? 52.0,
-                dataRowMaxHeight: dataRowMaxHeight ?? 64.0,
-                dividerThickness: 1.0,
-                horizontalMargin: margin,
-                columnSpacing: spacing,
-                columns: columns,
-                rows: rows,
-                showCheckboxColumn: showCheckboxColumn,
+          return ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(
+              dragDevices: const {
+                PointerDeviceKind.touch,
+                PointerDeviceKind.mouse,
+                PointerDeviceKind.trackpad,
+                PointerDeviceKind.stylus,
+              },
+            ),
+            child: Scrollbar(
+              controller: _horizontalScrollController,
+              thumbVisibility: true,
+              trackVisibility: true,
+              interactive: true,
+              radius: const Radius.circular(999),
+              thickness: 6,
+              child: SingleChildScrollView(
+                controller: _horizontalScrollController,
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(bottom: 10),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: availableWidth),
+                  child: DataTable(
+                    headingRowColor:
+                        WidgetStateProperty.all(CRMColors.sidebarBgOf(context)),
+                    headingTextStyle: CRMTypography.captionBold
+                        .copyWith(color: CRMColors.textSecondaryOf(context)),
+                    dataTextStyle:
+                        CRMTypography.body.copyWith(color: CRMColors.textOf(context)),
+                    dataRowMinHeight: widget.dataRowMinHeight ?? 52.0,
+                    dataRowMaxHeight: widget.dataRowMaxHeight ?? 64.0,
+                    dividerThickness: 1.0,
+                    horizontalMargin: margin,
+                    columnSpacing: spacing,
+                    columns: widget.columns,
+                    rows: widget.rows,
+                    showCheckboxColumn: widget.showCheckboxColumn,
+                  ),
+                ),
               ),
             ),
           );

@@ -542,14 +542,30 @@ class _TodaysScheduleCardState extends State<TodaysScheduleCard> {
               ),
               itemBuilder: (context, index) {
                 final note = pageNotes[index];
+                const barColors = [
+                  Color(0xFFF59E0B),
+                  Color(0xFF10B981),
+                  Color(0xFF3B82F6),
+                  Color(0xFF8B5CF6),
+                ];
+                final barColor = barColors[index % barColors.length];
                 return Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
+                    horizontal: 14,
                     vertical: 12,
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Container(
+                        width: 3.5,
+                        height: 46,
+                        margin: const EdgeInsets.only(right: 10, top: 1),
+                        decoration: BoxDecoration(
+                          color: barColor,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
                       // Checkbox on exact left side
                       Padding(
                         padding: const EdgeInsets.only(top: 1),

@@ -105,9 +105,11 @@ class UpdateDialog extends StatelessWidget {
       backgroundColor: const Color(0xFF1E293B),
       elevation: 20,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-        child: Column(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             // Warning/Store Icon
@@ -232,6 +234,7 @@ class UpdateDialog extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

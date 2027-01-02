@@ -7,10 +7,9 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'bloc/auth_bloc.dart';
 import 'services/auth_service.dart';
+import 'widgets/forgot_password_dialog.dart';
 import 'widgets/mfa_verify_dialog.dart';
-import '../../core/api/dio_client.dart';
 import '../../core/design_system/tokens/app_colors.dart';
-import '../../core/services/notification_center.dart';
 import '../../core/theme/theme_manager.dart';
 import '../../core/utils/seo_helper.dart';
 
@@ -166,194 +165,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _showForgotPasswordDialog() {
-    final emailController = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    bool isSubmitting = false;
-
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setState) {
-            return AlertDialog(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              backgroundColor: Colors.white,
-              title: Text(
-                'Forgot Password',
-                style: GoogleFonts.inter(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF141614),
-                ),
-              ),
-              content: Form(
-                key: formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Enter your email address below. We will email you a confirmation and send the reset request to your administrator.',
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        color: const Color(0xFF737773),
-                        height: 1.4,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    TextFormField(
-                      controller: emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      style: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF141614)),
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: const Color(0xFFFCFCFA),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                        hintText: 'Email address',
-                        hintStyle: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF737773)),
-                        prefixIcon: const Icon(Icons.mail_outline_rounded, size: 20, color: Color(0xFF737773)),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFFDCDDD8)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFFDCDDD8)),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFF141614), width: 1.5),
-                        ),
-                        errorBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: CRMColors.danger),
-                        ),
-                        focusedErrorBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: CRMColors.danger, width: 1.5),
-                        ),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Please enter your email address';
-                        }
-                        if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,10}$').hasMatch(value.trim())) {
-                          return 'Please enter a valid email address';
-                        }
-                        return null;
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              actionsPadding: const EdgeInsets.only(bottom: 16, right: 16),
-              actions: [
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFF737773),
-                  ),
-                  onPressed: isSubmitting ? null : () => Navigator.of(dialogContext).pop(),
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF141614),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: isSubmitting
-                      ? null
-                      : () async {
-                          if (formKey.currentState!.validate()) {
-                            setState(() => isSubmitting = true);
-                            final email = emailController.text.trim();
-                            try {
-                              final response = await DioClient.dio.post(
-                                '/auth/forgot-password',
-                                data: {'email': email},
-                              );
-                              await NotificationCenter.addNotification(
-                                title: 'Forgot Password Request',
-                                message: 'Password reset requested for email: $email',
-                                type: 'forgot_password',
-                              );
-
-                              if (!context.mounted) return;
-                              showDialog(
-                                context: context,
-                                builder: (context) => AlertDialog(
-                                  backgroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  title: Row(
-                                    children: [
-                                      const Icon(Icons.check_circle_outline_rounded,
-                                          color: Color(0xFF141614), size: 28),
-                                      const SizedBox(width: 10),
-                                      Text('Email Sent',
-                                          style: GoogleFonts.inter(
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 18,
-                                              color: const Color(0xFF141614))),
-                                    ],
-                                  ),
-                                  content: Text(
-                                    response.data['message'] ??
-                                        'A password reset link has been sent to your email. Please check your inbox and spam folder.',
-                                    style: GoogleFonts.inter(
-                                        fontSize: 14, color: const Color(0xFF737773)),
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(context),
-                                      child: const Text('Dismiss',
-                                          style: TextStyle(
-                                              color: Color(0xFF141614),
-                                              fontWeight: FontWeight.bold)),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            } catch (e) {
-                              setState(() => isSubmitting = false);
-                              String errorMsg = 'Failed to submit request. Please try again.';
-                              if (e is DioException) {
-                                final resData = e.response?.data;
-                                if (resData is Map && resData['message'] != null) {
-                                  errorMsg = resData['message'].toString();
-                                } else if (e.message != null && e.message!.isNotEmpty) {
-                                  errorMsg = e.message!;
-                                }
-                              }
-                              if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(errorMsg),
-                                  backgroundColor: CRMColors.danger,
-                                ),
-                              );
-                            }
-                          }
-                        },
-                  child: isSubmitting
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Text('Submit', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      barrierDismissible: false,
+      builder: (_) => ForgotPasswordDialog(authService: _authService),
     );
   }
 

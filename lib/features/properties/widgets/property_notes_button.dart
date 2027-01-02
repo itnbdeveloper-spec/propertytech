@@ -9,18 +9,22 @@ import '../models/property_model.dart';
 import '../services/property_notes_controller.dart';
 
 /// Property card link: "+ Add Notes" when the property has no notes, otherwise "View Notes".
+/// When [compactIcon] is true (used in Properties Table View `.pv-acts`), renders a
+/// 30x30 outlined icon button with an unread/count badge matching `.ibtn.nt-b`.
 class PropertyNotesButton extends StatelessWidget {
   final PropertyModel property;
 
   /// Spacing applied only while the link is visible (hidden when "Add Notes" is turned off).
   final double topSpacing;
   final double trailingSpacing;
+  final bool compactIcon;
 
   const PropertyNotesButton({
     super.key,
     required this.property,
     this.topSpacing = 0,
     this.trailingSpacing = 0,
+    this.compactIcon = false,
   });
 
   static const permissionKey = 'page.properties.notes';
@@ -36,29 +40,133 @@ class PropertyNotesButton extends StatelessWidget {
         final allowed = notes.enabled &&
             PermissionMatrixService.instance.isActionAllowed(RoleGuard.currentUser?.role, permissionKey);
         if (!allowed) return const SizedBox.shrink();
-        final hasNotes = (notes.countFor(property.id) ?? 0) > 0;
+        final count = notes.countFor(property.id) ?? 0;
+        final hasNotes = count > 0;
         return Padding(
           padding: EdgeInsets.only(top: topSpacing, right: trailingSpacing),
           child: Builder(
-          builder: (anchorContext) => InkWell(
-            borderRadius: BorderRadius.circular(4),
-            onTap: () => showPropertyNotesPopover(anchorContext, property, hasNotes: hasNotes),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Text(
-                hasNotes ? 'View Notes' : '+ Add Notes',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  decoration: TextDecoration.underline,
-                  color: hasNotes ? CRMColors.primaryOf(context) : CRMColors.textOf(context),
-                ),
-              ),
-            ),
-          ),
+            builder: (anchorContext) => compactIcon
+                ? _CompactNotesIconButton(
+                    count: count,
+                    onTap: () => showPropertyNotesPopover(
+                      anchorContext,
+                      property,
+                      hasNotes: hasNotes,
+                    ),
+                  )
+                : InkWell(
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: () => showPropertyNotesPopover(
+                      anchorContext,
+                      property,
+                      hasNotes: hasNotes,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Text(
+                        hasNotes ? 'View Notes' : '+ Add Notes',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          decoration: TextDecoration.underline,
+                          color: hasNotes ? CRMColors.primaryOf(context) : CRMColors.textOf(context),
+                        ),
+                      ),
+                    ),
+                  ),
           ),
         );
       },
+    );
+  }
+}
+
+class _CompactNotesIconButton extends StatefulWidget {
+  final int count;
+  final VoidCallback onTap;
+
+  const _CompactNotesIconButton({
+    required this.count,
+    required this.onTap,
+  });
+
+  @override
+  State<_CompactNotesIconButton> createState() => _CompactNotesIconButtonState();
+}
+
+class _CompactNotesIconButtonState extends State<_CompactNotesIconButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final bg = _hovered
+        ? (dark ? const Color(0xFF1E293B) : const Color(0xFFF9FAFB))
+        : CRMColors.cardBgOf(context);
+    final border = _hovered
+        ? CRMColors.textSecondaryOf(context).withValues(alpha: 0.35)
+        : CRMColors.borderOf(context);
+    final fg = _hovered
+        ? CRMColors.primaryOf(context)
+        : CRMColors.textSecondaryOf(context);
+
+    return Tooltip(
+      message: 'Notes (${widget.count})',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 130),
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: border),
+                ),
+                child: Icon(
+                  Icons.note_add_outlined,
+                  size: 15,
+                  color: fg,
+                ),
+              ),
+              if (widget.count > 0)
+                Positioned(
+                  top: -5,
+                  right: -5,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      color: CRMColors.primaryOf(context),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: CRMColors.cardBgOf(context),
+                        width: 1.5,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      widget.count > 99 ? '99+' : '${widget.count}',
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -15,6 +15,7 @@ import '../../features/properties/screens/property_search_screen.dart';
 import '../../features/search/screens/global_search_results_screen.dart';
 import '../../features/properties/screens/property_detail_screen.dart';
 import '../../features/properties/bloc/properties_bloc.dart';
+import '../../features/properties/models/property_model.dart';
 import '../../features/users/screens/users_screen.dart';
 import '../../features/clients/screens/clients_screen.dart';
 import '../../features/owners/screens/owners_screen.dart';
@@ -54,17 +55,15 @@ import '../../features/campaign/screens/portal_leads_screen.dart';
 import '../../features/campaign/screens/campaign_leads_screen.dart';
 import '../../features/campaign/screens/sources_screen.dart';
 import '../../features/reports/screens/reports_shell.dart';
-import '../../features/reports/screens/leads/overall_business_insight_screen.dart';
-import '../../features/reports/screens/leads/telecaller_report_screen.dart';
+import '../../features/reports/screens/unified_reports_screen.dart';
 import '../../features/reports/screens/leads/super_admin_metrics_screen.dart';
-import '../../features/reports/screens/leads/sales_report_screen.dart';
 import '../../features/reports/screens/leads/lead_metrics_screen.dart';
-import '../../features/reports/screens/properties/property_inventory_report_screen.dart';
 import '../../features/reports/bloc/reports_bloc.dart';
 import '../../features/reports/bloc/reports_event.dart';
 import '../utils/seo_helper.dart';
 import 'mobile_system_back_handler.dart';
 import '../../features/team_messages/screens/team_messages_screen.dart';
+import '../../features/notifications/screens/notifications_screen.dart';
 import '../../features/support/screens/support_screen.dart';
 import '../../features/support/screens/super_admin_support_dashboard_screen.dart';
 import '../../features/admin/screens/permission_matrix_studio_screen.dart';
@@ -360,23 +359,58 @@ class AppRouter {
           GoRoute(
             path: '/properties',
             pageBuilder: (context, state) {
-              final openId = state.uri.queryParameters['openId'] ?? (state.extra as String?);
+              final openId = state.uri.queryParameters['openId'] ??
+                  (state.extra is String ? state.extra as String : null);
+              final prefillData = state.extra is Map<String, dynamic>
+                  ? state.extra as Map<String, dynamic>
+                  : null;
               return crmFadeSlidePage(
                 key: state.pageKey,
                 name: state.name,
                 child: BlocProvider(
                   create: (context) => PropertiesBloc(),
-                  child: PropertiesScreen(openPropertyId: openId),
+                  child: PropertiesScreen(
+                    openPropertyId: openId,
+                    prefillData: prefillData,
+                  ),
+                ),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/properties/:id',
+            pageBuilder: (context, state) {
+              final id = state.pathParameters['id']!;
+              final initial = state.extra is PropertyModel
+                  ? state.extra as PropertyModel
+                  : null;
+              return crmFadeSlidePage(
+                key: state.pageKey,
+                name: state.name,
+                child: BlocProvider(
+                  create: (context) => PropertiesBloc(),
+                  child: MobileSystemBackHandler(
+                    homeLocation: '/properties',
+                    child: PropertyDetailScreen(
+                      propertyId: id,
+                      initialProperty: initial,
+                    ),
+                  ),
                 ),
               );
             },
           ),
           GoRoute(
             path: '/users',
-            pageBuilder: (context, state) => crmFadeSlidePage(
-              key: state.pageKey,
-              child: const UsersScreen(),
-            ),
+            pageBuilder: (context, state) {
+              final tab = state.uri.queryParameters['tab'];
+              return crmFadeSlidePage(
+                key: state.pageKey,
+                child: UsersScreen(
+                  initialTabIndex: tab == 'password-requests' ? 1 : 0,
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/users/tree',
@@ -489,6 +523,7 @@ class AppRouter {
               child: CampaignLeadsScreen(
                 portalTabId: 'housing',
                 lockSource: 'Housing.com',
+                initialView: state.uri.queryParameters['view'],
                 initialSearch: state.uri.queryParameters['search'] ?? state.uri.queryParameters['q'],
                 initialSection: state.uri.queryParameters['section'],
               ),
@@ -500,6 +535,7 @@ class AppRouter {
               key: state.pageKey,
               child: CampaignLeadsScreen(
                 lockSource: 'Meta Ads',
+                initialView: state.uri.queryParameters['view'],
                 initialSearch: state.uri.queryParameters['search'] ?? state.uri.queryParameters['q'],
                 initialSection: state.uri.queryParameters['section'],
               ),
@@ -546,6 +582,7 @@ class AppRouter {
               final status = state.uri.queryParameters['status'];
               final mode = state.uri.queryParameters['mode'];
               final section = state.uri.queryParameters['section'];
+              final leadId = state.uri.queryParameters['leadId'];
               if (mode != null && mode.isNotEmpty) {
                 ThemeManager().setRentMode(mode.toLowerCase() == 'rent');
               }
@@ -557,6 +594,7 @@ class AppRouter {
                   initialGroup: group,
                   initialStatus: status,
                   initialSection: section,
+                  initialLeadId: leadId,
                 ),
               );
             },
@@ -631,6 +669,13 @@ class AppRouter {
               child: TeamMessagesScreen(
                 initialUserId: state.uri.queryParameters['userId'],
               ),
+            ),
+          ),
+          GoRoute(
+            path: '/notifications',
+            pageBuilder: (context, state) => crmFadeSlidePage(
+              key: state.pageKey,
+              child: const NotificationsScreen(),
             ),
           ),
           GoRoute(
@@ -711,17 +756,14 @@ class AppRouter {
                 path: '/reports/leads/overall-business-insight',
                 pageBuilder: (context, state) => crmFadeSlidePage(
                   key: state.pageKey,
-                  child: const OverallBusinessInsightScreen(),
+                  child: const UnifiedReportsScreen(initialDomain: 'leads', initialTab: 'ov'),
                 ),
               ),
               GoRoute(
                 path: '/reports/leads/telecaller',
                 pageBuilder: (context, state) => crmFadeSlidePage(
                   key: state.pageKey,
-                  child: TelecallerReportScreen(
-                    initialTelecallerId: state.uri.queryParameters['userId'],
-                    initialTelecallerName: state.uri.queryParameters['userName'],
-                  ),
+                  child: const UnifiedReportsScreen(initialDomain: 'leads', initialTab: 'tele'),
                 ),
               ),
               GoRoute(
@@ -735,7 +777,7 @@ class AppRouter {
                 path: '/reports/leads/sales',
                 pageBuilder: (context, state) => crmFadeSlidePage(
                   key: state.pageKey,
-                  child: const SalesReportScreen(),
+                  child: const UnifiedReportsScreen(initialDomain: 'leads', initialTab: 'sales'),
                 ),
               ),
               GoRoute(
@@ -749,22 +791,12 @@ class AppRouter {
                 path: '/reports/properties',
                 pageBuilder: (context, state) => crmFadeSlidePage(
                   key: state.pageKey,
-                  child: const PropertyInventoryReportScreen(),
+                  child: const UnifiedReportsScreen(initialDomain: 'properties', initialTab: 'prop'),
                 ),
               ),
             ],
           ),
         ],
-      ),
-      GoRoute(
-        path: '/properties/:id',
-        builder: (context, state) {
-          final id = state.pathParameters['id']!;
-          return MobileSystemBackHandler(
-            homeLocation: '/properties',
-            child: PropertyDetailScreen(propertyId: id),
-          );
-        },
       ),
       GoRoute(
         path: '/share/:sessionId',
@@ -1005,6 +1037,12 @@ class AppRouter {
       SeoHelper.updateTags(
         title: 'Reports & Analytics | PropKart CRM',
         description: 'Review lead performance, overall business insights, and pipeline analytics.',
+        noIndex: true,
+      );
+    } else if (location.startsWith('/notifications')) {
+      SeoHelper.updateTags(
+        title: 'Notifications | PropKart CRM',
+        description: 'View and manage leads, follow-ups, property alerts, and system notifications.',
         noIndex: true,
       );
     } else if (location.startsWith('/splash')) {

@@ -7,7 +7,7 @@ part of 'isar_collections.dart';
 // **************************************************************************
 
 // coverage:ignore-file
-// ignore_for_file: duplicate_ignore, non_constant_identifier_names, constant_identifier_names, invalid_use_of_protected_member, unnecessary_cast, prefer_const_constructors, lines_longer_than_80_chars, require_trailing_commas, inference_failure_on_function_invocation, unnecessary_parenthesis, unnecessary_raw_strings, unnecessary_null_checks, join_return_with_assignment, prefer_final_locals, avoid_js_rounded_ints, avoid_positional_boolean_parameters, always_specify_types, experimental_member_use
+// ignore_for_file: duplicate_ignore, non_constant_identifier_names, constant_identifier_names, invalid_use_of_protected_member, unnecessary_cast, prefer_const_constructors, lines_longer_than_80_chars, require_trailing_commas, inference_failure_on_function_invocation, unnecessary_parenthesis, unnecessary_raw_strings, unnecessary_null_checks, join_return_with_assignment, prefer_final_locals, avoid_js_rounded_ints, avoid_positional_boolean_parameters, always_specify_types
 
 extension GetLookupItemLocalCollection on Isar {
   IsarCollection<LookupItemLocal> get lookupItemLocals => this.collection();
@@ -1644,313 +1644,353 @@ const PropertyLocalSchema = CollectionSchema(
   name: r'PropertyLocal',
   id: -hash_8271700807818507403,
   properties: {
-    r'address': PropertySchema(
+    r'additionalDetailsJson': PropertySchema(
       id: 0,
+      name: r'additionalDetailsJson',
+      type: IsarType.string,
+    ),
+    r'address': PropertySchema(
+      id: 1,
       name: r'address',
       type: IsarType.string,
     ),
+    r'addressStreet1': PropertySchema(
+      id: 2,
+      name: r'addressStreet1',
+      type: IsarType.string,
+    ),
+    r'addressStreet2': PropertySchema(
+      id: 3,
+      name: r'addressStreet2',
+      type: IsarType.string,
+    ),
     r'adminId': PropertySchema(
-      id: 1,
+      id: 4,
       name: r'adminId',
       type: IsarType.string,
     ),
     r'ageOfProperty': PropertySchema(
-      id: 2,
+      id: 5,
       name: r'ageOfProperty',
       type: IsarType.long,
     ),
     r'amenities': PropertySchema(
-      id: 3,
+      id: 6,
       name: r'amenities',
       type: IsarType.stringList,
     ),
     r'areaId': PropertySchema(
-      id: 4,
+      id: 7,
       name: r'areaId',
       type: IsarType.string,
     ),
     r'areaName': PropertySchema(
-      id: 5,
+      id: 8,
       name: r'areaName',
       type: IsarType.string,
     ),
     r'balconies': PropertySchema(
-      id: 6,
+      id: 9,
       name: r'balconies',
       type: IsarType.long,
     ),
     r'bathrooms': PropertySchema(
-      id: 7,
+      id: 10,
       name: r'bathrooms',
       type: IsarType.long,
     ),
     r'bedrooms': PropertySchema(
-      id: 8,
+      id: 11,
       name: r'bedrooms',
       type: IsarType.long,
     ),
     r'blockWing': PropertySchema(
-      id: 9,
+      id: 12,
       name: r'blockWing',
       type: IsarType.string,
     ),
     r'brokerName': PropertySchema(
-      id: 10,
+      id: 13,
       name: r'brokerName',
       type: IsarType.string,
     ),
+    r'brokerage': PropertySchema(
+      id: 14,
+      name: r'brokerage',
+      type: IsarType.double,
+    ),
     r'brokerageTypeId': PropertySchema(
-      id: 11,
+      id: 15,
       name: r'brokerageTypeId',
       type: IsarType.string,
     ),
     r'brokerageTypeName': PropertySchema(
-      id: 12,
+      id: 16,
       name: r'brokerageTypeName',
       type: IsarType.string,
     ),
     r'carpetArea': PropertySchema(
-      id: 13,
+      id: 17,
       name: r'carpetArea',
       type: IsarType.double,
     ),
     r'categoryId': PropertySchema(
-      id: 14,
+      id: 18,
       name: r'categoryId',
       type: IsarType.string,
     ),
     r'categoryName': PropertySchema(
-      id: 15,
+      id: 19,
       name: r'categoryName',
       type: IsarType.string,
     ),
     r'cityId': PropertySchema(
-      id: 16,
+      id: 20,
       name: r'cityId',
       type: IsarType.string,
     ),
     r'cityName': PropertySchema(
-      id: 17,
+      id: 21,
       name: r'cityName',
       type: IsarType.string,
     ),
     r'configurationId': PropertySchema(
-      id: 18,
+      id: 22,
       name: r'configurationId',
       type: IsarType.string,
     ),
     r'configurationName': PropertySchema(
-      id: 19,
+      id: 23,
       name: r'configurationName',
       type: IsarType.string,
     ),
     r'createdAt': PropertySchema(
-      id: 20,
+      id: 24,
       name: r'createdAt',
       type: IsarType.dateTime,
     ),
     r'createdBy': PropertySchema(
-      id: 21,
+      id: 25,
       name: r'createdBy',
       type: IsarType.string,
     ),
     r'createdByName': PropertySchema(
-      id: 22,
+      id: 26,
       name: r'createdByName',
       type: IsarType.string,
     ),
     r'deposit': PropertySchema(
-      id: 23,
+      id: 27,
       name: r'deposit',
       type: IsarType.double,
     ),
     r'description': PropertySchema(
-      id: 24,
+      id: 28,
       name: r'description',
       type: IsarType.string,
     ),
     r'facingTypeId': PropertySchema(
-      id: 25,
+      id: 29,
       name: r'facingTypeId',
       type: IsarType.string,
     ),
     r'facingTypeName': PropertySchema(
-      id: 26,
+      id: 30,
       name: r'facingTypeName',
       type: IsarType.string,
     ),
     r'flatNo': PropertySchema(
-      id: 27,
+      id: 31,
       name: r'flatNo',
       type: IsarType.string,
     ),
     r'floorNo': PropertySchema(
-      id: 28,
+      id: 32,
       name: r'floorNo',
       type: IsarType.long,
     ),
     r'furnishingTypeId': PropertySchema(
-      id: 29,
+      id: 33,
       name: r'furnishingTypeId',
       type: IsarType.string,
     ),
     r'furnishingTypeName': PropertySchema(
-      id: 30,
+      id: 34,
       name: r'furnishingTypeName',
       type: IsarType.string,
     ),
     r'googlePlaceId': PropertySchema(
-      id: 31,
+      id: 35,
       name: r'googlePlaceId',
       type: IsarType.string,
     ),
     r'id': PropertySchema(
-      id: 32,
+      id: 36,
       name: r'id',
       type: IsarType.string,
     ),
     r'images': PropertySchema(
-      id: 33,
+      id: 37,
       name: r'images',
       type: IsarType.stringList,
     ),
+    r'isNegotiable': PropertySchema(
+      id: 38,
+      name: r'isNegotiable',
+      type: IsarType.bool,
+    ),
     r'isVerified': PropertySchema(
-      id: 34,
+      id: 39,
       name: r'isVerified',
       type: IsarType.bool,
     ),
+    r'keysWith': PropertySchema(
+      id: 40,
+      name: r'keysWith',
+      type: IsarType.string,
+    ),
     r'landmark': PropertySchema(
-      id: 35,
+      id: 41,
       name: r'landmark',
       type: IsarType.string,
     ),
     r'latitude': PropertySchema(
-      id: 36,
+      id: 42,
       name: r'latitude',
       type: IsarType.double,
     ),
     r'listingTypeId': PropertySchema(
-      id: 37,
+      id: 43,
       name: r'listingTypeId',
       type: IsarType.string,
     ),
     r'listingTypeName': PropertySchema(
-      id: 38,
+      id: 44,
       name: r'listingTypeName',
       type: IsarType.string,
     ),
     r'longitude': PropertySchema(
-      id: 39,
+      id: 45,
       name: r'longitude',
       type: IsarType.double,
     ),
     r'maintenance': PropertySchema(
-      id: 40,
+      id: 46,
       name: r'maintenance',
       type: IsarType.double,
     ),
     r'organizationId': PropertySchema(
-      id: 41,
+      id: 47,
       name: r'organizationId',
       type: IsarType.string,
     ),
+    r'ownerEmail': PropertySchema(
+      id: 48,
+      name: r'ownerEmail',
+      type: IsarType.string,
+    ),
     r'ownerMobile': PropertySchema(
-      id: 42,
+      id: 49,
       name: r'ownerMobile',
       type: IsarType.string,
     ),
     r'ownerName': PropertySchema(
-      id: 43,
+      id: 50,
       name: r'ownerName',
       type: IsarType.string,
     ),
     r'ownershipTypeId': PropertySchema(
-      id: 44,
+      id: 51,
       name: r'ownershipTypeId',
       type: IsarType.string,
     ),
     r'ownershipTypeName': PropertySchema(
-      id: 45,
+      id: 52,
       name: r'ownershipTypeName',
       type: IsarType.string,
     ),
     r'parking': PropertySchema(
-      id: 46,
+      id: 53,
       name: r'parking',
       type: IsarType.long,
     ),
     r'pincode': PropertySchema(
-      id: 47,
+      id: 54,
       name: r'pincode',
       type: IsarType.string,
     ),
     r'plotArea': PropertySchema(
-      id: 48,
+      id: 55,
       name: r'plotArea',
       type: IsarType.double,
     ),
     r'portalStatus': PropertySchema(
-      id: 49,
+      id: 56,
       name: r'portalStatus',
       type: IsarType.string,
     ),
     r'possessionDate': PropertySchema(
-      id: 50,
+      id: 57,
       name: r'possessionDate',
       type: IsarType.dateTime,
     ),
     r'price': PropertySchema(
-      id: 51,
+      id: 58,
       name: r'price',
       type: IsarType.double,
     ),
     r'propertyCode': PropertySchema(
-      id: 52,
+      id: 59,
       name: r'propertyCode',
       type: IsarType.string,
     ),
     r'propertyStatusId': PropertySchema(
-      id: 53,
+      id: 60,
       name: r'propertyStatusId',
       type: IsarType.string,
     ),
     r'propertyStatusName': PropertySchema(
-      id: 54,
+      id: 61,
       name: r'propertyStatusName',
       type: IsarType.string,
     ),
     r'propertyTypeId': PropertySchema(
-      id: 55,
+      id: 62,
       name: r'propertyTypeId',
       type: IsarType.string,
     ),
     r'propertyTypeName': PropertySchema(
-      id: 56,
+      id: 63,
       name: r'propertyTypeName',
       type: IsarType.string,
     ),
     r'remarks': PropertySchema(
-      id: 57,
+      id: 64,
       name: r'remarks',
       type: IsarType.string,
     ),
+    r'section': PropertySchema(
+      id: 65,
+      name: r'section',
+      type: IsarType.string,
+    ),
     r'superBuiltupArea': PropertySchema(
-      id: 58,
+      id: 66,
       name: r'superBuiltupArea',
       type: IsarType.double,
     ),
     r'title': PropertySchema(
-      id: 59,
+      id: 67,
       name: r'title',
       type: IsarType.string,
     ),
     r'totalFloor': PropertySchema(
-      id: 60,
+      id: 68,
       name: r'totalFloor',
       type: IsarType.long,
     ),
     r'videos': PropertySchema(
-      id: 61,
+      id: 69,
       name: r'videos',
       type: IsarType.stringList,
     )
@@ -2041,7 +2081,25 @@ int _propertyLocalEstimateSize(
   Map<Type, List<int>> allOffsets,
 ) {
   var bytesCount = offsets.last;
+  {
+    final value = object.additionalDetailsJson;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
   bytesCount += 3 + object.address.length * 3;
+  {
+    final value = object.addressStreet1;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
+  {
+    final value = object.addressStreet2;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
   {
     final value = object.adminId;
     if (value != null) {
@@ -2150,6 +2208,12 @@ int _propertyLocalEstimateSize(
     }
   }
   {
+    final value = object.keysWith;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
+  {
     final value = object.landmark;
     if (value != null) {
       bytesCount += 3 + value.length * 3;
@@ -2159,6 +2223,12 @@ int _propertyLocalEstimateSize(
   bytesCount += 3 + object.listingTypeName.length * 3;
   {
     final value = object.organizationId;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
+  {
+    final value = object.ownerEmail;
     if (value != null) {
       bytesCount += 3 + value.length * 3;
     }
@@ -2195,6 +2265,12 @@ int _propertyLocalEstimateSize(
       bytesCount += 3 + value.length * 3;
     }
   }
+  {
+    final value = object.section;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
   bytesCount += 3 + object.title.length * 3;
   bytesCount += 3 + object.videos.length * 3;
   {
@@ -2212,68 +2288,76 @@ void _propertyLocalSerialize(
   List<int> offsets,
   Map<Type, List<int>> allOffsets,
 ) {
-  writer.writeString(offsets[0], object.address);
-  writer.writeString(offsets[1], object.adminId);
-  writer.writeLong(offsets[2], object.ageOfProperty);
-  writer.writeStringList(offsets[3], object.amenities);
-  writer.writeString(offsets[4], object.areaId);
-  writer.writeString(offsets[5], object.areaName);
-  writer.writeLong(offsets[6], object.balconies);
-  writer.writeLong(offsets[7], object.bathrooms);
-  writer.writeLong(offsets[8], object.bedrooms);
-  writer.writeString(offsets[9], object.blockWing);
-  writer.writeString(offsets[10], object.brokerName);
-  writer.writeString(offsets[11], object.brokerageTypeId);
-  writer.writeString(offsets[12], object.brokerageTypeName);
-  writer.writeDouble(offsets[13], object.carpetArea);
-  writer.writeString(offsets[14], object.categoryId);
-  writer.writeString(offsets[15], object.categoryName);
-  writer.writeString(offsets[16], object.cityId);
-  writer.writeString(offsets[17], object.cityName);
-  writer.writeString(offsets[18], object.configurationId);
-  writer.writeString(offsets[19], object.configurationName);
-  writer.writeDateTime(offsets[20], object.createdAt);
-  writer.writeString(offsets[21], object.createdBy);
-  writer.writeString(offsets[22], object.createdByName);
-  writer.writeDouble(offsets[23], object.deposit);
-  writer.writeString(offsets[24], object.description);
-  writer.writeString(offsets[25], object.facingTypeId);
-  writer.writeString(offsets[26], object.facingTypeName);
-  writer.writeString(offsets[27], object.flatNo);
-  writer.writeLong(offsets[28], object.floorNo);
-  writer.writeString(offsets[29], object.furnishingTypeId);
-  writer.writeString(offsets[30], object.furnishingTypeName);
-  writer.writeString(offsets[31], object.googlePlaceId);
-  writer.writeString(offsets[32], object.id);
-  writer.writeStringList(offsets[33], object.images);
-  writer.writeBool(offsets[34], object.isVerified);
-  writer.writeString(offsets[35], object.landmark);
-  writer.writeDouble(offsets[36], object.latitude);
-  writer.writeString(offsets[37], object.listingTypeId);
-  writer.writeString(offsets[38], object.listingTypeName);
-  writer.writeDouble(offsets[39], object.longitude);
-  writer.writeDouble(offsets[40], object.maintenance);
-  writer.writeString(offsets[41], object.organizationId);
-  writer.writeString(offsets[42], object.ownerMobile);
-  writer.writeString(offsets[43], object.ownerName);
-  writer.writeString(offsets[44], object.ownershipTypeId);
-  writer.writeString(offsets[45], object.ownershipTypeName);
-  writer.writeLong(offsets[46], object.parking);
-  writer.writeString(offsets[47], object.pincode);
-  writer.writeDouble(offsets[48], object.plotArea);
-  writer.writeString(offsets[49], object.portalStatus);
-  writer.writeDateTime(offsets[50], object.possessionDate);
-  writer.writeDouble(offsets[51], object.price);
-  writer.writeString(offsets[52], object.propertyCode);
-  writer.writeString(offsets[53], object.propertyStatusId);
-  writer.writeString(offsets[54], object.propertyStatusName);
-  writer.writeString(offsets[55], object.propertyTypeId);
-  writer.writeString(offsets[56], object.propertyTypeName);
-  writer.writeString(offsets[57], object.remarks);
-  writer.writeDouble(offsets[58], object.superBuiltupArea);
-  writer.writeString(offsets[59], object.title);
-  writer.writeLong(offsets[60], object.totalFloor);
-  writer.writeStringList(offsets[61], object.videos);
+  writer.writeString(offsets[0], object.additionalDetailsJson);
+  writer.writeString(offsets[1], object.address);
+  writer.writeString(offsets[2], object.addressStreet1);
+  writer.writeString(offsets[3], object.addressStreet2);
+  writer.writeString(offsets[4], object.adminId);
+  writer.writeLong(offsets[5], object.ageOfProperty);
+  writer.writeStringList(offsets[6], object.amenities);
+  writer.writeString(offsets[7], object.areaId);
+  writer.writeString(offsets[8], object.areaName);
+  writer.writeLong(offsets[9], object.balconies);
+  writer.writeLong(offsets[10], object.bathrooms);
+  writer.writeLong(offsets[11], object.bedrooms);
+  writer.writeString(offsets[12], object.blockWing);
+  writer.writeString(offsets[13], object.brokerName);
+  writer.writeDouble(offsets[14], object.brokerage);
+  writer.writeString(offsets[15], object.brokerageTypeId);
+  writer.writeString(offsets[16], object.brokerageTypeName);
+  writer.writeDouble(offsets[17], object.carpetArea);
+  writer.writeString(offsets[18], object.categoryId);
+  writer.writeString(offsets[19], object.categoryName);
+  writer.writeString(offsets[20], object.cityId);
+  writer.writeString(offsets[21], object.cityName);
+  writer.writeString(offsets[22], object.configurationId);
+  writer.writeString(offsets[23], object.configurationName);
+  writer.writeDateTime(offsets[24], object.createdAt);
+  writer.writeString(offsets[25], object.createdBy);
+  writer.writeString(offsets[26], object.createdByName);
+  writer.writeDouble(offsets[27], object.deposit);
+  writer.writeString(offsets[28], object.description);
+  writer.writeString(offsets[29], object.facingTypeId);
+  writer.writeString(offsets[30], object.facingTypeName);
+  writer.writeString(offsets[31], object.flatNo);
+  writer.writeLong(offsets[32], object.floorNo);
+  writer.writeString(offsets[33], object.furnishingTypeId);
+  writer.writeString(offsets[34], object.furnishingTypeName);
+  writer.writeString(offsets[35], object.googlePlaceId);
+  writer.writeString(offsets[36], object.id);
+  writer.writeStringList(offsets[37], object.images);
+  writer.writeBool(offsets[38], object.isNegotiable);
+  writer.writeBool(offsets[39], object.isVerified);
+  writer.writeString(offsets[40], object.keysWith);
+  writer.writeString(offsets[41], object.landmark);
+  writer.writeDouble(offsets[42], object.latitude);
+  writer.writeString(offsets[43], object.listingTypeId);
+  writer.writeString(offsets[44], object.listingTypeName);
+  writer.writeDouble(offsets[45], object.longitude);
+  writer.writeDouble(offsets[46], object.maintenance);
+  writer.writeString(offsets[47], object.organizationId);
+  writer.writeString(offsets[48], object.ownerEmail);
+  writer.writeString(offsets[49], object.ownerMobile);
+  writer.writeString(offsets[50], object.ownerName);
+  writer.writeString(offsets[51], object.ownershipTypeId);
+  writer.writeString(offsets[52], object.ownershipTypeName);
+  writer.writeLong(offsets[53], object.parking);
+  writer.writeString(offsets[54], object.pincode);
+  writer.writeDouble(offsets[55], object.plotArea);
+  writer.writeString(offsets[56], object.portalStatus);
+  writer.writeDateTime(offsets[57], object.possessionDate);
+  writer.writeDouble(offsets[58], object.price);
+  writer.writeString(offsets[59], object.propertyCode);
+  writer.writeString(offsets[60], object.propertyStatusId);
+  writer.writeString(offsets[61], object.propertyStatusName);
+  writer.writeString(offsets[62], object.propertyTypeId);
+  writer.writeString(offsets[63], object.propertyTypeName);
+  writer.writeString(offsets[64], object.remarks);
+  writer.writeString(offsets[65], object.section);
+  writer.writeDouble(offsets[66], object.superBuiltupArea);
+  writer.writeString(offsets[67], object.title);
+  writer.writeLong(offsets[68], object.totalFloor);
+  writer.writeStringList(offsets[69], object.videos);
 }
 
 PropertyLocal _propertyLocalDeserialize(
@@ -2283,69 +2367,77 @@ PropertyLocal _propertyLocalDeserialize(
   Map<Type, List<int>> allOffsets,
 ) {
   final object = PropertyLocal();
-  object.address = reader.readString(offsets[0]);
-  object.adminId = reader.readStringOrNull(offsets[1]);
-  object.ageOfProperty = reader.readLongOrNull(offsets[2]);
-  object.amenities = reader.readStringList(offsets[3]) ?? [];
-  object.areaId = reader.readString(offsets[4]);
-  object.areaName = reader.readString(offsets[5]);
-  object.balconies = reader.readLong(offsets[6]);
-  object.bathrooms = reader.readLong(offsets[7]);
-  object.bedrooms = reader.readLong(offsets[8]);
-  object.blockWing = reader.readStringOrNull(offsets[9]);
-  object.brokerName = reader.readStringOrNull(offsets[10]);
-  object.brokerageTypeId = reader.readStringOrNull(offsets[11]);
-  object.brokerageTypeName = reader.readStringOrNull(offsets[12]);
-  object.carpetArea = reader.readDoubleOrNull(offsets[13]);
-  object.categoryId = reader.readString(offsets[14]);
-  object.categoryName = reader.readString(offsets[15]);
-  object.cityId = reader.readString(offsets[16]);
-  object.cityName = reader.readString(offsets[17]);
-  object.configurationId = reader.readStringOrNull(offsets[18]);
-  object.configurationName = reader.readStringOrNull(offsets[19]);
-  object.createdAt = reader.readDateTime(offsets[20]);
-  object.createdBy = reader.readString(offsets[21]);
-  object.createdByName = reader.readString(offsets[22]);
-  object.deposit = reader.readDouble(offsets[23]);
-  object.description = reader.readStringOrNull(offsets[24]);
-  object.facingTypeId = reader.readStringOrNull(offsets[25]);
-  object.facingTypeName = reader.readStringOrNull(offsets[26]);
-  object.flatNo = reader.readStringOrNull(offsets[27]);
-  object.floorNo = reader.readLongOrNull(offsets[28]);
-  object.furnishingTypeId = reader.readStringOrNull(offsets[29]);
-  object.furnishingTypeName = reader.readStringOrNull(offsets[30]);
-  object.googlePlaceId = reader.readStringOrNull(offsets[31]);
-  object.id = reader.readString(offsets[32]);
-  object.images = reader.readStringList(offsets[33]) ?? [];
-  object.isVerified = reader.readBool(offsets[34]);
+  object.additionalDetailsJson = reader.readStringOrNull(offsets[0]);
+  object.address = reader.readString(offsets[1]);
+  object.addressStreet1 = reader.readStringOrNull(offsets[2]);
+  object.addressStreet2 = reader.readStringOrNull(offsets[3]);
+  object.adminId = reader.readStringOrNull(offsets[4]);
+  object.ageOfProperty = reader.readLongOrNull(offsets[5]);
+  object.amenities = reader.readStringList(offsets[6]) ?? [];
+  object.areaId = reader.readString(offsets[7]);
+  object.areaName = reader.readString(offsets[8]);
+  object.balconies = reader.readLong(offsets[9]);
+  object.bathrooms = reader.readLong(offsets[10]);
+  object.bedrooms = reader.readLong(offsets[11]);
+  object.blockWing = reader.readStringOrNull(offsets[12]);
+  object.brokerName = reader.readStringOrNull(offsets[13]);
+  object.brokerage = reader.readDoubleOrNull(offsets[14]);
+  object.brokerageTypeId = reader.readStringOrNull(offsets[15]);
+  object.brokerageTypeName = reader.readStringOrNull(offsets[16]);
+  object.carpetArea = reader.readDoubleOrNull(offsets[17]);
+  object.categoryId = reader.readString(offsets[18]);
+  object.categoryName = reader.readString(offsets[19]);
+  object.cityId = reader.readString(offsets[20]);
+  object.cityName = reader.readString(offsets[21]);
+  object.configurationId = reader.readStringOrNull(offsets[22]);
+  object.configurationName = reader.readStringOrNull(offsets[23]);
+  object.createdAt = reader.readDateTime(offsets[24]);
+  object.createdBy = reader.readString(offsets[25]);
+  object.createdByName = reader.readString(offsets[26]);
+  object.deposit = reader.readDouble(offsets[27]);
+  object.description = reader.readStringOrNull(offsets[28]);
+  object.facingTypeId = reader.readStringOrNull(offsets[29]);
+  object.facingTypeName = reader.readStringOrNull(offsets[30]);
+  object.flatNo = reader.readStringOrNull(offsets[31]);
+  object.floorNo = reader.readLongOrNull(offsets[32]);
+  object.furnishingTypeId = reader.readStringOrNull(offsets[33]);
+  object.furnishingTypeName = reader.readStringOrNull(offsets[34]);
+  object.googlePlaceId = reader.readStringOrNull(offsets[35]);
+  object.id = reader.readString(offsets[36]);
+  object.images = reader.readStringList(offsets[37]) ?? [];
+  object.isNegotiable = reader.readBool(offsets[38]);
+  object.isVerified = reader.readBool(offsets[39]);
   object.isarId = id;
-  object.landmark = reader.readStringOrNull(offsets[35]);
-  object.latitude = reader.readDoubleOrNull(offsets[36]);
-  object.listingTypeId = reader.readString(offsets[37]);
-  object.listingTypeName = reader.readString(offsets[38]);
-  object.longitude = reader.readDoubleOrNull(offsets[39]);
-  object.maintenance = reader.readDouble(offsets[40]);
-  object.organizationId = reader.readStringOrNull(offsets[41]);
-  object.ownerMobile = reader.readString(offsets[42]);
-  object.ownerName = reader.readString(offsets[43]);
-  object.ownershipTypeId = reader.readStringOrNull(offsets[44]);
-  object.ownershipTypeName = reader.readStringOrNull(offsets[45]);
-  object.parking = reader.readLong(offsets[46]);
-  object.pincode = reader.readString(offsets[47]);
-  object.plotArea = reader.readDoubleOrNull(offsets[48]);
-  object.portalStatus = reader.readStringOrNull(offsets[49]);
-  object.possessionDate = reader.readDateTimeOrNull(offsets[50]);
-  object.price = reader.readDouble(offsets[51]);
-  object.propertyCode = reader.readString(offsets[52]);
-  object.propertyStatusId = reader.readString(offsets[53]);
-  object.propertyStatusName = reader.readString(offsets[54]);
-  object.propertyTypeId = reader.readString(offsets[55]);
-  object.propertyTypeName = reader.readString(offsets[56]);
-  object.remarks = reader.readStringOrNull(offsets[57]);
-  object.superBuiltupArea = reader.readDoubleOrNull(offsets[58]);
-  object.title = reader.readString(offsets[59]);
-  object.totalFloor = reader.readLongOrNull(offsets[60]);
-  object.videos = reader.readStringList(offsets[61]) ?? [];
+  object.keysWith = reader.readStringOrNull(offsets[40]);
+  object.landmark = reader.readStringOrNull(offsets[41]);
+  object.latitude = reader.readDoubleOrNull(offsets[42]);
+  object.listingTypeId = reader.readString(offsets[43]);
+  object.listingTypeName = reader.readString(offsets[44]);
+  object.longitude = reader.readDoubleOrNull(offsets[45]);
+  object.maintenance = reader.readDouble(offsets[46]);
+  object.organizationId = reader.readStringOrNull(offsets[47]);
+  object.ownerEmail = reader.readStringOrNull(offsets[48]);
+  object.ownerMobile = reader.readString(offsets[49]);
+  object.ownerName = reader.readString(offsets[50]);
+  object.ownershipTypeId = reader.readStringOrNull(offsets[51]);
+  object.ownershipTypeName = reader.readStringOrNull(offsets[52]);
+  object.parking = reader.readLong(offsets[53]);
+  object.pincode = reader.readString(offsets[54]);
+  object.plotArea = reader.readDoubleOrNull(offsets[55]);
+  object.portalStatus = reader.readStringOrNull(offsets[56]);
+  object.possessionDate = reader.readDateTimeOrNull(offsets[57]);
+  object.price = reader.readDouble(offsets[58]);
+  object.propertyCode = reader.readString(offsets[59]);
+  object.propertyStatusId = reader.readString(offsets[60]);
+  object.propertyStatusName = reader.readString(offsets[61]);
+  object.propertyTypeId = reader.readString(offsets[62]);
+  object.propertyTypeName = reader.readString(offsets[63]);
+  object.remarks = reader.readStringOrNull(offsets[64]);
+  object.section = reader.readStringOrNull(offsets[65]);
+  object.superBuiltupArea = reader.readDoubleOrNull(offsets[66]);
+  object.title = reader.readString(offsets[67]);
+  object.totalFloor = reader.readLongOrNull(offsets[68]);
+  object.videos = reader.readStringList(offsets[69]) ?? [];
   return object;
 }
 
@@ -2357,63 +2449,63 @@ P _propertyLocalDeserializeProp<P>(
 ) {
   switch (propertyId) {
     case 0:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 1:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 2:
-      return (reader.readLongOrNull(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 3:
-      return (reader.readStringList(offset) ?? []) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 4:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 5:
-      return (reader.readString(offset)) as P;
+      return (reader.readLongOrNull(offset)) as P;
     case 6:
-      return (reader.readLong(offset)) as P;
+      return (reader.readStringList(offset) ?? []) as P;
     case 7:
-      return (reader.readLong(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 8:
-      return (reader.readLong(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 9:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readLong(offset)) as P;
     case 10:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readLong(offset)) as P;
     case 11:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readLong(offset)) as P;
     case 12:
       return (reader.readStringOrNull(offset)) as P;
     case 13:
-      return (reader.readDoubleOrNull(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 14:
-      return (reader.readString(offset)) as P;
+      return (reader.readDoubleOrNull(offset)) as P;
     case 15:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 16:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 17:
-      return (reader.readString(offset)) as P;
+      return (reader.readDoubleOrNull(offset)) as P;
     case 18:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 19:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 20:
-      return (reader.readDateTime(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 21:
       return (reader.readString(offset)) as P;
     case 22:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 23:
-      return (reader.readDouble(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 24:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readDateTime(offset)) as P;
     case 25:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 26:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 27:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readDouble(offset)) as P;
     case 28:
-      return (reader.readLongOrNull(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 29:
       return (reader.readStringOrNull(offset)) as P;
     case 30:
@@ -2421,64 +2513,80 @@ P _propertyLocalDeserializeProp<P>(
     case 31:
       return (reader.readStringOrNull(offset)) as P;
     case 32:
-      return (reader.readString(offset)) as P;
+      return (reader.readLongOrNull(offset)) as P;
     case 33:
-      return (reader.readStringList(offset) ?? []) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 34:
-      return (reader.readBool(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 35:
       return (reader.readStringOrNull(offset)) as P;
     case 36:
-      return (reader.readDoubleOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 37:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringList(offset) ?? []) as P;
     case 38:
-      return (reader.readString(offset)) as P;
+      return (reader.readBool(offset)) as P;
     case 39:
-      return (reader.readDoubleOrNull(offset)) as P;
+      return (reader.readBool(offset)) as P;
     case 40:
-      return (reader.readDouble(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 41:
       return (reader.readStringOrNull(offset)) as P;
     case 42:
-      return (reader.readString(offset)) as P;
+      return (reader.readDoubleOrNull(offset)) as P;
     case 43:
       return (reader.readString(offset)) as P;
     case 44:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 45:
-      return (reader.readStringOrNull(offset)) as P;
-    case 46:
-      return (reader.readLong(offset)) as P;
-    case 47:
-      return (reader.readString(offset)) as P;
-    case 48:
       return (reader.readDoubleOrNull(offset)) as P;
-    case 49:
-      return (reader.readStringOrNull(offset)) as P;
-    case 50:
-      return (reader.readDateTimeOrNull(offset)) as P;
-    case 51:
+    case 46:
       return (reader.readDouble(offset)) as P;
+    case 47:
+      return (reader.readStringOrNull(offset)) as P;
+    case 48:
+      return (reader.readStringOrNull(offset)) as P;
+    case 49:
+      return (reader.readString(offset)) as P;
+    case 50:
+      return (reader.readString(offset)) as P;
+    case 51:
+      return (reader.readStringOrNull(offset)) as P;
     case 52:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 53:
-      return (reader.readString(offset)) as P;
+      return (reader.readLong(offset)) as P;
     case 54:
       return (reader.readString(offset)) as P;
     case 55:
-      return (reader.readString(offset)) as P;
-    case 56:
-      return (reader.readString(offset)) as P;
-    case 57:
-      return (reader.readStringOrNull(offset)) as P;
-    case 58:
       return (reader.readDoubleOrNull(offset)) as P;
+    case 56:
+      return (reader.readStringOrNull(offset)) as P;
+    case 57:
+      return (reader.readDateTimeOrNull(offset)) as P;
+    case 58:
+      return (reader.readDouble(offset)) as P;
     case 59:
       return (reader.readString(offset)) as P;
     case 60:
-      return (reader.readLongOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 61:
+      return (reader.readString(offset)) as P;
+    case 62:
+      return (reader.readString(offset)) as P;
+    case 63:
+      return (reader.readString(offset)) as P;
+    case 64:
+      return (reader.readStringOrNull(offset)) as P;
+    case 65:
+      return (reader.readStringOrNull(offset)) as P;
+    case 66:
+      return (reader.readDoubleOrNull(offset)) as P;
+    case 67:
+      return (reader.readString(offset)) as P;
+    case 68:
+      return (reader.readLongOrNull(offset)) as P;
+    case 69:
       return (reader.readStringList(offset) ?? []) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -2917,6 +3025,161 @@ extension PropertyLocalQueryWhere
 extension PropertyLocalQueryFilter
     on QueryBuilder<PropertyLocal, PropertyLocal, QFilterCondition> {
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'additionalDetailsJson',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'additionalDetailsJson',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonEqualTo(
+    String? value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'additionalDetailsJson',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'additionalDetailsJson',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'additionalDetailsJson',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'additionalDetailsJson',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonStartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'additionalDetailsJson',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonEndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'additionalDetailsJson',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'additionalDetailsJson',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonMatches(String pattern,
+          {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'additionalDetailsJson',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'additionalDetailsJson',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      additionalDetailsJsonIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'additionalDetailsJson',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
       addressEqualTo(
     String value, {
     bool caseSensitive = true,
@@ -3047,6 +3310,314 @@ extension PropertyLocalQueryFilter
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.greaterThan(
         property: r'address',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1IsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'addressStreet1',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1IsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'addressStreet1',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1EqualTo(
+    String? value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'addressStreet1',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1GreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'addressStreet1',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1LessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'addressStreet1',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1Between(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'addressStreet1',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1StartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'addressStreet1',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1EndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'addressStreet1',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1Contains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'addressStreet1',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1Matches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'addressStreet1',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1IsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'addressStreet1',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet1IsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'addressStreet1',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2IsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'addressStreet2',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2IsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'addressStreet2',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2EqualTo(
+    String? value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'addressStreet2',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2GreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'addressStreet2',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2LessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'addressStreet2',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2Between(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'addressStreet2',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2StartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'addressStreet2',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2EndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'addressStreet2',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2Contains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'addressStreet2',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2Matches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'addressStreet2',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2IsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'addressStreet2',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      addressStreet2IsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'addressStreet2',
         value: '',
       ));
     });
@@ -4249,6 +4820,90 @@ extension PropertyLocalQueryFilter
       return query.addFilterCondition(FilterCondition.greaterThan(
         property: r'brokerName',
         value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      brokerageIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'brokerage',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      brokerageIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'brokerage',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      brokerageEqualTo(
+    double? value, {
+    double epsilon = Query.epsilon,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'brokerage',
+        value: value,
+        epsilon: epsilon,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      brokerageGreaterThan(
+    double? value, {
+    bool include = false,
+    double epsilon = Query.epsilon,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'brokerage',
+        value: value,
+        epsilon: epsilon,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      brokerageLessThan(
+    double? value, {
+    bool include = false,
+    double epsilon = Query.epsilon,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'brokerage',
+        value: value,
+        epsilon: epsilon,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      brokerageBetween(
+    double? lower,
+    double? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    double epsilon = Query.epsilon,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'brokerage',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        epsilon: epsilon,
       ));
     });
   }
@@ -7403,6 +8058,16 @@ extension PropertyLocalQueryFilter
   }
 
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      isNegotiableEqualTo(bool value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'isNegotiable',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
       isVerifiedEqualTo(bool value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.equalTo(
@@ -7482,6 +8147,160 @@ extension PropertyLocalQueryFilter
         includeLower: includeLower,
         upper: upper,
         includeUpper: includeUpper,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'keysWith',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'keysWith',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithEqualTo(
+    String? value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'keysWith',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'keysWith',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'keysWith',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'keysWith',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithStartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'keysWith',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithEndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'keysWith',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'keysWith',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'keysWith',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'keysWith',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      keysWithIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'keysWith',
+        value: '',
       ));
     });
   }
@@ -8295,6 +9114,160 @@ extension PropertyLocalQueryFilter
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.greaterThan(
         property: r'organizationId',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'ownerEmail',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'ownerEmail',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailEqualTo(
+    String? value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'ownerEmail',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'ownerEmail',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'ownerEmail',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'ownerEmail',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailStartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'ownerEmail',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailEndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'ownerEmail',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'ownerEmail',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'ownerEmail',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'ownerEmail',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      ownerEmailIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'ownerEmail',
         value: '',
       ));
     });
@@ -10285,6 +11258,160 @@ extension PropertyLocalQueryFilter
   }
 
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'section',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'section',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionEqualTo(
+    String? value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'section',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'section',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'section',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'section',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionStartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'section',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionEndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'section',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'section',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'section',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'section',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
+      sectionIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'section',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterFilterCondition>
       superBuiltupAreaIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(const FilterCondition.isNull(
@@ -10812,6 +11939,20 @@ extension PropertyLocalQueryLinks
 
 extension PropertyLocalQuerySortBy
     on QueryBuilder<PropertyLocal, PropertyLocal, QSortBy> {
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByAdditionalDetailsJson() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'additionalDetailsJson', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByAdditionalDetailsJsonDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'additionalDetailsJson', Sort.desc);
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> sortByAddress() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'address', Sort.asc);
@@ -10821,6 +11962,34 @@ extension PropertyLocalQuerySortBy
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> sortByAddressDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'address', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByAddressStreet1() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'addressStreet1', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByAddressStreet1Desc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'addressStreet1', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByAddressStreet2() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'addressStreet2', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByAddressStreet2Desc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'addressStreet2', Sort.desc);
     });
   }
 
@@ -10937,6 +12106,19 @@ extension PropertyLocalQuerySortBy
       sortByBrokerNameDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'brokerName', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> sortByBrokerage() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'brokerage', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByBrokerageDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'brokerage', Sort.desc);
     });
   }
 
@@ -11232,6 +12414,20 @@ extension PropertyLocalQuerySortBy
     });
   }
 
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByIsNegotiable() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'isNegotiable', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByIsNegotiableDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'isNegotiable', Sort.desc);
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> sortByIsVerified() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'isVerified', Sort.asc);
@@ -11242,6 +12438,19 @@ extension PropertyLocalQuerySortBy
       sortByIsVerifiedDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'isVerified', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> sortByKeysWith() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'keysWith', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByKeysWithDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'keysWith', Sort.desc);
     });
   }
 
@@ -11336,6 +12545,19 @@ extension PropertyLocalQuerySortBy
       sortByOrganizationIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'organizationId', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> sortByOwnerEmail() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'ownerEmail', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      sortByOwnerEmailDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'ownerEmail', Sort.desc);
     });
   }
 
@@ -11552,6 +12774,18 @@ extension PropertyLocalQuerySortBy
     });
   }
 
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> sortBySection() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'section', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> sortBySectionDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'section', Sort.desc);
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
       sortBySuperBuiltupArea() {
     return QueryBuilder.apply(this, (query) {
@@ -11594,6 +12828,20 @@ extension PropertyLocalQuerySortBy
 
 extension PropertyLocalQuerySortThenBy
     on QueryBuilder<PropertyLocal, PropertyLocal, QSortThenBy> {
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByAdditionalDetailsJson() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'additionalDetailsJson', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByAdditionalDetailsJsonDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'additionalDetailsJson', Sort.desc);
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenByAddress() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'address', Sort.asc);
@@ -11603,6 +12851,34 @@ extension PropertyLocalQuerySortThenBy
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenByAddressDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'address', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByAddressStreet1() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'addressStreet1', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByAddressStreet1Desc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'addressStreet1', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByAddressStreet2() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'addressStreet2', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByAddressStreet2Desc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'addressStreet2', Sort.desc);
     });
   }
 
@@ -11719,6 +12995,19 @@ extension PropertyLocalQuerySortThenBy
       thenByBrokerNameDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'brokerName', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenByBrokerage() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'brokerage', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByBrokerageDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'brokerage', Sort.desc);
     });
   }
 
@@ -12014,6 +13303,20 @@ extension PropertyLocalQuerySortThenBy
     });
   }
 
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByIsNegotiable() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'isNegotiable', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByIsNegotiableDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'isNegotiable', Sort.desc);
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenByIsVerified() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'isVerified', Sort.asc);
@@ -12036,6 +13339,19 @@ extension PropertyLocalQuerySortThenBy
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenByIsarIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'isarId', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenByKeysWith() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'keysWith', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByKeysWithDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'keysWith', Sort.desc);
     });
   }
 
@@ -12130,6 +13446,19 @@ extension PropertyLocalQuerySortThenBy
       thenByOrganizationIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'organizationId', Sort.desc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenByOwnerEmail() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'ownerEmail', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
+      thenByOwnerEmailDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'ownerEmail', Sort.desc);
     });
   }
 
@@ -12346,6 +13675,18 @@ extension PropertyLocalQuerySortThenBy
     });
   }
 
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenBySection() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'section', Sort.asc);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy> thenBySectionDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'section', Sort.desc);
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QAfterSortBy>
       thenBySuperBuiltupArea() {
     return QueryBuilder.apply(this, (query) {
@@ -12388,10 +13729,34 @@ extension PropertyLocalQuerySortThenBy
 
 extension PropertyLocalQueryWhereDistinct
     on QueryBuilder<PropertyLocal, PropertyLocal, QDistinct> {
+  QueryBuilder<PropertyLocal, PropertyLocal, QDistinct>
+      distinctByAdditionalDetailsJson({bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'additionalDetailsJson',
+          caseSensitive: caseSensitive);
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QDistinct> distinctByAddress(
       {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'address', caseSensitive: caseSensitive);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QDistinct>
+      distinctByAddressStreet1({bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'addressStreet1',
+          caseSensitive: caseSensitive);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QDistinct>
+      distinctByAddressStreet2({bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'addressStreet2',
+          caseSensitive: caseSensitive);
     });
   }
 
@@ -12458,6 +13823,12 @@ extension PropertyLocalQueryWhereDistinct
       {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'brokerName', caseSensitive: caseSensitive);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QDistinct> distinctByBrokerage() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'brokerage');
     });
   }
 
@@ -12626,9 +13997,23 @@ extension PropertyLocalQueryWhereDistinct
     });
   }
 
+  QueryBuilder<PropertyLocal, PropertyLocal, QDistinct>
+      distinctByIsNegotiable() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'isNegotiable');
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QDistinct> distinctByIsVerified() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'isVerified');
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QDistinct> distinctByKeysWith(
+      {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'keysWith', caseSensitive: caseSensitive);
     });
   }
 
@@ -12679,6 +14064,13 @@ extension PropertyLocalQueryWhereDistinct
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'organizationId',
           caseSensitive: caseSensitive);
+    });
+  }
+
+  QueryBuilder<PropertyLocal, PropertyLocal, QDistinct> distinctByOwnerEmail(
+      {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'ownerEmail', caseSensitive: caseSensitive);
     });
   }
 
@@ -12797,6 +14189,13 @@ extension PropertyLocalQueryWhereDistinct
     });
   }
 
+  QueryBuilder<PropertyLocal, PropertyLocal, QDistinct> distinctBySection(
+      {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'section', caseSensitive: caseSensitive);
+    });
+  }
+
   QueryBuilder<PropertyLocal, PropertyLocal, QDistinct>
       distinctBySuperBuiltupArea() {
     return QueryBuilder.apply(this, (query) {
@@ -12832,9 +14231,30 @@ extension PropertyLocalQueryProperty
     });
   }
 
+  QueryBuilder<PropertyLocal, String?, QQueryOperations>
+      additionalDetailsJsonProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'additionalDetailsJson');
+    });
+  }
+
   QueryBuilder<PropertyLocal, String, QQueryOperations> addressProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'address');
+    });
+  }
+
+  QueryBuilder<PropertyLocal, String?, QQueryOperations>
+      addressStreet1Property() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'addressStreet1');
+    });
+  }
+
+  QueryBuilder<PropertyLocal, String?, QQueryOperations>
+      addressStreet2Property() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'addressStreet2');
     });
   }
 
@@ -12896,6 +14316,12 @@ extension PropertyLocalQueryProperty
   QueryBuilder<PropertyLocal, String?, QQueryOperations> brokerNameProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'brokerName');
+    });
+  }
+
+  QueryBuilder<PropertyLocal, double?, QQueryOperations> brokerageProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'brokerage');
     });
   }
 
@@ -13047,9 +14473,21 @@ extension PropertyLocalQueryProperty
     });
   }
 
+  QueryBuilder<PropertyLocal, bool, QQueryOperations> isNegotiableProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'isNegotiable');
+    });
+  }
+
   QueryBuilder<PropertyLocal, bool, QQueryOperations> isVerifiedProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'isVerified');
+    });
+  }
+
+  QueryBuilder<PropertyLocal, String?, QQueryOperations> keysWithProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'keysWith');
     });
   }
 
@@ -13095,6 +14533,12 @@ extension PropertyLocalQueryProperty
       organizationIdProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'organizationId');
+    });
+  }
+
+  QueryBuilder<PropertyLocal, String?, QQueryOperations> ownerEmailProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'ownerEmail');
     });
   }
 
@@ -13199,6 +14643,12 @@ extension PropertyLocalQueryProperty
   QueryBuilder<PropertyLocal, String?, QQueryOperations> remarksProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'remarks');
+    });
+  }
+
+  QueryBuilder<PropertyLocal, String?, QQueryOperations> sectionProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'section');
     });
   }
 

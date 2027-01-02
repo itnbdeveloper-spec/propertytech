@@ -90,85 +90,32 @@ class ReportsSubshellNav extends StatelessWidget {
                   },
                 ),
                 if (RoleGuard.canAction('page.reports.properties')) ...[
-                const SizedBox(width: 8),
-                _buildDomainPill(
-                  context,
-                  domain: ReportDomain.properties,
-                  isSelected: activeDomain == ReportDomain.properties,
-                  onTap: () {
-                    if (activeDomain != ReportDomain.properties) {
-                      context.go('/reports/properties');
-                    }
-                  },
-                ),
+                  const SizedBox(width: 8),
+                  _buildDomainPill(
+                    context,
+                    domain: ReportDomain.properties,
+                    isSelected: activeDomain == ReportDomain.properties,
+                    onTap: () {
+                      if (activeDomain != ReportDomain.properties) {
+                        context.go('/reports/properties');
+                      }
+                    },
+                  ),
+                ],
+                if (activeDomain == ReportDomain.leads && isAdmin && RoleGuard.canAction('page.reports.lead_metrics')) ...[
+                  const Spacer(),
+                  _buildSubTab(
+                    context,
+                    title: 'Lead Metrics',
+                    icon: Icons.tune_rounded,
+                    route: '/reports/leads/metrics',
+                    isActive: currentPath.contains('/metrics'),
+                    isFunctional: true,
+                  ),
                 ],
               ],
             ),
           ),
-
-          // Secondary Sub-tabs for the Active Domain
-          if (activeDomain == ReportDomain.leads)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: CRMSpacing.m),
-              child: Row(
-                children: [
-                  _buildSubTab(
-                    context,
-                    title: 'Overall Business Insight',
-                    icon: Icons.insights_rounded,
-                    route: '/reports/leads/overall-business-insight',
-                    isActive: currentPath.contains('/overall-business-insight'),
-                    isFunctional: true,
-                  ),
-                  if (RoleGuard.canAction('page.reports.telecaller') &&
-                      IntegrationService().lastTargetRole != 'Sales')
-                  _buildSubTab(
-                    context,
-                    title: 'Telecaller Report',
-                    icon: Icons.headset_mic_outlined,
-                    route: '/reports/leads/telecaller',
-                    isActive: currentPath.contains('/telecaller'),
-                    isFunctional: true,
-                  ),
-                  if (RoleGuard.canAction('page.reports.sales'))
-                  _buildSubTab(
-                    context,
-                    title: 'Sales Report',
-                    icon: Icons.person_outline_rounded,
-                    route: '/reports/leads/sales',
-                    isActive: currentPath.contains('/sales'),
-                    isFunctional: true,
-                  ),
-                  if (isAdmin && RoleGuard.canAction('page.reports.lead_metrics'))
-                    _buildSubTab(
-                      context,
-                      title: 'Lead Metrics',
-                      icon: Icons.tune_rounded,
-                      route: '/reports/leads/metrics',
-                      isActive: currentPath.contains('/metrics'),
-                      isFunctional: true,
-                    ),
-                ],
-              ),
-            )
-          else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: CRMSpacing.m),
-              child: Row(
-                children: [
-                  _buildSubTab(
-                    context,
-                    title: 'Property Reports',
-                    icon: Icons.home_work_outlined,
-                    route: '/reports/properties',
-                    isActive: true,
-                    isFunctional: true,
-                  ),
-                ],
-              ),
-            ),
         ],
       ),
     );
