@@ -15,6 +15,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/design_system/widgets/drawers.dart';
+import '../../properties/bloc/properties_bloc.dart';
 import '../../properties/repository/properties_repository.dart';
 import '../../properties/models/property_model.dart';
 import '../../../core/design_system/tokens/app_colors.dart';
@@ -92,6 +93,45 @@ class _DashboardScreenState extends State<DashboardScreen>
   Map<String, dynamic>? _lifecycleData;
   bool _loadingLifecycle = false;
   String? _lastLifecycleFilterKey;
+  PropertyMetadataModel? _propertyMetadata;
+  bool _isLoadingMetadata = false;
+
+  List<String> _resolveDashboardListingTypes([PropertyMetadataModel? extraMeta]) {
+    final meta = _propertyMetadata ?? extraMeta;
+    final result = <String>['Rent', 'Re-sale'];
+    final seen = <String>{'rent', 're-sale', 'resale', 'all', 'both'};
+    for (final lt in meta?.listingTypes ?? const <LookupItem>[]) {
+      final raw = lt.name.trim();
+      final lower = raw.toLowerCase();
+      if (raw.isEmpty || seen.contains(lower)) continue;
+      seen.add(lower);
+      final label = raw == raw.toUpperCase() && raw.length > 1
+          ? '${raw[0].toUpperCase()}${raw.substring(1).toLowerCase()}'
+          : raw;
+      result.add(label);
+    }
+    return result;
+  }
+
+  Future<void> _loadPropertyMetadata() async {
+    if (_isLoadingMetadata) return;
+    _isLoadingMetadata = true;
+    try {
+      final meta = await PropertiesRepository().getPropertyMetadata(forceRefresh: true);
+      if (mounted) {
+        setState(() => _propertyMetadata = meta);
+      }
+    } catch (_) {
+      try {
+        final meta = await PropertiesRepository().getPropertyMetadata();
+        if (mounted) {
+          setState(() => _propertyMetadata = meta);
+        }
+      } catch (_) {}
+    } finally {
+      _isLoadingMetadata = false;
+    }
+  }
 
   Future<void> _fetchLifecycleBreakdown(KpiFilterParams kpiFilters) async {
     final key = '${kpiFilters.dateFilter}_${kpiFilters.startDate}_${kpiFilters.endDate}_${kpiFilters.leadType}';
@@ -207,6 +247,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     super.initState();
     _animEpoch++;
     PermissionMatrixService.instance.addListener(_onPermissionsMatrixChanged);
+    _loadPropertyMetadata();
     _allocationTargetRole = IntegrationService().lastTargetRole ?? 'Telecaller';
     IntegrationService().addListener(_onAllocationRoleChanged);
     IntegrationService().getAllocationTargetRole().then((role) {
@@ -469,6 +510,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                     delay: const Duration(milliseconds: 240),
                                     child: InventoryDemandAnalyticsSection(
                                       businessType: kpiFilters.businessType,
+                                      filterParams: kpiFilters,
                                     ),
                                   ),
                                   const SizedBox(height: 24),
@@ -730,6 +772,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           // Inventory & Demand Analytics Section (Locality Intelligence)
           InventoryDemandAnalyticsSection(
             businessType: kpiFilters.businessType,
+            filterParams: kpiFilters,
           ),
           const SizedBox(height: 16),
 
@@ -755,10 +798,23 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Widget _buildGlobalFilterBar(KpiFilterParams kpiFilters, bool isKpiLoading, DashboardKpisResponse? kpis) {
     final dateRangeText = _computeDateRangeDisplay(kpiFilters, kpis);
+    PropertyMetadataModel? blocMeta;
+    try {
+      final propState = context.watch<PropertiesBloc>().state;
+      if (propState is PropertiesLoaded) {
+        blocMeta = propState.metadata;
+      }
+    } catch (_) {}
+    if (_propertyMetadata == null && blocMeta == null && !_isLoadingMetadata) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadPropertyMetadata();
+      });
+    }
     return DashFilterBar(
       filters: kpiFilters,
       dateRangeText: dateRangeText,
       isLoading: isKpiLoading,
+      listingTypes: _resolveDashboardListingTypes(blocMeta),
       onBusinessChanged: (biz) {
         if (biz == 'Rent') {
           ThemeManager().setRentMode(true);
@@ -821,9 +877,9 @@ class _DashboardScreenState extends State<DashboardScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // 1. Business Type (Left side)
+              // 1. Property Type (Left side)
               Text(
-                'Business:',
+                'Property Type:',
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
@@ -841,19 +897,30 @@ class _DashboardScreenState extends State<DashboardScreen>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _buildFilterPill('Rent', kpiFilters.businessType == 'Rent', () {
-                      ThemeManager().setRentMode(true);
-                      setState(() => _propertyPage = 1);
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Rent'));
-                    }, isDark),
-                    _buildFilterPill('Re-sale', kpiFilters.businessType == 'Re-sale', () {
-                      ThemeManager().setRentMode(false);
-                      setState(() => _propertyPage = 1);
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Re-sale'));
-                    }, isDark),
-                    _buildFilterPill('Both', kpiFilters.businessType == 'Both', () {
-                      context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Both'));
-                    }, isDark),
+                    for (final biz in _resolveDashboardListingTypes())
+                      _buildFilterPill(
+                        biz,
+                        kpiFilters.businessType.toLowerCase() == biz.toLowerCase(),
+                        () {
+                          if (biz.toLowerCase() == 'rent') {
+                            ThemeManager().setRentMode(true);
+                          } else {
+                            ThemeManager().setRentMode(false);
+                          }
+                          setState(() => _propertyPage = 1);
+                          context.read<DashboardBloc>().add(UpdateKpiFilter(businessType: biz));
+                        },
+                        isDark,
+                      ),
+                    _buildFilterPill(
+                      'All',
+                      kpiFilters.businessType == 'All' || kpiFilters.businessType == 'Both',
+                      () {
+                        setState(() => _propertyPage = 1);
+                        context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'All'));
+                      },
+                      isDark,
+                    ),
                   ],
                 ),
               ),
@@ -1020,7 +1087,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Business:',
+                  'Property Type:',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1038,19 +1105,30 @@ class _DashboardScreenState extends State<DashboardScreen>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _buildFilterPill('Rent', kpiFilters.businessType == 'Rent', () {
-                        ThemeManager().setRentMode(true);
-                        setState(() => _propertyPage = 1);
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Rent'));
-                      }, isDark),
-                      _buildFilterPill('Re-sale', kpiFilters.businessType == 'Re-sale', () {
-                        ThemeManager().setRentMode(false);
-                        setState(() => _propertyPage = 1);
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Re-sale'));
-                      }, isDark),
-                      _buildFilterPill('Both', kpiFilters.businessType == 'Both', () {
-                        context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'Both'));
-                      }, isDark),
+                      for (final biz in _resolveDashboardListingTypes())
+                        _buildFilterPill(
+                          biz,
+                          kpiFilters.businessType.toLowerCase() == biz.toLowerCase(),
+                          () {
+                            if (biz.toLowerCase() == 'rent') {
+                              ThemeManager().setRentMode(true);
+                            } else {
+                              ThemeManager().setRentMode(false);
+                            }
+                            setState(() => _propertyPage = 1);
+                            context.read<DashboardBloc>().add(UpdateKpiFilter(businessType: biz));
+                          },
+                          isDark,
+                        ),
+                      _buildFilterPill(
+                        'All',
+                        kpiFilters.businessType == 'All' || kpiFilters.businessType == 'Both',
+                        () {
+                          setState(() => _propertyPage = 1);
+                          context.read<DashboardBloc>().add(const UpdateKpiFilter(businessType: 'All'));
+                        },
+                        isDark,
+                      ),
                     ],
                   ),
                 ),
@@ -1530,8 +1608,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     final bool enableLeads = kpis?.isKpiEnabled('total_leads') ?? true;
     final bool enableTc = _isTelecallerEnabled;
 
-    final invCount = (kpis != null && kpis.counts.allAvailableInventory > 0)
-        ? kpis.counts.allAvailableInventory
+    final invCount = kpis != null
+        ? kpis.counts.availableInventory
         : (data.summary.available > 0
             ? data.summary.available
             : (data.summary.rentalAvailable + data.summary.resaleAvailable));

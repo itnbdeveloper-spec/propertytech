@@ -27,6 +27,8 @@ import '../../requirements/services/requirements_service.dart';
 import '../../users/models/user_model.dart' as user_settings_model;
 import '../../users/repository/users_repository.dart';
 import '../models/property_model.dart';
+import '../models/property_view_model.dart';
+import '../repository/properties_repository.dart';
 import '../services/properties_service.dart';
 import '../widgets/recycle_bin/recycle_bin_tokens.dart';
 import '../widgets/recycle_bin/recycle_bin_widgets.dart';
@@ -103,6 +105,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
 
   List<PropertyModel> _binProperties = [];
   List<RequirementModel> _binRequirements = [];
+  PropertyMetadataModel? _metadata;
   final Map<String, String> _binDeletedFrom = {};
   final Map<String, DateTime> _deletedAtById = {};
   final Map<String, user_settings_model.UserModel> _usersMap = {};
@@ -152,6 +155,17 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
   }
 
   bool _isRentRequirement(RequirementModel r) {
+    final metaMode = (r.metaCustomFields?['service_type'] ??
+            r.metaCustomFields?['serviceType'] ??
+            r.metaCustomFields?['listing_mode'] ??
+            r.metaCustomFields?['listing_type'] ??
+            '')
+        .toString()
+        .toLowerCase();
+    if (metaMode.contains('re-sale') || metaMode.contains('resale') || metaMode.contains('sell') || metaMode.contains('sale')) {
+      return false;
+    }
+    if (metaMode.contains('rent')) return true;
     final typeName = (r.listingTypeName ?? '').toLowerCase();
     if (typeName.contains('re-sale') || typeName.contains('resale') || typeName.contains('sell') || typeName.contains('sale')) {
       return false;
@@ -162,12 +176,67 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
       return false;
     }
     if (lookupName.contains('rent')) return true;
-    return false;
+    final code = r.requirementCode.toUpperCase();
+    if (code.startsWith('REQ-RS')) return false;
+    return true;
   }
 
   bool _matchesTypeProperty(PropertyModel p) {
     if (_typeFilter == 'All') return true;
-    return _typeFilter == 'Rent' ? _isRentProperty(p) : !_isRentProperty(p);
+    final resolvedListingName = p.listingTypeName.trim().isNotEmpty
+        ? p.listingTypeName
+        : (LookupLocalRepository.getLookupNameSync(p.listingTypeId) ?? '');
+    return PropertyFilterEngine.matchesListingTab(
+      resolvedListingName,
+      _typeFilter,
+      metadata: _metadata,
+    );
+  }
+
+  List<String> _availablePropertyTypeChips() {
+    final result = <String>['Rent', 'Re-sale'];
+    final seen = <String>{'rent', 're-sale', 'resale', 'all'};
+    for (final lt in _metadata?.listingTypes ?? const <LookupItem>[]) {
+      final raw = lt.name.trim();
+      final lower = raw.toLowerCase();
+      if (raw.isEmpty || seen.contains(lower)) continue;
+      seen.add(lower);
+      final label = raw == raw.toUpperCase() && raw.length > 1
+          ? '${raw[0].toUpperCase()}${raw.substring(1).toLowerCase()}'
+          : raw;
+      result.add(label);
+    }
+    for (final p in _binProperties) {
+      final raw = (p.listingTypeName.trim().isNotEmpty
+              ? p.listingTypeName
+              : (LookupLocalRepository.getLookupNameSync(p.listingTypeId) ?? ''))
+          .trim();
+      final lower = raw.toLowerCase();
+      if (raw.isEmpty || seen.contains(lower)) continue;
+      seen.add(lower);
+      final label = raw == raw.toUpperCase() && raw.length > 1
+          ? '${raw[0].toUpperCase()}${raw.substring(1).toLowerCase()}'
+          : raw;
+      result.add(label);
+    }
+    result.add('All');
+    return result;
+  }
+
+  Future<void> _loadMetadata() async {
+    try {
+      final meta = await PropertiesRepository().getPropertyMetadata(forceRefresh: true);
+      if (mounted) {
+        setState(() => _metadata = meta);
+      }
+    } catch (_) {
+      try {
+        final meta = await PropertiesRepository().getPropertyMetadata();
+        if (mounted) {
+          setState(() => _metadata = meta);
+        }
+      } catch (_) {}
+    }
   }
 
   bool _matchesTypeRequirement(RequirementModel r) {
@@ -305,9 +374,11 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
       _binRefreshSub = SyncManager().tableChanges.listen((tables) {
         if (!mounted) return;
         if (tables.contains('properties') || tables.contains('requirements')) {
-          _fetchAllBinData();
+          _loadMetadata();
+      _fetchAllBinData();
         }
       });
+      _loadMetadata();
       _fetchAllBinData();
     }
 
@@ -481,7 +552,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
       };
 
       var parsedReqs = reqList.map((r) => RequirementModel.fromJson(r)).toList();
-      parsedReqs = _filterRequirementsForRole(parsedReqs);
+      parsedReqs = _filterRequirementsForRole(parsedReqs, deletedFromMap: deletedFrom);
 
       setState(() {
         _binProperties = propList.map((p) => PropertyModel.fromJson(p)).toList();
@@ -520,7 +591,10 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
     return dateB.compareTo(dateA);
   }
 
-  List<RequirementModel> _filterRequirementsForRole(List<RequirementModel> parsedList) {
+  List<RequirementModel> _filterRequirementsForRole(
+    List<RequirementModel> parsedList, {
+    Map<String, String>? deletedFromMap,
+  }) {
     final authState = context.read<AuthBloc>().state;
     if (authState is! Authenticated) return parsedList;
     final currentUser = authState.user;
@@ -529,9 +603,19 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
     final uName = currentUser.fullName.trim().toLowerCase();
     final currentUserId = currentUser.id;
     final currentAdminId = currentUser.adminId;
+    final sourceMap = deletedFromMap ?? _binDeletedFrom;
+
+    bool isCampaignBinItem(RequirementModel r) {
+      final src = sourceMap[r.id];
+      return src == RecycleBinSource.campaignPropertyListing ||
+          src == RecycleBinSource.campaignRequirement;
+    }
 
     if (role == 'Admin') {
       return parsedList.where((r) {
+        if (isCampaignBinItem(r) && (r.adminId == null || r.adminId == currentUserId)) {
+          return true;
+        }
         final isCreator = r.createdBy == currentUserId ||
             (r.createdBy != null && uName.isNotEmpty && r.createdBy!.trim().toLowerCase() == uName) ||
             (r.creatorName != null && uName.isNotEmpty && r.creatorName!.trim().toLowerCase() == uName);
@@ -1308,7 +1392,8 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
                   if (mounted &&
                       widget.overrideBinProperties == null &&
                       widget.overrideBinRequirements == null) {
-                    _fetchAllBinData();
+                    _loadMetadata();
+      _fetchAllBinData();
                   }
                 });
               },
@@ -1324,7 +1409,8 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
                 });
                 if (widget.overrideBinProperties == null &&
                     widget.overrideBinRequirements == null) {
-                  _fetchAllBinData();
+                  _loadMetadata();
+      _fetchAllBinData();
                 }
               },
               child: Icon(Icons.close_rounded, size: 16, color: RbTokens.muted(context)),
@@ -1340,6 +1426,12 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
       onChanged: (v) {
         setState(() {
           _kind = v;
+          if (_kind == 'lead' &&
+              _typeFilter != 'Rent' &&
+              _typeFilter != 'Re-sale' &&
+              _typeFilter != 'All') {
+            _typeFilter = 'Rent';
+          }
           _currentPage = 1;
           _selectedIds.clear();
         });
@@ -1348,6 +1440,9 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
 
     final typeChips = RbTypeChips(
       selected: _typeFilter,
+      types: _kind == 'prop'
+          ? _availablePropertyTypeChips()
+          : const ['Rent', 'Re-sale', 'All'],
       onChanged: (v) {
         setState(() {
           _typeFilter = v;

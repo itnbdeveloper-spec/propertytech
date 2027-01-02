@@ -495,18 +495,6 @@ class PropertyFilterEngine {
         if (!matchesConfig) continue;
       }
 
-      // 4b. Area filter
-      if (selectedAreas.isNotEmpty) {
-        final pAreaId = p.areaId.toLowerCase();
-        final pAreaName = p.areaName.toLowerCase();
-        final matchesArea = selectedAreas.any((a) {
-          final aLower = a.toLowerCase();
-          return (pAreaId.isNotEmpty && pAreaId == aLower) ||
-              (pAreaName.isNotEmpty && (pAreaName == aLower || pAreaName.contains(aLower)));
-        });
-        if (!matchesArea) continue;
-      }
-
       // 5. Price filter
       if (selectedPriceSortOrRange == 'custom') {
         if (minPrice != null && vm.price < minPrice) continue;
@@ -545,8 +533,27 @@ class PropertyFilterEngine {
       }
 
       // 8. Status filter
-      if (lowerStatusFilter != null && p.propertyStatusName.toLowerCase() != lowerStatusFilter) {
-        continue;
+      if (lowerStatusFilter != null) {
+        final pStatusNorm = p.propertyStatusName
+            .trim()
+            .toLowerCase()
+            .replaceAll(RegExp(r'[\s\-_]+'), ' ');
+        final targetNorm =
+            lowerStatusFilter.trim().replaceAll(RegExp(r'[\s\-_]+'), ' ');
+        bool statusMatches = pStatusNorm == targetNorm;
+        if (!statusMatches) {
+          if (targetNorm == 'rented out' &&
+              (pStatusNorm == 'rented' || pStatusNorm.contains('rented'))) {
+            statusMatches = true;
+          } else if (targetNorm == 'sold out' &&
+              (pStatusNorm == 'sold' || pStatusNorm.contains('sold'))) {
+            statusMatches = true;
+          } else if (targetNorm == 'to be available' &&
+              (pStatusNorm.contains('to be') || pStatusNorm == 'upcoming')) {
+            statusMatches = true;
+          }
+        }
+        if (!statusMatches) continue;
       }
 
       // 9. BHK filter

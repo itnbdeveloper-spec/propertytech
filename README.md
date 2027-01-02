@@ -14,8 +14,8 @@
 
   <p>
     <a href="https://propkart.nbpropertytech.com"><img src="https://img.shields.io/badge/Live_App-propkart.nbpropertytech.com-159B73?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Live app" /></a>
-    <img src="https://img.shields.io/badge/Version-2.0.0-10B981?style=for-the-badge&logo=flutter&logoColor=white" alt="Version 2.0.0" />
-    <img src="https://img.shields.io/badge/Build-10-14213D?style=for-the-badge" alt="Build 10" />
+    <img src="https://img.shields.io/badge/Version-2.0.1-10B981?style=for-the-badge&logo=flutter&logoColor=white" alt="Version 2.0.1" />
+    <img src="https://img.shields.io/badge/Build-11-14213D?style=for-the-badge" alt="Build 11" />
   </p>
 
   <p>
@@ -392,7 +392,7 @@ Launcher icons are generated from `assets/branding/app_icon.png` via `flutter_la
 | Field | Value |
 | --- | --- |
 | App | **PropKart** |
-| Version | **2.0.0** |
+| Version | **2.0.1** |
 | Build | **10** |
 | Package | `propkart` |
 | Tagline | The Future of Property Management |

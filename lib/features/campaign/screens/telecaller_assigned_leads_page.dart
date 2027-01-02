@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/design_system/tokens/app_colors.dart';
 import '../../../core/design_system/tokens/app_shadows.dart';
+import '../../../core/design_system/tokens/app_shell_tokens.dart';
 import '../../../core/theme/theme_manager.dart';
 import '../../integration/models/integration_lead_model.dart';
 
@@ -66,11 +67,12 @@ class TelecallerAssignedLeadsPage extends StatefulWidget {
 
   // Helper to resolve accurate employee role from database records (never show Admin as Telecaller)
   static String resolveEmployeeRole(String name, List<IntegrationLeadModel> leads, {bool isSalesMode = false}) {
+    if (isSalesMode) {
+      if (name.toLowerCase().contains('admin')) return 'Admin';
+      return 'Salesperson';
+    }
     if (name.toLowerCase().contains('admin') || leads.any((l) => l.isTelecallerAdmin)) {
       return 'Admin';
-    }
-    if (isSalesMode) {
-      return 'Salesperson';
     }
     for (final l in leads) {
       if (l.assignedTelecallerRole != null && l.assignedTelecallerRole!.trim().isNotEmpty) {
@@ -256,17 +258,11 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Metrics summary banner
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1E293B) : Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: CRMColors.borderOf(context)),
-              boxShadow: CRMShadows.soft,
-            ),
-            child: Row(
-              children: [
+          // Metrics summary KPI cards
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 760;
+              final cards = [
                 _buildSummaryStat(
                   context,
                   title: 'Total Assigned (${widget.dateRangeLabel})',
@@ -274,7 +270,6 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
                   color: _sourceColor,
                   icon: Icons.assignment_ind_rounded,
                 ),
-                _buildStatDivider(context),
                 _buildSummaryStat(
                   context,
                   title: widget.isSalesMode ? 'Active Salespersons' : 'Active Telecallers',
@@ -282,7 +277,6 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
                   color: const Color(0xFF6366F1),
                   icon: Icons.groups_rounded,
                 ),
-                _buildStatDivider(context),
                 _buildSummaryStat(
                   context,
                   title: 'Property Listing Leads',
@@ -290,7 +284,6 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
                   color: const Color(0xFF0284C7),
                   icon: Icons.home_work_rounded,
                 ),
-                _buildStatDivider(context),
                 _buildSummaryStat(
                   context,
                   title: 'Requirement Leads',
@@ -298,8 +291,32 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
                   color: const Color(0xFF10B981),
                   icon: Icons.people_alt_rounded,
                 ),
-              ],
-            ),
+              ];
+              if (isNarrow) {
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    for (final c in cards)
+                      SizedBox(
+                        width: (constraints.maxWidth - 12) / 2,
+                        child: c,
+                      ),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: cards[0]),
+                  const SizedBox(width: 12),
+                  Expanded(child: cards[1]),
+                  const SizedBox(width: 12),
+                  Expanded(child: cards[2]),
+                  const SizedBox(width: 12),
+                  Expanded(child: cards[3]),
+                ],
+              );
+            },
           ),
 
           const SizedBox(height: 14),
@@ -308,19 +325,19 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: _sourceColor.withValues(alpha: 0.08),
+              color: _sourceColor.withValues(alpha: isDark ? 0.14 : 0.06),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _sourceColor.withValues(alpha: 0.25)),
+              border: Border.all(color: _sourceColor.withValues(alpha: 0.22)),
             ),
             child: Row(
               children: [
-                Icon(Icons.calendar_today_rounded, size: 16, color: _sourceColor),
-                const SizedBox(width: 8),
+                Icon(Icons.calendar_today_rounded, size: 15, color: _sourceColor),
+                const SizedBox(width: 9),
                 Expanded(
                   child: Text(
                     'Showing leads assigned to ${widget.isSalesMode ? "salespersons" : "telecallers"} from ${widget.sourceTitle} for date range: ${widget.dateRangeLabel}.',
-                    style: TextStyle(
-                      fontSize: 12,
+                    style: AppShellTokens.inter(
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                       color: CRMColors.textOf(context),
                     ),
@@ -330,7 +347,7 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
             ),
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
           // Search and filter bar
           Row(
@@ -338,9 +355,18 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
               Expanded(
                 child: TextField(
                   onChanged: (val) => setState(() => _searchTelecallerQuery = val),
+                  style: AppShellTokens.inter(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: CRMColors.textOf(context),
+                  ),
                   decoration: InputDecoration(
                     hintText: widget.isSalesMode ? 'Search salespersons by name...' : 'Search telecallers by name...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    hintStyle: AppShellTokens.inter(
+                      fontSize: 13,
+                      color: CRMColors.textSecondaryOf(context),
+                    ),
+                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: CRMColors.textSecondaryOf(context)),
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     filled: true,
@@ -353,24 +379,39 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide(color: CRMColors.borderOf(context)),
                     ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: AppShellTokens.emerald, width: 1.4),
+                    ),
                   ),
                 ),
               ),
               const SizedBox(width: 12),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                 decoration: BoxDecoration(
                   color: isDark ? const Color(0xFF1E293B) : Colors.white,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: CRMColors.borderOf(context)),
                 ),
-                child: Text(
-                  widget.isSalesMode
-                      ? '${telecallerEntries.length} Salesperson(s)'
-                      : (telecallerEntries.any((e) => e.key.toLowerCase().contains('admin') || e.value.any((l) => l.isTelecallerAdmin))
-                          ? '${telecallerEntries.where((e) => !e.key.toLowerCase().contains('admin') && !e.value.any((l) => l.isTelecallerAdmin)).length} Telecaller(s) · ${telecallerEntries.where((e) => e.key.toLowerCase().contains('admin') || e.value.any((l) => l.isTelecallerAdmin)).length} Admin'
-                          : '${telecallerEntries.length} Telecaller(s)'),
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.people_outline_rounded, size: 16, color: CRMColors.textSecondaryOf(context)),
+                    const SizedBox(width: 7),
+                    Text(
+                      widget.isSalesMode
+                          ? '${telecallerEntries.length} Salesperson(s)'
+                          : (telecallerEntries.any((e) => e.key.toLowerCase().contains('admin') || e.value.any((l) => l.isTelecallerAdmin))
+                              ? '${telecallerEntries.where((e) => !e.key.toLowerCase().contains('admin') && !e.value.any((l) => l.isTelecallerAdmin)).length} Telecaller(s) · ${telecallerEntries.where((e) => e.key.toLowerCase().contains('admin') || e.value.any((l) => l.isTelecallerAdmin)).length} Admin'
+                              : '${telecallerEntries.length} Telecaller(s)'),
+                      style: AppShellTokens.inter(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        color: CRMColors.textOf(context),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -462,15 +503,23 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
     required Color color,
     required IconData icon,
   }) {
-    return Expanded(
+    final isDark = ThemeManager().isDarkMode;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: CRMColors.borderOf(context)),
+        boxShadow: CRMShadows.soft,
+      ),
       child: Row(
         children: [
           Container(
-            width: 40,
-            height: 40,
+            width: 42,
+            height: 42,
             decoration: BoxDecoration(
               color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(11),
             ),
             child: Icon(icon, color: color, size: 20),
           ),
@@ -482,16 +531,17 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
               children: [
                 Text(
                   '$count',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
+                  style: AppShellTokens.inter(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
                     color: CRMColors.textOf(context),
                   ),
                 ),
+                const SizedBox(height: 1),
                 Text(
                   title,
-                  style: TextStyle(
-                    fontSize: 11,
+                  style: AppShellTokens.inter(
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w500,
                     color: CRMColors.textSecondaryOf(context),
                   ),
@@ -506,15 +556,6 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
     );
   }
 
-  Widget _buildStatDivider(BuildContext context) {
-    return Container(
-      height: 36,
-      width: 1,
-      margin: const EdgeInsets.symmetric(horizontal: 12),
-      color: CRMColors.borderOf(context),
-    );
-  }
-
   Widget _buildTelecallerCard(
     BuildContext context, {
     required String name,
@@ -524,145 +565,14 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
     required int reqCount,
     required VoidCallback onTap,
   }) {
-    final isDark = ThemeManager().isDarkMode;
-    final initial = name.isNotEmpty ? name[0].toUpperCase() : 'T';
-
-    return InkWell(
+    return _AssignedMemberCard(
+      name: name,
+      roleLabel: roleLabel,
+      totalLeads: totalLeads,
+      propCount: propCount,
+      reqCount: reqCount,
+      accentColor: _sourceColor,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E293B) : Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: CRMColors.borderOf(context)),
-          boxShadow: CRMShadows.soft,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Row 1: Avatar, Name, Total Badge
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 18,
-                  backgroundColor: _sourceColor.withValues(alpha: 0.15),
-                  child: Text(
-                    initial,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      color: _sourceColor,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        roleLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: CRMColors.textSecondaryOf(context),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: _sourceColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '$totalLeads Leads',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: _sourceColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const Spacer(),
-            const Divider(height: 1),
-            const SizedBox(height: 10),
-            // Row 2: Breakdown chips
-            Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0284C7).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.home_work_rounded, size: 12, color: Color(0xFF0284C7)),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Property: $propCount',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF0284C7),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.people_alt_rounded, size: 12, color: Color(0xFF10B981)),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Req: $reqCount',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF10B981),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(Icons.chevron_right_rounded, size: 18, color: CRMColors.textSecondaryOf(context)),
-              ],
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1393,6 +1303,216 @@ class _TelecallerAssignedLeadsPageState extends State<TelecallerAssignedLeadsPag
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AssignedMemberCard extends StatefulWidget {
+  final String name;
+  final String roleLabel;
+  final int totalLeads;
+  final int propCount;
+  final int reqCount;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  const _AssignedMemberCard({
+    required this.name,
+    required this.roleLabel,
+    required this.totalLeads,
+    required this.propCount,
+    required this.reqCount,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  @override
+  State<_AssignedMemberCard> createState() => _AssignedMemberCardState();
+}
+
+class _AssignedMemberCardState extends State<_AssignedMemberCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = ThemeManager().isDarkMode;
+    final initial = widget.name.isNotEmpty ? widget.name[0].toUpperCase() : 'S';
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: _hovered
+                  ? widget.accentColor.withValues(alpha: 0.45)
+                  : CRMColors.borderOf(context),
+            ),
+            boxShadow: _hovered
+                ? [
+                    BoxShadow(
+                      color: widget.accentColor.withValues(alpha: 0.08),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                : CRMShadows.soft,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: widget.accentColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      initial,
+                      style: AppShellTokens.inter(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                        color: widget.accentColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.name,
+                          style: AppShellTokens.inter(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: CRMColors.textOf(context),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.roleLabel,
+                          style: AppShellTokens.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: CRMColors.textSecondaryOf(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: widget.accentColor.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: widget.accentColor.withValues(alpha: 0.22),
+                      ),
+                    ),
+                    child: Text(
+                      '${widget.totalLeads} Leads',
+                      style: AppShellTokens.inter(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: widget.accentColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const Spacer(),
+              Divider(height: 1, color: CRMColors.borderOf(context)),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0284C7).withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: const Color(0xFF0284C7).withValues(alpha: 0.18),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.home_work_rounded, size: 12, color: Color(0xFF0284C7)),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Property: ${widget.propCount}',
+                            style: AppShellTokens.inter(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF0284C7),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.22),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.people_alt_rounded, size: 12, color: Color(0xFF10B981)),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Req: ${widget.reqCount}',
+                            style: AppShellTokens.inter(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF10B981),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: _hovered
+                        ? widget.accentColor
+                        : CRMColors.textSecondaryOf(context),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

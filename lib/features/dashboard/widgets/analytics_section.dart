@@ -10,15 +10,25 @@ class DashboardFilterUtils {
   static bool matchesBusiness(String listingType, KpiFilterParams filters) {
     final bt = filters.businessType.trim().toLowerCase();
     final lt = listingType.trim().toLowerCase();
-    final isResale = lt.contains('sale') || lt.contains('resale');
-    final isRent = !isResale;
+    if (bt.isEmpty || bt == 'all' || bt == 'both') {
+      return true;
+    }
     if (bt == 'rent') {
-      return isRent;
+      return lt.contains('rent');
     }
-    if (bt == 're-sale' || bt == 'resale' || bt == 'sale') {
-      return isResale;
+    if (bt == 're-sale' || bt == 'resale') {
+      return lt == 'resale' ||
+          lt == 're-sale' ||
+          lt.contains('resale') ||
+          lt.contains('re-sale');
     }
-    return true; // 'Both'
+    if (bt == 'sale') {
+      return lt == 'sale' ||
+          (lt.contains('sale') &&
+              !lt.contains('resale') &&
+              !lt.contains('re-sale'));
+    }
+    return lt == bt || lt.contains(bt);
   }
 
   static bool matchesDate(DateTime? dt, KpiFilterParams filters) {
@@ -1983,7 +1993,8 @@ class _AnalyticsSectionState extends State<AnalyticsSection> {
             physics: const BouncingScrollPhysics(),
             child: Row(
               children: [
-                if (widget.kpiFilters.businessType == 'Both') ...[
+                if (widget.kpiFilters.businessType == 'Both' ||
+                    widget.kpiFilters.businessType == 'All') ...[
                   _buildQuickBreakdownPill(
                     label: 'Both Properties',
                     count: availableProps.length,

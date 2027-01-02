@@ -13,6 +13,7 @@ import '../../../core/storage/repository_coordinator.dart';
 import '../../requirements/models/requirement_model.dart';
 import '../../requirements/repository/requirements_repository.dart';
 import '../../requirements/services/followup_sync_engine.dart';
+import '../../requirements/services/listing_lead_followups_service.dart';
 import '../../users/bloc/users_bloc.dart';
 import '../models/dashboard_summary.dart';
 
@@ -37,9 +38,15 @@ class FollowupsCard extends StatefulWidget {
 }
 
 class _FollowupsCardState extends State<FollowupsCard> {
-  String _mainSection = 'Follow ups';
+  String _leadTypeTab = 'Property Listing'; // 'Property Listing' or 'Requirement'
+  String _mainSection = 'Follow ups'; // 'Follow ups' or 'Site Visit Scheduled' (for Requirement Leads)
   String _activeTab = 'Today';
   late Future<List<RequirementModel>> _requirementsFuture;
+  List<ListingLeadFollowup> _listingFollowups = [];
+  List<ListingLeadFollowup> _requirementFollowups = [];
+  List<Map<String, dynamic>> _salesPropertyListingLeads = [];
+  final Set<String> _directPropertyListingIds = {};
+  bool _followupsDataFetching = false;
   StreamSubscription? _requirementsStreamSub;
   StreamSubscription? _dashboardStreamSub;
 
@@ -47,11 +54,13 @@ class _FollowupsCardState extends State<FollowupsCard> {
   void initState() {
     super.initState();
     _requirementsFuture = RequirementsRepository().getRequirements(refreshFromServer: false);
+    _loadLeadsFollowupSources();
     _requirementsStreamSub = RepositoryCoordinator().requirementsStream.listen((_) {
       if (mounted) {
         setState(() {
           _requirementsFuture = RequirementsRepository().getRequirements(refreshFromServer: false);
         });
+        _loadLeadsFollowupSources();
       }
     });
     _dashboardStreamSub = RepositoryCoordinator().dashboardStream.listen((_) {
@@ -59,8 +68,69 @@ class _FollowupsCardState extends State<FollowupsCard> {
         setState(() {
           _requirementsFuture = RequirementsRepository().getRequirements(refreshFromServer: false);
         });
+        _loadLeadsFollowupSources();
       }
     });
+  }
+
+  Future<void> _loadLeadsFollowupSources() async {
+    if (_followupsDataFetching) return;
+    _followupsDataFetching = true;
+    try {
+      final user = RoleGuard.currentUser;
+      final role = (user?.role ?? '').trim().toLowerCase();
+      final isSuperAdmin = RoleGuard.isSuperAdmin(user?.role);
+      final isAdmin = role == 'admin' || isSuperAdmin;
+      final results = await Future.wait([
+        ListingLeadFollowupsService.fetch().then<List<ListingLeadFollowup>>((r) => r.items).catchError((_) => <ListingLeadFollowup>[]),
+        RequirementLeadFollowupsService.fetch().then<List<ListingLeadFollowup>>((r) => r.items).catchError((_) => <ListingLeadFollowup>[]),
+        RequirementsRepository()
+            .getSalesPropertyListingLeads(
+              userId: user?.id ?? '',
+              orgWide: isAdmin,
+              allAdmins: isSuperAdmin,
+            )
+            .catchError((_) => <String, dynamic>{}),
+      ]);
+      if (!mounted) return;
+      final listingItems = results[0] as List<ListingLeadFollowup>;
+      final reqItems = results[1] as List<ListingLeadFollowup>;
+      final directRes = results[2] as Map<String, dynamic>;
+      final mappedListing = <Map<String, dynamic>>[];
+      final listingIds = <String>{};
+      if (directRes['success'] == true) {
+        final rawList = directRes['propertyListingLeads'] as List<dynamic>? ?? [];
+        for (final e in rawList) {
+          if (e is Map) {
+            final m = Map<String, dynamic>.from(e);
+            mappedListing.add(m);
+            final id = m['id']?.toString() ?? '';
+            final legacy = m['legacyRequirementId']?.toString() ?? '';
+            if (id.isNotEmpty) listingIds.add(id);
+            if (legacy.isNotEmpty) listingIds.add(legacy);
+          }
+        }
+        final apiListingIds = directRes['propertyListingIds'];
+        if (apiListingIds is List) {
+          for (final id in apiListingIds) {
+            final text = id?.toString() ?? '';
+            if (text.isNotEmpty) listingIds.add(text);
+          }
+        }
+      }
+      setState(() {
+        _listingFollowups = listingItems;
+        _requirementFollowups = reqItems;
+        if (mappedListing.isNotEmpty || listingIds.isNotEmpty) {
+          _salesPropertyListingLeads = mappedListing;
+          _directPropertyListingIds
+            ..clear()
+            ..addAll(listingIds);
+        }
+      });
+    } finally {
+      _followupsDataFetching = false;
+    }
   }
 
   @override
@@ -75,7 +145,125 @@ class _FollowupsCardState extends State<FollowupsCard> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.followups != widget.followups || oldWidget.siteVisits != widget.siteVisits) {
       _requirementsFuture = RequirementsRepository().getRequirements(refreshFromServer: false);
+      _loadLeadsFollowupSources();
     }
+  }
+
+  static String _listingLeadModeLabel(Map<String, dynamic> lead) {
+    final mode = lead['listingMode']?.toString().trim().toLowerCase() ?? '';
+    return (mode == 're-sale' || mode == 'resale' || mode == 'sale') ? 'Re-Sale' : 'Rent';
+  }
+
+  static bool _isFollowupStatusText(String raw) {
+    final s = raw.trim().toLowerCase().replaceAll(RegExp(r'[\s\-_]'), '');
+    return s.contains('followup');
+  }
+
+  ({List<DashboardFollowup> today, List<DashboardFollowup> due, List<DashboardFollowup> future, List<DashboardFollowup> all})
+      _categorizeListingFollowups(String targetListingType) {
+    final activeLeads = <String, Map<String, dynamic>>{};
+    for (final l in _salesPropertyListingLeads) {
+      final id = l['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      if (_listingLeadModeLabel(l) != targetListingType) continue;
+      final st = (l['status'] ?? l['sales_listing_status'] ?? 'None')
+          .toString()
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'[\s\-_]'), '');
+      if (st == 'rejected' || st == 'interested' || st == 'completed' || st == 'won' || st == 'closed') {
+        continue;
+      }
+      activeLeads[id] = l;
+    }
+
+    final byLead = <String, ListingLeadFollowup>{};
+    for (final f in _listingFollowups) {
+      if (!f.isPending) continue;
+      final lead = activeLeads[f.leadId];
+      if (lead == null && activeLeads.isNotEmpty) continue;
+      if (lead != null) {
+        final leadStatus = (lead['status'] ?? lead['sales_listing_status'] ?? '').toString().trim();
+        final isInFollowup = leadStatus.isEmpty ||
+            leadStatus.toLowerCase() == 'none' ||
+            _isFollowupStatusText(leadStatus);
+        if (!isInFollowup) continue;
+      }
+      final current = byLead[f.leadId];
+      if (current == null || f.followupDate.isAfter(current.followupDate)) {
+        byLead[f.leadId] = f;
+      }
+    }
+
+    final now = DateTime.now();
+    final todayDate = DateTime(now.year, now.month, now.day);
+    final todayList = <DashboardFollowup>[];
+    final dueList = <DashboardFollowup>[];
+    final futureList = <DashboardFollowup>[];
+
+    final sortedEntries = byLead.values.toList()
+      ..sort((a, b) => a.followupDate.compareTo(b.followupDate));
+
+    for (final f in sortedEntries) {
+      final lead = activeLeads[f.leadId];
+      final d = f.followupDate.toLocal();
+      final day = DateTime(d.year, d.month, d.day);
+      final name = (lead?['clientName']?.toString().trim().isNotEmpty == true)
+          ? lead!['clientName'].toString().trim()
+          : ((f.customerName?.trim().isNotEmpty == true) ? f.customerName!.trim() : 'Client');
+      final phone = (lead?['phone']?.toString().trim().isNotEmpty == true)
+          ? lead!['phone'].toString().trim()
+          : (f.phone ?? '');
+      final item = DashboardFollowup(
+        id: f.id,
+        clientName: name,
+        mobile: phone,
+        followupDate: f.followupDate.toUtc().toIso8601String(),
+        notes: (f.remarks != null && f.remarks!.trim().isNotEmpty) ? f.remarks! : null,
+        status: f.status,
+        requirementId: f.leadId,
+        requirementCustomerName: name,
+        creatorName: f.createdByName,
+        salespersonName: (f.salesUserName?.trim().isNotEmpty == true)
+            ? f.salesUserName!.trim()
+            : lead?['assignedToName']?.toString(),
+      );
+      if (day == todayDate) {
+        todayList.add(item);
+      } else if (day.isBefore(todayDate)) {
+        dueList.add(item);
+      } else {
+        futureList.add(item);
+      }
+    }
+    dueList.sort((a, b) => b.followupDate.compareTo(a.followupDate));
+    final all = [...todayList, ...dueList, ...futureList];
+    return (today: todayList, due: dueList, future: futureList, all: all);
+  }
+
+  List<DashboardFollowup> get _requirementDashboardFollowups {
+    final sorted = List<ListingLeadFollowup>.from(_requirementFollowups)
+      ..sort((a, b) {
+        if (a.isPending && !b.isPending) return -1;
+        if (!a.isPending && b.isPending) return 1;
+        return b.followupDate.compareTo(a.followupDate);
+      });
+    return [
+      for (final f in sorted)
+        if (f.status != 'Cancelled' && (f.requirementId?.isNotEmpty == true || f.leadId.isNotEmpty))
+          DashboardFollowup(
+            id: f.id,
+            clientName: f.customerName ?? '',
+            mobile: f.phone ?? '',
+            followupDate: f.followupDate.toUtc().toIso8601String(),
+            notes: (f.remarks != null && f.remarks!.trim().isNotEmpty) ? f.remarks! : null,
+            status: f.status,
+            requirementId: (f.requirementId?.isNotEmpty == true ? f.requirementId : f.leadId),
+            requirementCustomerName: f.customerName,
+            creatorName: f.createdByName,
+            salespersonName: f.salesUserName,
+          ),
+    ];
   }
 
   Widget _buildMainModeButton({
@@ -170,7 +358,9 @@ class _FollowupsCardState extends State<FollowupsCard> {
         return FutureBuilder<List<RequirementModel>>(
       future: _requirementsFuture,
       builder: (context, snapshot) {
-        final reqsList = snapshot.data ?? [];
+        final reqsList = (snapshot.data ?? [])
+            .where((r) => !_directPropertyListingIds.contains(r.id))
+            .toList();
 
         List<dynamic>? users;
         try {
@@ -182,26 +372,69 @@ class _FollowupsCardState extends State<FollowupsCard> {
 
         final localFollowups = FollowupLocalRepository.inMemory.values.map((fl) => fl.toModel()).toList();
         final targetListingType = ThemeManager().isRentMode ? 'Rent' : 'Re-Sale';
-        final isSiteVisitSection = _mainSection == 'Site Visit Scheduled';
-        final canAddInSection = !isAdminRole ||
-            permService.hasPermission(
-                role, isSiteVisitSection ? 'page.dashboard.site_visits' : 'page.dashboard.followups');
 
-        final syncResult = FollowupSyncEngine.categorizeFollowups(
-          serverFollowups: widget.followups,
+        // 1. Property Listing Leads follow-ups (matches Leads -> Follow-ups -> Property listing leads)
+        final listingSync = _categorizeListingFollowups(targetListingType);
+
+        // 2. Requirement Leads follow-ups & site visits (matches Leads -> Follow-ups -> Requirement leads)
+        final existingIds = <String>{};
+        final combinedReqServerFollowups = <DashboardFollowup>[];
+        for (final f in [..._requirementDashboardFollowups, ...widget.followups]) {
+          if (existingIds.add(f.id)) {
+            combinedReqServerFollowups.add(f);
+          }
+        }
+
+        List<DashboardFollowup> excludeListing(List<DashboardFollowup> items, Map<String, RequirementModel> map) {
+          return items.where((f) {
+            final id = map[f.id]?.id ?? f.requirementId;
+            return id == null || !_directPropertyListingIds.contains(id);
+          }).toList();
+        }
+
+        final reqFollowupSync = FollowupSyncEngine.categorizeFollowups(
+          serverFollowups: combinedReqServerFollowups,
           localFollowups: localFollowups,
           reqsList: reqsList,
           siteVisits: widget.siteVisits,
-          isSiteVisitSection: isSiteVisitSection,
+          isSiteVisitSection: false,
           targetListingType: targetListingType,
           currentUser: RoleGuard.currentUser,
           users: users,
+          onlyFollowupStatusLeads: true,
+        );
+        final reqSiteVisitSync = FollowupSyncEngine.categorizeFollowups(
+          serverFollowups: combinedReqServerFollowups,
+          localFollowups: localFollowups,
+          reqsList: reqsList,
+          siteVisits: widget.siteVisits,
+          isSiteVisitSection: true,
+          targetListingType: targetListingType,
+          currentUser: RoleGuard.currentUser,
+          users: users,
+          onlyFollowupStatusLeads: true,
         );
 
-        final todayList = syncResult.today;
-        final dueList = syncResult.due;
-        final futureList = syncResult.future;
-        final allClients = syncResult.allClients;
+        final reqFollowupCount = excludeListing(reqFollowupSync.allClients, reqFollowupSync.followupToReqMap).length;
+        final reqSiteVisitCount = excludeListing(reqSiteVisitSync.allClients, reqSiteVisitSync.followupToReqMap).length;
+        final reqTotalCount = reqFollowupCount + reqSiteVisitCount;
+
+        final isListingTab = _leadTypeTab == 'Property Listing';
+        final isSiteVisitSection = !isListingTab && _mainSection == 'Site Visit Scheduled';
+
+        final List<DashboardFollowup> todayList;
+        final List<DashboardFollowup> dueList;
+        final List<DashboardFollowup> futureList;
+        if (isListingTab) {
+          todayList = listingSync.today;
+          dueList = listingSync.due;
+          futureList = listingSync.future;
+        } else {
+          final activeReqSync = isSiteVisitSection ? reqSiteVisitSync : reqFollowupSync;
+          todayList = excludeListing(activeReqSync.today, activeReqSync.followupToReqMap);
+          dueList = excludeListing(activeReqSync.due, activeReqSync.followupToReqMap);
+          futureList = excludeListing(activeReqSync.future, activeReqSync.followupToReqMap);
+        }
 
         List<DashboardFollowup> activeItems;
         if (_activeTab == 'Due') {
@@ -212,7 +445,7 @@ class _FollowupsCardState extends State<FollowupsCard> {
           activeItems = todayList;
         }
 
-        final totalPending = allClients.length;
+        final totalPending = listingSync.all.length + reqTotalCount;
 
         return Container(
           decoration: BoxDecoration(
@@ -317,15 +550,44 @@ class _FollowupsCardState extends State<FollowupsCard> {
                 ),
               ),
 
-              // ── Main Mode Switcher: Follow ups vs Site Visit Scheduled ──
-              if (canViewFollowups && canViewSiteVisits)
+              // ── Main Two Tabs: Property listing leads vs Requirement Leads ──
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _buildMainModeButton(
+                        label: 'Property listing leads (${listingSync.all.length})',
+                        icon: Icons.home_work_rounded,
+                        isSelected: isListingTab,
+                        isDark: isDark,
+                        onTap: () => setState(() => _leadTypeTab = 'Property Listing'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildMainModeButton(
+                        label: 'Requirement Leads ($reqTotalCount)',
+                        icon: Icons.people_alt_rounded,
+                        isSelected: !isListingTab,
+                        isDark: isDark,
+                        onTap: () => setState(() => _leadTypeTab = 'Requirement'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ── Requirement Leads Sub-Tabs: Follow ups vs Site visit Scheduled ──
+              if (!isListingTab && canViewFollowups && canViewSiteVisits) ...[
+                const SizedBox(height: 8),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 18),
                   child: Row(
                     children: [
                       Expanded(
                         child: _buildMainModeButton(
-                          label: 'Follow ups',
+                          label: 'Follow ups ($reqFollowupCount)',
                           icon: Icons.phone_callback_rounded,
                           isSelected: _mainSection == 'Follow ups',
                           isDark: isDark,
@@ -335,7 +597,7 @@ class _FollowupsCardState extends State<FollowupsCard> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: _buildMainModeButton(
-                          label: 'Site Visit Scheduled',
+                          label: 'Site visit Scheduled ($reqSiteVisitCount)',
                           icon: Icons.directions_car_rounded,
                           isSelected: _mainSection == 'Site Visit Scheduled',
                           isDark: isDark,
@@ -344,42 +606,12 @@ class _FollowupsCardState extends State<FollowupsCard> {
                       ),
                     ],
                   ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: ThemeManager().primaryColor.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: ThemeManager().primaryColor.withValues(alpha: 0.2)),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          canViewFollowups ? Icons.phone_callback_rounded : Icons.directions_car_rounded,
-                          size: 16,
-                          color: ThemeManager().primaryColor,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          canViewFollowups ? 'Follow-ups' : 'Site Visit Scheduled',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: ThemeManager().primaryColor,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 ),
+              ],
 
               const SizedBox(height: 10),
 
-              // ── Segment Sub-Tabs: Today, Due, Future ────────────────
+              // ── Segment Sub-Tabs: Today's, Due, Future ────────────────
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 child: Container(
@@ -393,7 +625,7 @@ class _FollowupsCardState extends State<FollowupsCard> {
                   ),
                   child: Row(
                     children: [
-                      _buildTab('Today', 'Today (${todayList.length})', isDark),
+                      _buildTab('Today', "Today's (${todayList.length})", isDark),
                       _buildTab('Due', 'Due (${dueList.length})', isDark),
                       _buildTab('Future', 'Future (${futureList.length})', isDark),
                     ],

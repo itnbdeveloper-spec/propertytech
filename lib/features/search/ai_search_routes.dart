@@ -164,7 +164,20 @@ class AiSearchRoutes {
     }
     final leadType = _text(row['lead_type']);
     final section = leadType == 'Property Listing' || leadType == 'Requirement' ? leadType : '';
-    final campaign = {'search': name, 'section': section, 't': _stamp()};
+    final statusLower = leadStatus(row).toLowerCase();
+    final viewMode = (statusLower.contains('not interest') || statusLower.startsWith('rejected'))
+        ? 'not_interested'
+        : (statusLower.contains('follow')
+            ? 'followups'
+            : (statusLower == 'property listed' || statusLower == 'listed' || statusLower == 'archived'
+                ? (leadType == 'Property Listing' ? 'archive_listed' : 'archive_requirements')
+                : ''));
+    final campaign = {
+      'search': name,
+      'section': section,
+      if (viewMode.isNotEmpty) 'view': viewMode,
+      't': _stamp(),
+    };
     if (RoleGuard.isTelecaller(role)) {
       if (queue == 'CNR') return [_uri('/telecaller/cnr', {'q': name})];
       if (queue == 'Callback') return [_uri('/telecaller/callbacks', {'q': name})];

@@ -28,6 +28,7 @@ class DashFilterBar extends StatefulWidget {
   final KpiFilterParams filters;
   final String dateRangeText;
   final bool isLoading;
+  final List<String> listingTypes;
   final ValueChanged<String> onBusinessChanged;
   final ValueChanged<String> onDatePresetChanged;
   final void Function(DateTime start, DateTime end) onCustomRangeApplied;
@@ -39,6 +40,7 @@ class DashFilterBar extends StatefulWidget {
     required this.filters,
     required this.dateRangeText,
     required this.isLoading,
+    this.listingTypes = const ['Rent', 'Re-sale'],
     required this.onBusinessChanged,
     required this.onDatePresetChanged,
     required this.onCustomRangeApplied,
@@ -389,36 +391,90 @@ class _DashFilterBarState extends State<DashFilterBar> {
                 link: _bizLink,
                 child: _DashSelectTrigger(
                   key: _bizKey,
-                  label: 'Business',
-                  value: widget.filters.businessType,
-                  width: 136,
+                  label: 'Property Type',
+                  value: widget.filters.businessType == 'Both'
+                      ? 'All'
+                      : widget.filters.businessType,
+                  width: 146,
                   isOpen: _openMenu == 'biz',
                   isDark: isDark,
-                  onTap: () => _openOptionsPopover(
-                    menuId: 'biz',
-                    link: _bizLink,
-                    anchorKey: _bizKey,
-                    title: 'Select Business',
-                    selectedValue: widget.filters.businessType,
-                    options: const [
-                      DashFilterOption(
-                        value: 'Rent',
-                        title: 'Rent',
-                        subtitle: 'Rental properties',
+                  onTap: () {
+                    final seen = <String>{};
+                    final bizOptions = <DashFilterOption>[];
+                    for (final raw in widget.listingTypes) {
+                      final name = raw.trim();
+                      final lower = name.toLowerCase();
+                      if (name.isEmpty ||
+                          lower == 'all' ||
+                          lower == 'both' ||
+                          seen.contains(lower)) {
+                        continue;
+                      }
+                      seen.add(lower);
+                      final String subtitle;
+                      if (lower == 'rent') {
+                        subtitle = 'Rental properties';
+                      } else if (lower == 're-sale' || lower == 'resale') {
+                        subtitle = 'Resale properties';
+                      } else {
+                        subtitle = '$name properties';
+                      }
+                      bizOptions.add(
+                        DashFilterOption(
+                          value: name,
+                          title: name,
+                          subtitle: subtitle,
+                        ),
+                      );
+                    }
+                    final activeBiz = widget.filters.businessType.trim();
+                    final activeBizLower = activeBiz.toLowerCase();
+                    if (activeBiz.isNotEmpty &&
+                        activeBizLower != 'all' &&
+                        activeBizLower != 'both' &&
+                        !seen.contains(activeBizLower)) {
+                      seen.add(activeBizLower);
+                      bizOptions.add(
+                        DashFilterOption(
+                          value: activeBiz,
+                          title: activeBiz,
+                          subtitle: '$activeBiz properties',
+                        ),
+                      );
+                    }
+                    if (bizOptions.isEmpty) {
+                      bizOptions.addAll(const [
+                        DashFilterOption(
+                          value: 'Rent',
+                          title: 'Rent',
+                          subtitle: 'Rental properties',
+                        ),
+                        DashFilterOption(
+                          value: 'Re-sale',
+                          title: 'Re-sale',
+                          subtitle: 'Resale properties',
+                        ),
+                      ]);
+                    }
+                    bizOptions.add(
+                      const DashFilterOption(
+                        value: 'All',
+                        title: 'All',
+                        subtitle: 'All property types',
                       ),
-                      DashFilterOption(
-                        value: 'Re-sale',
-                        title: 'Re-sale',
-                        subtitle: 'Resale properties',
-                      ),
-                      DashFilterOption(
-                        value: 'Both',
-                        title: 'Both',
-                        subtitle: 'All business categories',
-                      ),
-                    ],
-                    onSelect: widget.onBusinessChanged,
-                  ),
+                    );
+                    _openOptionsPopover(
+                      menuId: 'biz',
+                      link: _bizLink,
+                      anchorKey: _bizKey,
+                      title: 'Select Property Type',
+                      selectedValue: widget.filters.businessType == 'Both'
+                          ? 'All'
+                          : widget.filters.businessType,
+                      options: bizOptions,
+                      onSelect: widget.onBusinessChanged,
+                    );
+                  },
                 ),
               ),
 
