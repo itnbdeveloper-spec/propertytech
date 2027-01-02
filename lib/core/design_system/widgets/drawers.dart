@@ -143,18 +143,19 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
 
   Future<void> _loadShortlistState() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final list = prefs.getStringList('shortlisted_properties') ?? [];
+      final ids = await PropertiesRepository().getMyShortlistedPropertyIds();
       if (mounted) {
         setState(() {
-          _shortlistedPropertyIds = list.toSet();
-          _isShortlisted = list.contains(_property.id);
+          _shortlistedPropertyIds = ids;
+          _isShortlisted = ids.contains(_property.id);
         });
       }
     } catch (_) {}
   }
 
   Future<void> _toggleShortlist() async {
+    final prevShortlisted = _isShortlisted;
+    final prevIds = Set<String>.from(_shortlistedPropertyIds);
     setState(() {
       _isShortlisted = !_isShortlisted;
       if (_isShortlisted) {
@@ -164,20 +165,22 @@ class _BuildPropertyDetailWidgetState extends State<BuildPropertyDetailWidget> {
       }
     });
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final list = (prefs.getStringList('shortlisted_properties') ?? []).toSet();
-      if (_isShortlisted) {
-        list.add(_property.id);
-      } else {
-        list.remove(_property.id);
-      }
-      await prefs.setStringList('shortlisted_properties', list.toList());
+      final ids = await PropertiesRepository().togglePropertyShortlist(_property.id);
       if (mounted) {
         setState(() {
-          _shortlistedPropertyIds = list;
+          _shortlistedPropertyIds = ids;
+          _isShortlisted = ids.contains(_property.id);
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isShortlisted = prevShortlisted;
+          _shortlistedPropertyIds = prevIds;
+        });
+      }
+      return;
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -3855,16 +3858,16 @@ class _PdSimilarPropertiesSectionState
 
   Future<void> _loadShortlist() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final list = prefs.getStringList('shortlisted_properties') ?? [];
+      final ids = await PropertiesRepository().getMyShortlistedPropertyIds();
       if (mounted) {
-        setState(() => _likedIds = list.toSet());
+        setState(() => _likedIds = ids);
       }
     } catch (_) {}
   }
 
   Future<void> _toggleSimilarShortlist(PropertyModel p) async {
     final willAdd = !_likedIds.contains(p.id);
+    final prevIds = Set<String>.from(_likedIds);
     setState(() {
       if (willAdd) {
         _likedIds.add(p.id);
@@ -3873,19 +3876,17 @@ class _PdSimilarPropertiesSectionState
       }
     });
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final list = (prefs.getStringList('shortlisted_properties') ?? []).toSet();
-      if (willAdd) {
-        list.add(p.id);
-      } else {
-        list.remove(p.id);
-      }
-      await prefs.setStringList('shortlisted_properties', list.toList());
+      final ids = await PropertiesRepository().togglePropertyShortlist(p.id);
       if (mounted) {
-        setState(() => _likedIds = list);
+        setState(() => _likedIds = ids);
       }
       widget.onShortlistChanged?.call();
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() => _likedIds = prevIds);
+      }
+      return;
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
