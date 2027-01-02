@@ -3112,70 +3112,6 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen>
     );
   }
 
-  Widget _buildLegalDetailsSection(bool isMobile, bool isLand, bool isIndustrial) {
-    final isRent = widget.metadata.listingTypes
-        .firstWhere((l) => l.id == _selectedListingType, orElse: () => LookupItem(id: '', name: 'Rent'))
-        .name
-        .toLowerCase()
-        .contains('rent');
-    if (!isLand && !isIndustrial && isRent) return const SizedBox.shrink();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const NwSectionHeader(
-          icon: Icons.description_outlined,
-          title: 'Legal details',
-          subtitle: 'Survey, scheme and approvals',
-          iconColor: Color(0xFF2563EB),
-          iconBg: Color(0xFFEFF6FF),
-        ),
-        _twoCol(
-          isMobile,
-          _buildCustomTextField(label: 'Survey number', key: 'survey_number'),
-          isLand
-              ? _buildCustomTextField(label: 'TP scheme', key: 'tp_scheme')
-              : _buildCustomTextField(label: 'Zone', key: 'zone', isRequired: !isLand && !isIndustrial),
-        ),
-        if (isLand) ...[
-          const SizedBox(height: 14),
-          _twoCol(
-            isMobile,
-            _buildCustomTextField(label: 'Final plot number', key: 'final_plot_number'),
-            _buildCustomDropdownField(
-              label: 'NA status',
-              key: 'na_status',
-              options: const ['NA (Non-Agricultural)', 'NOC Pending', 'Agricultural', 'Commercial NA', 'Residential NA', 'Other'],
-            ),
-          ),
-          const SizedBox(height: 14),
-          _twoCol(
-            isMobile,
-            _buildCustomTextField(label: 'Zone', key: 'zone'),
-            _buildCustomTextField(label: 'RERA number', key: 'rera'),
-          ),
-        ] else ...[
-          const SizedBox(height: 14),
-          _buildCustomTextField(label: 'RERA number', key: 'rera'),
-        ],
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _buildCustomBooleanField(label: 'Title clear', key: 'title_clear'),
-            if (isIndustrial) ...[
-              _buildCustomBooleanField(label: 'Occupancy Certificate (OC)', key: 'occupancy_certificate'),
-              _buildCustomBooleanField(label: 'Fire NOC', key: 'fire_noc'),
-              _buildCustomBooleanField(label: 'Pollution Clearance', key: 'pollution_clearance'),
-              _buildCustomBooleanField(label: 'Factory License', key: 'factory_license'),
-            ],
-          ],
-        ),
-      ],
-    );
-  }
-
   Widget _buildUtilitiesSection(bool isMobile, bool isLand, bool isIndustrial) {
     if (!isLand && !isIndustrial) return const SizedBox.shrink();
     return Column(
@@ -3975,7 +3911,6 @@ class _AddEditPropertyScreenState extends State<AddEditPropertyScreen>
             ],
           ],
 
-          _buildLegalDetailsSection(isMobile, isLand, isIndustrial),
           _buildUtilitiesSection(isMobile, isLand, isIndustrial),
           _buildParkingLogisticsSection(isMobile, isIndustrial),
 

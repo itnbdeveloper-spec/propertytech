@@ -3469,6 +3469,7 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
               onTap: () {
                 setState(() {
                   _activeCategoryTab = categories[i];
+                  _selectedPropertyTypeFilter = null;
                   _currentPage = 0;
                 });
                 _lastComputedPropertyFilterKey = null;
@@ -4006,16 +4007,11 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
                   'Semi Furnished',
                   'Fully Furnished',
                 ];
-                final typeNames = <String>{
-                  if (metadata != null)
-                    ...metadata.types
-                        .map((t) => t.name.trim())
-                        .where((n) => n.isNotEmpty),
-                  for (final item in rawLoadedList)
-                    if (item.propertyTypeName.trim().isNotEmpty)
-                      item.propertyTypeName.trim(),
-                }.toList()
-                  ..sort();
+                final typeNames = PropertyFilterEngine.propertyTypesForCategory(
+                  categoryTab: _activeCategoryTab,
+                  metadata: metadata,
+                  properties: rawLoadedList,
+                );
                 final creatorNames = <String>{
                   for (final item in rawLoadedList)
                     if (item.createdByName.trim().isNotEmpty)
@@ -4029,12 +4025,11 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
                 final areaOptions = areas
                     .map((a) => PvMultiOption(id: a.id, label: a.name))
                     .toList();
-                final bhkLabel = (activeCategoryName.contains('commercial') ||
-                        activeCategoryName.contains('industrial') ||
-                        activeCategoryName.contains('land') ||
-                        activeCategoryName.contains('plot'))
-                    ? 'Property Type'
-                    : 'BHK';
+                final showBhkField = !(activeCategoryName.contains('commercial') ||
+                    activeCategoryName.contains('industrial') ||
+                    activeCategoryName.contains('land') ||
+                    activeCategoryName.contains('plot'));
+                const bhkLabel = 'BHK';
 
                 final categoryField = PvFilterSelect<String>(
                   label: 'Category',
@@ -4052,6 +4047,7 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
                   onChanged: (val) {
                     setState(() {
                       _activeCategoryTab = val;
+                      _selectedPropertyTypeFilter = null;
                       _currentPage = 0;
                     });
                     _lastComputedPropertyFilterKey = null;
@@ -4226,7 +4222,7 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
                 final filterFields = [
                   (categoryField, 1.0),
                   (propTypeField, 1.0),
-                  (bhkField, 1.0),
+                  if (showBhkField) (bhkField, 1.0),
                   (statusField, 1.0),
                   (areaField, 1.0),
                   (furnishingField, 1.0),

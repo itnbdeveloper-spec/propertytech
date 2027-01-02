@@ -246,6 +246,93 @@ class PropertyFilterEngine {
     return lt == tab;
   }
 
+  static bool _matchesCategoryName(String candidate, String categoryTab) {
+    final c = candidate.trim().toLowerCase();
+    final tab = categoryTab.trim().toLowerCase();
+    if (tab.isEmpty || tab == 'all') return true;
+    if (tab == 'residential') {
+      return c.contains('resident') ||
+          c.contains('apartment') ||
+          c.contains('flat') ||
+          c.contains('villa') ||
+          c.contains('house') ||
+          c.contains('bungalow') ||
+          c.contains('penthouse');
+    }
+    if (tab == 'commercial') {
+      return c.contains('commercial') ||
+          c.contains('office') ||
+          c.contains('shop') ||
+          c.contains('showroom') ||
+          c.contains('retail');
+    }
+    if (tab == 'industrial') {
+      return c.contains('industrial') ||
+          c.contains('factory') ||
+          c.contains('warehouse') ||
+          c.contains('shed');
+    }
+    if (tab == 'land & plot' || tab.contains('land') || tab.contains('plot')) {
+      return c.contains('land') || c.contains('plot');
+    }
+    return c == tab || c.contains(tab);
+  }
+
+  /// Dynamically resolves property type names for [categoryTab] from [metadata]
+  /// (and [properties] as fallback), so newly added property types appear
+  /// automatically in their corresponding category filter.
+  static List<String> propertyTypesForCategory({
+    required String categoryTab,
+    required PropertyMetadataModel? metadata,
+    Iterable<PropertyModel> properties = const [],
+  }) {
+    final tabLower = categoryTab.trim().toLowerCase();
+    final isAll = tabLower.isEmpty || tabLower == 'all';
+    final seenLower = <String>{};
+    final result = <String>[];
+
+    void addName(String raw) {
+      final clean = raw.trim();
+      final lower = clean.toLowerCase();
+      if (clean.isEmpty || lower == 'apartment' || seenLower.contains(lower)) {
+        return;
+      }
+      seenLower.add(lower);
+      result.add(clean);
+    }
+
+    String? matchedCategoryId;
+    if (!isAll && metadata != null) {
+      for (final cat in metadata.categories) {
+        if (_matchesCategoryName(cat.name, categoryTab)) {
+          matchedCategoryId = cat.id;
+          break;
+        }
+      }
+    }
+
+    if (metadata != null) {
+      for (final t in metadata.types) {
+        if (isAll ||
+            (matchedCategoryId != null && t.categoryId == matchedCategoryId)) {
+          addName(t.name);
+        }
+      }
+    }
+
+    for (final p in properties) {
+      final matchesPropCategory = isAll ||
+          (matchedCategoryId != null && p.categoryId == matchedCategoryId) ||
+          _matchesCategoryName(p.categoryName, categoryTab);
+      if (matchesPropCategory) {
+        addName(p.propertyTypeName);
+      }
+    }
+
+    result.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return result;
+  }
+
   static List<PropertyListItemViewModel> filterAndSort({
     required List<PropertyListItemViewModel> items,
     required String activeListingTab,
