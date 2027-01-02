@@ -750,9 +750,9 @@ class _PvFilterSelectState<T> extends State<PvFilterSelect<T>>
                         ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(13),
-                          child: Scrollbar(
-                            controller: _scrollController,
-                            thumbVisibility: widget.options.length > 6,
+                          child: ScrollConfiguration(
+                            behavior: ScrollConfiguration.of(context)
+                                .copyWith(scrollbars: false),
                             child: SingleChildScrollView(
                               controller: _scrollController,
                               padding: const EdgeInsets.all(6),
@@ -2119,10 +2119,10 @@ class _PvMultiFilterSelectState extends State<PvMultiFilterSelect>
                                             ),
                                           ),
                                         )
-                                      : Scrollbar(
-                                          controller: _scrollController,
-                                          thumbVisibility:
-                                              visibleOptions.length > 6,
+                                      : ScrollConfiguration(
+                                          behavior:
+                                              ScrollConfiguration.of(context)
+                                                  .copyWith(scrollbars: false),
                                           child: SingleChildScrollView(
                                             controller: _scrollController,
                                             padding: const EdgeInsets.all(5),

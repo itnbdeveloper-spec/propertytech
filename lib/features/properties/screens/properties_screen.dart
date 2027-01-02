@@ -419,17 +419,17 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
             .toList()
         : baseViewModels;
 
-    if (_selectedCreatorFilter != null && _selectedCreatorFilter!.isNotEmpty) {
-      final creator = _selectedCreatorFilter!.toLowerCase();
+    if (_selectedCreatorFilter != null && _selectedCreatorFilter!.trim().isNotEmpty) {
+      final creator = _selectedCreatorFilter!.trim().toLowerCase();
       scopedViewModels = scopedViewModels
-          .where((vm) => vm.property.createdByName.toLowerCase() == creator)
+          .where((vm) => vm.property.createdByName.trim().toLowerCase() == creator)
           .toList();
     }
     if (_selectedPropertyTypeFilter != null &&
-        _selectedPropertyTypeFilter!.isNotEmpty) {
-      final type = _selectedPropertyTypeFilter!.toLowerCase();
+        _selectedPropertyTypeFilter!.trim().isNotEmpty) {
+      final type = _selectedPropertyTypeFilter!.trim().toLowerCase();
       scopedViewModels = scopedViewModels
-          .where((vm) => vm.property.propertyTypeName.toLowerCase() == type)
+          .where((vm) => vm.property.propertyTypeName.trim().toLowerCase() == type)
           .toList();
     }
 
@@ -4011,6 +4011,9 @@ properties = _getEffectiveFilteredProperties(currentUserId, rawLoadedList, metad
                     ...metadata.types
                         .map((t) => t.name.trim())
                         .where((n) => n.isNotEmpty),
+                  for (final item in rawLoadedList)
+                    if (item.propertyTypeName.trim().isNotEmpty)
+                      item.propertyTypeName.trim(),
                 }.toList()
                   ..sort();
                 final creatorNames = <String>{

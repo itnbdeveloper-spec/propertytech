@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import 'package:excel/excel.dart' as xl;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/config/app_env.dart';
 import '../../../core/utils/file_downloader.dart';
@@ -31,6 +33,8 @@ import '../models/campaign_followup_model.dart';
 import '../bloc/campaign_leads_bloc.dart';
 import 'campaign_subshell_header.dart';
 import '../widgets/sources_widgets.dart';
+import '../../requirements/widgets/leads_ui/leads_widgets.dart' show LeadsFilterSelect, LeadsSelectOption;
+import '../../properties/widgets/properties_ui/properties_widgets.dart' show PvExportMenuButton;
 import 'telecaller_assigned_leads_page.dart';
 import 'source_total_leads_page.dart';
 import '../../users/repository/users_repository.dart';
@@ -158,6 +162,10 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
     if (incomingSearch.isNotEmpty) {
       _searchQuery = incomingSearch.toLowerCase();
       _searchController.text = incomingSearch;
+      if (_viewMode == 'not_interested') {
+        _notInterestedSearchQuery = incomingSearch.toLowerCase();
+        _notInterestedSearchController.text = incomingSearch;
+      }
       _showSearchedLead();
     }
     _service.addListener(_onServiceUpdate);
@@ -294,11 +302,17 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
       }
     }
     final incomingSearch = widget.initialSearch?.trim() ?? '';
-    if (incomingSearch.isNotEmpty &&
-        (incomingSearch != (oldWidget.initialSearch?.trim() ?? '') || widget.initialSection != oldWidget.initialSection)) {
+    final viewChanged = widget.initialView != oldWidget.initialView;
+    if ((incomingSearch.isNotEmpty &&
+            (incomingSearch != (oldWidget.initialSearch?.trim() ?? '') ||
+                widget.initialSection != oldWidget.initialSection ||
+                viewChanged)) ||
+        (viewChanged && widget.initialView != null && widget.initialView!.isNotEmpty)) {
       setState(() {
-        _searchQuery = incomingSearch.toLowerCase();
-        _searchController.text = incomingSearch;
+        if (incomingSearch.isNotEmpty) {
+          _searchQuery = incomingSearch.toLowerCase();
+          _searchController.text = incomingSearch;
+        }
         _currentPage = 1;
         _showSearchedLead();
       });
@@ -308,10 +322,24 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
   /// A search link names one lead: look across every date, on the lead's own section.
   void _showSearchedLead() {
     _selectedDateFilter = CampaignDateFilter.allTime;
+    final incomingView = widget.initialView?.trim() ?? '';
+    if (incomingView.isNotEmpty) {
+      _viewMode = incomingView;
+      if (_viewMode == 'followups') {
+        unawaited(_loadFollowups(force: true));
+      }
+    }
     final section = widget.initialSection?.trim() ?? '';
     if (section == 'Requirement' || section == 'Property Listing') {
       _selectedSection = section;
-      if (widget.initialView == null || widget.initialView!.isEmpty) _viewMode = 'active';
+      if (incomingView.isEmpty) _viewMode = 'active';
+    }
+    final incomingSearch = widget.initialSearch?.trim() ?? '';
+    if (incomingSearch.isNotEmpty && _viewMode == 'not_interested') {
+      _notInterestedSearchQuery = incomingSearch.toLowerCase();
+      _notInterestedSearchController.text = incomingSearch;
+      _notInterestedPage = 1;
+      _notInterestedSubFilter = 'all';
     }
     _cachedFilteredLeads = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -333,6 +361,7 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
     _alignTelecallerQueue();
     _cachedFilteredLeads = null;
     setState(() {});
+    unawaited(_loadFollowups(force: true));
 
     if (locked.toUpperCase().contains('HOUSING')) {
       unawaited(_service.syncHousingLeads());
@@ -1323,12 +1352,12 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
             },
     );
 
-    final exportExcelButton = CRMButton(
-      label: 'Export Excel',
-      prefixIcon: Icons.table_view_rounded,
-      variant: CRMButtonVariant.outline,
-      height: 36,
-      onPressed: () => _exportCurrentSpreadsheetToExcel(context),
+    final exportExcelButton = PvExportMenuButton(
+      rowCount: _filteredLeads.length,
+      enabled: _filteredLeads.isNotEmpty,
+      onExportPdf: () => _exportCurrentSpreadsheetToPdf(context),
+      onExportExcel: () => _exportCurrentSpreadsheetToExcel(context),
+      onExportCsv: () => _exportCurrentSpreadsheetToCsv(context),
     );
 
     final isPropertyListing = _selectedSection == 'Property Listing';
@@ -4132,17 +4161,41 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
             ),
             onPressed: () async {
               Navigator.pop(ctx);
-              await _service.updateLeadCampaignStatus(lead.id, 'New');
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Lead restored to Active Leads.')),
-                );
-              }
+              await _restoreLeadToActive(context, lead);
             },
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _restoreLeadToActive(BuildContext context, IntegrationLeadModel lead) async {
+    final ok = await _service.updateLeadCampaignStatus(lead.id, 'New');
+    if (!mounted) return;
+    if (ok) {
+      setState(() {
+        _selectedLeadIds.remove(lead.id);
+        _cachedFilteredLeads = null;
+      });
+      final locked = _effectiveLockSource ?? '';
+      unawaited(_service.fetchServerLeads(
+        silent: true,
+        resetWithServer: true,
+        source: locked.isEmpty ? null : locked,
+      ));
+      unawaited(_loadFollowups(force: true));
+      AppStatusSnackBar.show(
+        context,
+        message: 'Lead restored to Active Leads.',
+        isSuccess: true,
+      );
+    } else {
+      AppStatusSnackBar.show(
+        context,
+        message: 'Failed to restore lead. Please try again.',
+        isSuccess: false,
+      );
+    }
   }
 
   Widget _buildDetailRow(BuildContext context, IconData icon, String label, String value) {
@@ -5797,8 +5850,13 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
     return _service.followupBelongsToCurrentTelecaller(followup);
   }
 
-  Future<void> _loadFollowups() async {
-    if (_isLoadingFollowups) return;
+  bool _pendingFollowupsReload = false;
+
+  Future<void> _loadFollowups({bool force = false}) async {
+    if (_isLoadingFollowups) {
+      if (force) _pendingFollowupsReload = true;
+      return;
+    }
     setState(() => _isLoadingFollowups = true);
     try {
       final list = await _service.getUnifiedFollowups(forceRefresh: true);
@@ -5812,6 +5870,11 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoadingFollowups = false);
+      }
+    } finally {
+      if (_pendingFollowupsReload && mounted) {
+        _pendingFollowupsReload = false;
+        unawaited(_loadFollowups());
       }
     }
   }
@@ -5880,7 +5943,11 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
     final allItems = _getAllFollowupItems();
     final activeSourceFilter = _effectiveLockSource ?? (_selectedSourceFilter == 'All' ? null : _selectedSourceFilter);
     final sourceFilteredItems = activeSourceFilter != null
-        ? allItems.where((f) => IntegrationService.matchesCampaignSource(f.lead?.source ?? '', activeSourceFilter)).toList()
+        ? allItems.where((f) {
+            final resolvedLead = f.lead ?? _service.getLeadById(f.leadId);
+            final src = resolvedLead?.source ?? '';
+            return IntegrationService.matchesCampaignSource(src, activeSourceFilter);
+          }).toList()
         : allItems;
     final role = (RoleGuard.currentUser?.role ?? '').toLowerCase().trim();
     String currentRoleStr = '';
@@ -6799,14 +6866,7 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
-                      onPressed: () async {
-                        await _service.updateLeadCampaignStatus(lead.id, 'New');
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Lead restored to Active Leads.')),
-                          );
-                        }
-                      },
+                      onPressed: () => _restoreLeadToActive(context, lead),
                     ),
                   ),
                 ),
@@ -7017,12 +7077,7 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
                   if (value == 'view') {
                     _showNotInterestedLeadDetailsDialog(context, lead);
                   } else if (value == 'restore') {
-                    await _service.updateLeadCampaignStatus(lead.id, 'New');
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Lead restored to Active Leads.')),
-                      );
-                    }
+                    await _restoreLeadToActive(context, lead);
                   } else if (value == 'followup') {
                     _showScheduleFollowupDialog(context, lead);
                   } else if (value == 'interested') {
@@ -10646,27 +10701,29 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: LayoutBuilder(
-                    builder: (context, constraints) => Listener(
-                      onPointerMove: (event) {
-                        if ((event.buttons & kPrimaryMouseButton) != 0 &&
-                            event.delta.dx.abs() > event.delta.dy.abs() &&
-                            _tableHorizontalController.hasClients) {
-                          final next = (_tableHorizontalController.offset - event.delta.dx).clamp(
-                            0.0,
-                            _tableHorizontalController.position.maxScrollExtent,
-                          );
-                          _tableHorizontalController.jumpTo(next);
-                        }
-                      },
-                      child: Scrollbar(
+                    builder: (context, constraints) => Scrollbar(
+                      controller: _tableHorizontalController,
+                      thumbVisibility: true,
+                      trackVisibility: true,
+                      interactive: true,
+                      thickness: 9,
+                      radius: const Radius.circular(6),
+                      child: SingleChildScrollView(
                         controller: _tableHorizontalController,
-                        thumbVisibility: true,
-                        trackVisibility: true,
-                        interactive: true,
-                        child: SingleChildScrollView(
-                          controller: _tableHorizontalController,
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.only(bottom: 10),
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: Listener(
+                          onPointerMove: (event) {
+                            if ((event.buttons & kPrimaryMouseButton) != 0 &&
+                                event.delta.dx.abs() > event.delta.dy.abs() &&
+                                _tableHorizontalController.hasClients) {
+                              final next = (_tableHorizontalController.offset - event.delta.dx).clamp(
+                                0.0,
+                                _tableHorizontalController.position.maxScrollExtent,
+                              );
+                              _tableHorizontalController.jumpTo(next);
+                            }
+                          },
                           child: ConstrainedBox(
                             constraints: BoxConstraints(minWidth: constraints.maxWidth),
                             child: DataTable(
@@ -11066,35 +11123,31 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
       }
     }
 
-    final pageSizeDropdown = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+    final pageSizeDropdown = LeadsFilterSelect<int>(
+      value: size,
       height: 32,
-      decoration: BoxDecoration(
-        color: CRMColors.cardBgOf(context),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: CRMColors.borderOf(context)),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<int>(
-          value: size,
-          items: const [
-            DropdownMenuItem(value: 25, child: Text('25 / page', style: TextStyle(fontSize: 12))),
-            DropdownMenuItem(value: 50, child: Text('50 / page', style: TextStyle(fontSize: 12))),
-            DropdownMenuItem(value: 100, child: Text('100 / page', style: TextStyle(fontSize: 12))),
-          ],
-          onChanged: (val) {
-            if (val == null) return;
-            if (onPageSizeChanged != null) {
-              onPageSizeChanged(val);
-            } else {
-              setState(() {
-                _pageSize = val;
-                _currentPage = 1;
-              });
-            }
-          },
-        ),
-      ),
+      minMenuWidth: 120,
+      shrinkWrap: true,
+      fontSize: 12,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      iconSize: 16,
+      borderRadius: 8,
+      options: const [
+        LeadsSelectOption(value: 25, label: '25 / page'),
+        LeadsSelectOption(value: 50, label: '50 / page'),
+        LeadsSelectOption(value: 100, label: '100 / page'),
+      ],
+      onChanged: (val) {
+        if (val == null) return;
+        if (onPageSizeChanged != null) {
+          onPageSizeChanged(val);
+        } else {
+          setState(() {
+            _pageSize = val;
+            _currentPage = 1;
+          });
+        }
+      },
     );
 
     final navButtons = Row(
@@ -12232,6 +12285,107 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
     }
   }
 
+  Future<void> _exportCurrentSpreadsheetToCsv(BuildContext context) async {
+    final leadsToExport = _filteredLeads;
+    if (leadsToExport.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No leads match the current filters to export.')),
+      );
+      return;
+    }
+    final visibleHeaders = _service.getActiveVisibleHeaders(leadsSubset: leadsToExport, section: _selectedSection);
+    String csvCell(String v) => '"${v.replaceAll('"', '""')}"';
+    final buf = StringBuffer();
+    buf.writeln([
+      '#',
+      'Source',
+      'Status',
+      ...visibleHeaders,
+      'Received Date',
+    ].map(csvCell).join(','));
+    for (var i = 0; i < leadsToExport.length; i++) {
+      final lead = leadsToExport[i];
+      buf.writeln([
+        '${i + 1}',
+        lead.source,
+        lead.campaignStatus,
+        ...visibleHeaders.map((h) => lead.getStringValue(h)),
+        DateFormat('yyyy-MM-dd HH:mm').format(lead.receivedAt),
+      ].map(csvCell).join(','));
+    }
+    final filename = 'PropKart_Campaign_Leads_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.csv';
+    await FileDownloader.download(utf8.encode(buf.toString()), filename);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Exported ${leadsToExport.length} lead(s) to CSV ($filename).'),
+          backgroundColor: CRMColors.success,
+        ),
+      );
+    }
+  }
+
+  Future<void> _exportCurrentSpreadsheetToPdf(BuildContext context) async {
+    final leadsToExport = _filteredLeads;
+    if (leadsToExport.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No leads match the current filters to export.')),
+      );
+      return;
+    }
+    final visibleHeaders = _service.getActiveVisibleHeaders(leadsSubset: leadsToExport, section: _selectedSection).take(6).toList();
+    final doc = pw.Document();
+    const chunkSize = 25;
+    for (int i = 0; i < leadsToExport.length; i += chunkSize) {
+      final chunk = leadsToExport.sublist(
+        i,
+        i + chunkSize > leadsToExport.length ? leadsToExport.length : i + chunkSize,
+      );
+      doc.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4.landscape,
+          margin: const pw.EdgeInsets.all(20),
+          build: (ctx) => pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                'Campaign Leads (${widget.initialSource ?? 'All'})',
+                style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
+              ),
+              pw.SizedBox(height: 8),
+              pw.TableHelper.fromTextArray(
+                headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+                cellStyle: const pw.TextStyle(fontSize: 8),
+                headers: ['#', 'Source', 'Status', ...visibleHeaders, 'Date'],
+                data: [
+                  for (int j = 0; j < chunk.length; j++)
+                    [
+                      '${i + j + 1}',
+                      chunk[j].source,
+                      chunk[j].campaignStatus,
+                      ...visibleHeaders.map((h) => chunk[j].getStringValue(h)),
+                      DateFormat('dd MMM yyyy').format(chunk[j].receivedAt),
+                    ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final bytes = await doc.save();
+    final filename = 'PropKart_Campaign_Leads_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.pdf';
+    await FileDownloader.download(bytes, filename);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Exported ${leadsToExport.length} lead(s) to PDF ($filename).'),
+          backgroundColor: CRMColors.success,
+        ),
+      );
+    }
+  }
+
   // --- DIALOGS & ACTIONS ---
 
   /// Delete Confirmation Dialog for a Single Lead (Database Sync)
@@ -12247,14 +12401,14 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
             const SizedBox(width: 8),
             const Expanded(
               child: Text(
-                'Delete Lead Permanently?',
+                'Move Lead to Recycle Bin?',
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
         ),
         content: Text(
-          'Are you sure you want to delete "$leadName"? This action cannot be undone and will permanently delete the lead from the database.',
+          'Are you sure you want to move "$leadName" to the Recycle Bin? You can restore it anytime from the Recycle Bin.',
         ),
         actions: [
           TextButton(
@@ -12267,13 +12421,16 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
               Navigator.pop(ctx);
               final deleted = await _service.deleteLead(lead.id);
               if (mounted) {
-                setState(() => _selectedLeadIds.remove(lead.id));
+                setState(() {
+                  _selectedLeadIds.remove(lead.id);
+                  _cachedFilteredLeads = null;
+                });
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(deleted ? 'Lead deleted from database.' : 'Lead removed.')),
+                  SnackBar(content: Text(deleted ? 'Lead moved to Recycle Bin.' : 'Lead removed.')),
                 );
               }
             },
-            child: const Text('Delete Permanently'),
+            child: const Text('Move to Recycle Bin'),
           ),
         ],
       ),
@@ -12293,14 +12450,14 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Delete $count Leads Permanently?',
+                'Move $count Leads to Recycle Bin?',
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
         ),
         content: Text(
-          'Are you sure you want to delete all $count selected leads? This action cannot be undone and will delete them permanently from the database.',
+          'Are you sure you want to move all $count selected leads to the Recycle Bin? You can restore them anytime from the Recycle Bin.',
         ),
         actions: [
           TextButton(
@@ -12314,13 +12471,16 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
               final idsToDelete = _selectedLeadIds.toList();
               final deletedCount = await _service.deleteLeads(idsToDelete);
               if (mounted) {
-                setState(() => _selectedLeadIds.clear());
+                setState(() {
+                  _selectedLeadIds.clear();
+                  _cachedFilteredLeads = null;
+                });
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Successfully deleted $deletedCount lead(s) from database.')),
+                  SnackBar(content: Text('Moved $deletedCount lead(s) to Recycle Bin.')),
                 );
               }
             },
-            child: Text('Delete $count Leads'),
+            child: Text('Move $count Leads'),
           ),
         ],
       ),
@@ -13895,6 +14055,7 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
     setState(() {
       _isImporting = false;
       _selectedLeadIds.clear();
+      _cachedFilteredLeads = null;
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -13938,6 +14099,7 @@ class _CampaignLeadsScreenState extends State<CampaignLeadsScreen> {
     setState(() {
       _isImporting = false;
       _selectedLeadIds.clear();
+      _cachedFilteredLeads = null;
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

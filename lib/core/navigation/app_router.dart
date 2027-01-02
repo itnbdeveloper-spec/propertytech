@@ -523,6 +523,7 @@ class AppRouter {
               child: CampaignLeadsScreen(
                 portalTabId: 'housing',
                 lockSource: 'Housing.com',
+                initialView: state.uri.queryParameters['view'],
                 initialSearch: state.uri.queryParameters['search'] ?? state.uri.queryParameters['q'],
                 initialSection: state.uri.queryParameters['section'],
               ),
@@ -534,6 +535,7 @@ class AppRouter {
               key: state.pageKey,
               child: CampaignLeadsScreen(
                 lockSource: 'Meta Ads',
+                initialView: state.uri.queryParameters['view'],
                 initialSearch: state.uri.queryParameters['search'] ?? state.uri.queryParameters['q'],
                 initialSection: state.uri.queryParameters['section'],
               ),

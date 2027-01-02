@@ -550,7 +550,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               final dbBuild = configSnapshot.data?.buildNumber.trim();
               final rawBuild = snapshot.data?.buildNumber;
-              final fallbackBuild = (rawBuild != null && rawBuild.isNotEmpty && rawBuild != '1' && rawBuild != '3' && rawBuild != '4' && rawBuild != '5' && rawBuild != '6' && rawBuild != '7' && rawBuild != '8' && rawBuild != '9' && rawBuild != '14')
+              final fallbackBuild = (rawBuild != null && rawBuild.isNotEmpty && rawBuild != '1' && rawBuild != '3' && rawBuild != '4' && rawBuild != '5' && rawBuild != '6' && rawBuild != '7' && rawBuild != '8' && rawBuild != '9' && rawBuild != '10' && rawBuild != '14')
                   ? rawBuild
                   : AppConstants.buildNumber;
               final buildNumber = (dbBuild != null && dbBuild.isNotEmpty) ? dbBuild : fallbackBuild;

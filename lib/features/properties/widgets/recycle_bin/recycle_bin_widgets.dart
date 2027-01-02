@@ -198,12 +198,14 @@ class _KindSegmentButtonState extends State<_KindSegmentButton> {
 /// Rent / Re-sale / All pill chips matching `#rbType .chip` (`border-radius: 999px`,
 /// solid `#047857` active state with white text, subtle hover bg when inactive).
 class RbTypeChips extends StatelessWidget {
-  final String selected; // Rent | Re-sale | All
+  final String selected; // Rent | Re-sale | <custom> | All
+  final List<String> types;
   final ValueChanged<String> onChanged;
 
   const RbTypeChips({
     super.key,
     required this.selected,
+    this.types = const ['Rent', 'Re-sale', 'All'],
     required this.onChanged,
   });
 
@@ -212,7 +214,7 @@ class RbTypeChips extends StatelessWidget {
     return Wrap(
       spacing: 6,
       runSpacing: 6,
-      children: ['Rent', 'Re-sale', 'All'].map((t) {
+      children: types.map((t) {
         return _TypeChip(
           label: t,
           active: selected == t,

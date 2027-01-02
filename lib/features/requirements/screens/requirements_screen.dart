@@ -11673,11 +11673,21 @@ _recomputeFilteredRequirements();
         ) ??
         requirements.first;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
+    final double splitHeight = (MediaQuery.sizeOf(context).height - 125).clamp(560.0, 980.0);
+    final noScrollbarBehavior =
+        ScrollConfiguration.of(context).copyWith(scrollbars: false);
+
+    return SizedBox(
+      height: splitHeight,
+      child: ScrollConfiguration(
+        behavior: noScrollbarBehavior,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(right: 4),
+                child: Column(
             children: requirements.map((req) {
               final String budgetText = (req.minBudget > 0 || req.maxBudget > 0)
                   ? '₹${BudgetFormatter.format(req.minBudget)} - ₹${BudgetFormatter.format(req.maxBudget)}'
@@ -11841,14 +11851,21 @@ _recomputeFilteredRequirements();
                 ),
               );
             }).toList(),
-          ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 17),
+            SizedBox(
+              width: 361,
+              child: SingleChildScrollView(
+                key: ValueKey('inspector_scroll_${selectedReq.id}'),
+                padding: const EdgeInsets.only(right: 2),
+                child: _buildDesktopDetailInspector(selectedReq, currentUser),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 17),
-        SizedBox(
-          width: 361,
-          child: _buildDesktopDetailInspector(selectedReq, currentUser),
-        ),
-      ],
+      ),
     );
   }
 
@@ -12393,7 +12410,7 @@ _recomputeFilteredRequirements();
     final totalCount = totalFiltered ?? requirements.length;
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12.0),
+      padding: const EdgeInsets.only(bottom: 6.0),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
